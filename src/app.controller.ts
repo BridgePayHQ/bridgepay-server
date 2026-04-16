@@ -1,12 +1,10 @@
-import { Controller, Get } from '@nestjs/common';
-import { AppService } from './app.service';
+import { Controller, All, NotFoundException, Req } from '@nestjs/common';
+import type { Request } from 'express';
 
 @Controller()
 export class AppController {
-  constructor(private readonly appService: AppService) {}
-
-  @Get()
-  getHello(): string {
-    return this.appService.getHello();
+  @All('*')
+  notFound(@Req() req: Request) {
+    throw new NotFoundException(`Cannot ${req.method} ${req.path}`);
   }
 }

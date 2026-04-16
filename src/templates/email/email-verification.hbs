@@ -1,0 +1,103 @@
+<html>
+  <head>
+    <meta charset='utf-8' />
+    <meta name='viewport' content='width=device-width, initial-scale=1.0' />
+    <title>Verify Your Email - BridgePay</title>
+    <style>
+      /* Reset styles */ body, p, div, span, h1, h2, h3, h4, h5, h6 { margin: 0;
+      padding: 0; box-sizing: border-box; } body { font-family: -apple-system,
+      BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell,
+      sans-serif; line-height: 1.6; background-color: #f8f9fa; color: #1a1a1a; }
+      /* Container */ .container { max-width: 600px; margin: 20px auto;
+      border-radius: 16px; overflow: hidden; background-color: #ffffff;
+      box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1); } /* Header */ .header {
+      text-align: center; padding: 40px 20px; background:
+      linear-gradient(135deg, #9244D4, #EC2B84); } .header img { max-width:
+      180px; height: auto; } /* Content */ .content { padding: 40px 30px;
+      text-align: center; background-color: #ffffff; } .verification-box {
+      background-color: #ffffff; border-radius: 12px; padding: 30px; margin:
+      20px 0; box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05); } .title { font-size:
+      24px; font-weight: 600; color: #1a1a1a; margin-bottom: 16px; }
+      .description { color: #4a4a4a; font-size: 16px; margin-bottom: 30px;
+      padding: 0 20px; } /* OTP Display */ .otp-container { display: flex;
+      justify-content: center; gap: 8px; margin: 30px 0; } .otp-digit { width:
+      45px; height: 45px; display: flex; align-items: center; justify-content:
+      center; background: #f8f9fa; border: 2px solid #9244D4; border-radius:
+      8px; font-size: 24px; font-weight: 600; color: #9244D4; } .expiry-notice {
+      color: #666666; font-size: 14px; margin-top: 16px; } /* Security Notice */
+      .security-notice { background-color: rgba(146, 68, 212, 0.05);
+      border-left: 4px solid #9244D4; padding: 16px; margin: 30px 0; text-align:
+      left; border-radius: 0 8px 8px 0; } .security-notice h4 { color: #9244D4;
+      margin-bottom: 8px; font-size: 16px; } .security-notice p { color:
+      #666666; font-size: 14px; margin: 0; } /* Footer */ .footer {
+      background-color: #f8f9fa; padding: 30px; text-align: center; border-top:
+      1px solid #eee; } .social-links { margin-bottom: 20px; } .social-links a {
+      display: inline-block; margin: 0 10px; color: #9244D4; text-decoration:
+      none; font-size: 14px; } .footer-text { color: #666666; font-size: 12px;
+      line-height: 1.6; } /* Responsive Design */ @media only screen and
+      (max-width: 480px) { .container { margin: 10px; border-radius: 12px; }
+      .content { padding: 30px 20px; } .otp-digit { width: 40px; height: 40px;
+      font-size: 20px; } .title { font-size: 20px; } .description { font-size:
+      14px; padding: 0 10px; } }
+    </style>
+  </head>
+  <body>
+    <div class='container'>
+      <div class='header'>
+        <img
+          src='https://bridgepay.com.ng/oshoakef/2024/10/BRIDGEPAY-LOGO-0-160x35.png'
+          alt='BridgePay'
+        />
+      </div>
+
+      <div class='content'>
+        <div class='verification-box'>
+          <h1 class='title'>Verify Your Email Address</h1>
+
+          <p class='description'>
+            To complete your email verification, please use the verification
+            code below:
+          </p>
+
+          <div class='otp-container'>
+            {{#each (splitOTP otp)}}
+              <div class='otp-digit'>{{this}}</div>
+            {{/each}}
+          </div>
+
+          <p class='expiry-notice'>
+            This code will expire in
+            {{expiryMinutes}}
+            minutes
+          </p>
+        </div>
+
+        <div class='security-notice'>
+          <h4>Security Notice</h4>
+          <p>For your security, never share this verification code with anyone.
+            BridgePay representatives will never ask for this code.</p>
+        </div>
+
+        <p style='color: #666666; font-size: 14px; margin-top: 20px;'>
+          If you didn't request this verification code, please ignore this email
+          or contact our support team.
+        </p>
+      </div>
+
+      <div class='footer'>
+        <div class='social-links'>
+          <a href='#' target='_blank'>Facebook</a>
+          <a href='#' target='_blank'>Twitter</a>
+          <a href='#' target='_blank'>LinkedIn</a>
+          <a href='#' target='_blank'>Instagram</a>
+        </div>
+
+        <div class='footer-text'>
+          <p>© {{year}} BridgePay. All rights reserved.</p>
+          <p style='margin-top: 8px;'>This is an automated message, please do
+            not reply.</p>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

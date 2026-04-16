@@ -1,0 +1,287 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Welcome to BridgePay</title>
+    <link
+      href="https://fonts.googleapis.com/css?family=Roboto"
+      rel="stylesheet"
+    />
+    <style>
+      /* Reset styles */
+      body,
+      p,
+      div,
+      span,
+      h1,
+      h2,
+      h3,
+      h4,
+      h5,
+      h6 {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      body {
+        font-family:
+          Roboto,
+          -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          Oxygen,
+          Ubuntu,
+          Cantarell,
+          sans-serif;
+        line-height: 1.6;
+        color: #1a1a1a;
+        background-color: #ffffff;
+        font-size: 16px;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+      }
+
+      .container {
+        max-width: 600px;
+        margin: 20px auto;
+        border-radius: 16px;
+        overflow: hidden;
+        background-color: #ffffff;
+        box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3);
+      }
+
+      .header {
+        text-align: center;
+        padding: 40px 20px;
+        background: linear-gradient(135deg, #9244d4, #ec2b84);
+        position: relative;
+      }
+
+      .header::before {
+        content: '';
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        background: rgba(0, 0, 0, 0.2);
+        z-index: 1;
+      }
+
+      .header img {
+        max-width: 200px;
+        height: auto;
+        position: relative;
+        z-index: 2;
+        background: #ffffff;
+        padding: 20px;
+        filter: brightness(1.1) contrast(1.1);
+      }
+
+      .content {
+        padding: 40px 30px;
+        text-align: center;
+        color: #1a1a1a;
+        background-color: #ffffff;
+      }
+
+      .welcome-box {
+        background-color: #ffffff;
+        border-radius: 12px;
+        padding: 30px;
+        margin: 20px 0;
+        box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+      }
+
+      .title {
+        font-size: 24px;
+        font-weight: 600;
+        color: #1a1a1a;
+        margin-bottom: 16px;
+      }
+
+      .description {
+        color: #1d1d1d;
+        font-size: 16px;
+        margin-bottom: 30px;
+        padding: 0 20px;
+      }
+
+      .features-list {
+        text-align: left;
+        margin: 20px 0;
+        padding: 0 20px;
+      }
+
+      .feature-item {
+        margin-bottom: 15px;
+        color: #1d1d1d;
+        display: flex;
+        align-items: flex-start;
+      }
+
+      .feature-item::before {
+        content: '✓';
+        color: #9244d4;
+        margin-right: 10px;
+        font-weight: bold;
+      }
+
+      .cta-button {
+        display: inline-block;
+        background: linear-gradient(135deg, #9244d4, #ec2b84);
+        color: #ffffff;
+        padding: 12px 30px;
+        border-radius: 8px;
+        text-decoration: none;
+        font-weight: 600;
+        margin: 20px 0;
+        transition: opacity 0.3s ease;
+      }
+
+      .cta-button:hover {
+        opacity: 0.9;
+      }
+
+      .footer {
+        background-color: #e0e0e0;
+        padding: 30px;
+        text-align: center;
+        border-top: 1px solid #333333;
+      }
+
+      .social-links {
+        margin-bottom: 20px;
+      }
+
+      .social-link {
+        display: inline-block;
+        margin: 0 10px;
+        color: #9244d4;
+        text-decoration: none;
+        font-size: 14px;
+        font-weight: 800;
+      }
+
+      .social-link:hover {
+        color: #ec2b84;
+      }
+
+      .footer-text {
+        color: #1a1a1a;
+        font-size: 12px;
+        line-height: 1.6;
+      }
+
+      @media only screen and (max-width: 480px) {
+        .container {
+          margin: 10px;
+          border-radius: 12px;
+        }
+
+        .content {
+          padding: 30px 20px;
+        }
+
+        .title {
+          font-size: 20px;
+        }
+
+        .description {
+          font-size: 14px;
+          padding: 0 10px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <div class="header">
+        <img
+          src="https://www.bridgepay.com.ng/bridgepay-logo-base.svg"
+          alt="BridgePay"
+        />
+      </div>
+
+      <div class="content">
+        <div class="welcome-box">
+          <h1 class="title">
+            Welcome to BridgePay, {{var:userName:Test User}}!
+          </h1>
+
+          <p class="description">
+            Thank you for choosing BridgePay as your trusted payment solutions
+            partner. We're excited to have you on board!
+          </p>
+
+          <div class="features-list">
+            <div class="feature-item">
+              Secure and reliable payment processing
+            </div>
+            <div class="feature-item">Real-time transaction monitoring</div>
+            <div class="feature-item">24/7 customer support</div>
+            <div class="feature-item">
+              Comprehensive analytics and reporting
+            </div>
+          </div>
+
+          <a
+            href="{{var:dashboardUrl:https://app.bridgepay.com.ng}}"
+            class="cta-button"
+            target="_blank"
+          >
+            Access Your Dashboard
+          </a>
+
+          <p style="color: #1d1d1d; font-size: 14px; margin-top: 20px">
+            Need help getting started? Check out our
+            <a
+              href="{{var:docsUrl:https://bridgepay.com.ng/docs}}"
+              style="color: #9244d4; text-decoration: none"
+              >documentation</a
+            >
+            or contact our support team.
+          </p>
+        </div>
+      </div>
+
+      <div class="footer">
+        <div class="social-links">
+          <a
+            href="https://facebook.com/bridgepayng"
+            class="social-link"
+            target="_blank"
+            >Facebook</a
+          >
+          <a
+            href="https://twitter.com/bridgepayng"
+            class="social-link"
+            target="_blank"
+            >Twitter</a
+          >
+          <a
+            href="https://linkedin.com/company/bridgepayng"
+            class="social-link"
+            target="_blank"
+            >LinkedIn</a
+          >
+          <a
+            href="https://instagram.com/bridgepayng"
+            class="social-link"
+            target="_blank"
+            >Instagram</a
+          >
+        </div>
+
+        <div class="footer-text">
+          <p>© {{var:year:2025}} BridgePay. All rights reserved.</p>
+          <p style="margin-top: 8px">
+            This is an automated message, please do not reply.
+          </p>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

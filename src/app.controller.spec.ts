@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { NotFoundException } from '@nestjs/common';
+import { Request } from 'express';
 import { AppController } from './app.controller';
-import { AppService } from './app.service';
 
 describe('AppController', () => {
   let appController: AppController;
@@ -8,15 +9,15 @@ describe('AppController', () => {
   beforeEach(async () => {
     const app: TestingModule = await Test.createTestingModule({
       controllers: [AppController],
-      providers: [AppService],
     }).compile();
 
     appController = app.get<AppController>(AppController);
   });
 
-  describe('root', () => {
-    it('should return "Hello World!"', () => {
-      expect(appController.getHello()).toBe('Hello World!');
+  describe('notFound', () => {
+    it('should throw NotFoundException for unmatched routes', () => {
+      const mockReq = { method: 'GET', path: '/unknown' } as unknown as Request;
+      expect(() => appController.notFound(mockReq)).toThrow(NotFoundException);
     });
   });
 });

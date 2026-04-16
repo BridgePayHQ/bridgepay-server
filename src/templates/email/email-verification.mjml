@@ -1,0 +1,127 @@
+<mjml>
+  <mj-head>
+    <mj-title>Email Verification - BridgePay</mj-title>
+    <mj-font
+      name="Roboto"
+      href="https://fonts.googleapis.com/css?family=Roboto"
+    />
+    <mj-attributes>
+      <mj-all
+        font-family="Roboto, -apple-system, BlinkMacSystemFont, 'Segoe UI', Oxygen, Ubuntu, Cantarell, sans-serif"
+      />
+      <mj-text font-size="16px" color="#1a1a1a" line-height="1.6" />
+    </mj-attributes>
+    <mj-style>
+      .otp-digit { display: inline-block; width: 45px; height: 45px;
+      line-height: 45px; text-align: center; background: #f8f9fa; border: 2px
+      solid #9244D4; border-radius: 8px; font-size: 24px; font-weight: 600;
+      color: #9244D4; margin: 0 4px; } .security-notice { background-color:
+      rgba(146, 68, 212, 0.05); border-left: 4px solid #9244D4; padding: 16px;
+      border-radius: 0 8px 8px 0; } .social-link { color: #9244D4 !important;
+      text-decoration: none; margin: 0 10px; }
+    </mj-style>
+  </mj-head>
+
+  <mj-body background-color="#f8f9fa">
+    <mj-wrapper padding="20px">
+      <mj-section background-color="#ffffff" border-radius="16px" padding="0">
+        <!-- Header -->
+        <mj-section
+          background="linear-gradient(135deg, #9244D4, #EC2B84)"
+          padding="40px 20px"
+        >
+          <mj-column>
+            <mj-image
+              src="https://bridgepay.com.ng/oshoakef/2024/10/BRIDGEPAY-LOGO-0-160x35.png"
+              alt="BridgePay"
+              width="180px"
+              align="center"
+            />
+          </mj-column>
+        </mj-section>
+
+        <!-- Content -->
+        <mj-section padding="40px 30px">
+          <mj-column>
+            <mj-text font-size="24px" font-weight="600" align="center">
+              Welcome to BridgePay!
+            </mj-text>
+
+            <mj-text align="center" padding-top="16px">
+              Thank you for choosing BridgePay. To get started, please verify
+              your email address using the verification code below:
+            </mj-text>
+
+            <!-- OTP Display -->
+            <mj-text align="center" padding-top="30px" padding-bottom="30px">
+              <div class="otp-digit">{{var:otp[0]}}</div>
+              <div class="otp-digit">{{var:otp[1]}}</div>
+              <div class="otp-digit">{{var:otp[2]}}</div>
+              <div class="otp-digit">{{var:otp[3]}}</div>
+              <div class="otp-digit">{{var:otp[4]}}</div>
+              <div class="otp-digit">{{var:otp[5]}}</div>
+            </mj-text>
+
+            <mj-text align="center" color="#666666" font-size="14px">
+              This code will expire in {{var:expiryMinutes}} minutes
+            </mj-text>
+
+            <!-- Security Notice -->
+            <mj-text css-class="security-notice" padding-top="30px">
+              <strong style="color: #9244d4; display: block; margin-bottom: 8px"
+                >Security Notice</strong
+              >
+              For your security, never share this verification code with anyone.
+              BridgePay representatives will never ask for this code through
+              email, phone, or any other means.
+            </mj-text>
+
+            <mj-text color="#666666" font-size="14px" padding-top="20px">
+              If you didn't request this verification code, please ignore this
+              email or contact our support team at support@bridgepay.com.ng
+            </mj-text>
+          </mj-column>
+        </mj-section>
+
+        <!-- Footer -->
+        <mj-section
+          background-color="#f8f9fa"
+          border-top="1px solid #eee"
+          padding="30px"
+        >
+          <mj-column>
+            <mj-text align="center" padding-bottom="20px">
+              <a href="https://facebook.com/bridgepayng" class="social-link"
+                >Facebook</a
+              >
+              <a href="https://twitter.com/bridgepayng" class="social-link"
+                >Twitter</a
+              >
+              <a
+                href="https://linkedin.com/company/bridgepayng"
+                class="social-link"
+                >LinkedIn</a
+              >
+              <a href="https://instagram.com/bridgepayng" class="social-link"
+                >Instagram</a
+              >
+            </mj-text>
+
+            <mj-text align="center" color="#666666" font-size="12px">
+              © {{var:year}} BridgePay. All rights reserved.
+            </mj-text>
+
+            <mj-text
+              align="center"
+              color="#666666"
+              font-size="12px"
+              padding-top="8px"
+            >
+              This is an automated message, please do not reply.
+            </mj-text>
+          </mj-column>
+        </mj-section>
+      </mj-section>
+    </mj-wrapper>
+  </mj-body>
+</mjml>

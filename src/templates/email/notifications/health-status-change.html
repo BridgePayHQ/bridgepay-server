@@ -1,0 +1,383 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Health Status Change - BridgePay</title>
+    <link
+      href="https://fonts.googleapis.com/css?family=Roboto"
+      rel="stylesheet"
+    />
+    <style>
+      /* Reset styles */
+      body,
+      p,
+      div,
+      span,
+      h1,
+      h2,
+      h3,
+      h4,
+      h5,
+      h6 {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      body {
+        font-family:
+          Roboto,
+          -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          Oxygen,
+          Ubuntu,
+          Cantarell,
+          sans-serif;
+        line-height: 1.6;
+        color: #1a1a1a;
+        background-color: #ffffff;
+        font-size: 16px;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+      }
+
+      .container {
+        max-width: 600px;
+        margin: 20px auto;
+        border-radius: 16px;
+        overflow: hidden;
+        background-color: #ffffff;
+        box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3);
+      }
+
+      .header {
+        text-align: center;
+        padding: 40px 20px;
+        background: linear-gradient(135deg, #9244d4, #ec2b84);
+        position: relative;
+      }
+
+      .header::before {
+        content: '';
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        background: rgba(0, 0, 0, 0.2);
+        z-index: 1;
+      }
+
+      .header img {
+        max-width: 200px;
+        height: auto;
+        position: relative;
+        z-index: 2;
+        background: #ffffff;
+        padding: 20px;
+        filter: brightness(1.1) contrast(1.1);
+      }
+
+      .content {
+        padding: 40px 30px;
+        text-align: center;
+        color: #1a1a1a;
+        background-color: #ffffff;
+      }
+
+      .status-box {
+        background-color: #ffffff;
+        border-radius: 12px;
+        padding: 30px;
+        margin: 20px 0;
+        box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+      }
+
+      .title {
+        font-size: 24px;
+        font-weight: 600;
+        color: #1a1a1a;
+        margin-bottom: 16px;
+      }
+
+      .description {
+        color: #1d1d1d;
+        font-size: 16px;
+        margin-bottom: 30px;
+        padding: 0 20px;
+      }
+
+      .status-details {
+        background-color: #f8f8f8;
+        border-radius: 8px;
+        padding: 20px;
+        margin: 20px 0;
+        text-align: left;
+      }
+
+      .status-item {
+        margin-bottom: 15px;
+        color: #1d1d1d;
+      }
+
+      .status-label {
+        font-weight: 600;
+        color: #1a1a1a;
+        margin-bottom: 5px;
+      }
+
+      .status-value {
+        padding: 8px 12px;
+        border-radius: 4px;
+        font-weight: 500;
+        display: inline-block;
+      }
+
+      .status-value.up {
+        background-color: #e6f4ea;
+        color: #1e8e3e;
+      }
+
+      .status-value.down {
+        background-color: #fce8e6;
+        color: #d93025;
+      }
+
+      .status-value.degraded {
+        background-color: #fef7e0;
+        color: #f9ab00;
+      }
+
+      .status-timeline {
+        display: flex;
+        align-items: center;
+        margin: 20px 0;
+        padding: 0 20px;
+      }
+
+      .timeline-item {
+        flex: 1;
+        text-align: center;
+        position: relative;
+      }
+
+      .timeline-item::after {
+        content: '';
+        position: absolute;
+        top: 50%;
+        right: 0;
+        width: 100%;
+        height: 2px;
+        background-color: #e0e0e0;
+        transform: translateY(-50%);
+      }
+
+      .timeline-item:last-child::after {
+        display: none;
+      }
+
+      .timeline-status {
+        background-color: #ffffff;
+        border: 2px solid #9244d4;
+        border-radius: 50%;
+        width: 12px;
+        height: 12px;
+        margin: 0 auto 8px;
+        position: relative;
+        z-index: 1;
+      }
+
+      .timeline-label {
+        font-size: 12px;
+        color: #666666;
+      }
+
+      .cta-button {
+        display: inline-block;
+        background: linear-gradient(135deg, #9244d4, #ec2b84);
+        color: #ffffff;
+        padding: 12px 30px;
+        border-radius: 8px;
+        text-decoration: none;
+        font-weight: 600;
+        margin: 20px 0;
+        transition: opacity 0.3s ease;
+      }
+
+      .cta-button:hover {
+        opacity: 0.9;
+      }
+
+      .footer {
+        background-color: #e0e0e0;
+        padding: 30px;
+        text-align: center;
+        border-top: 1px solid #333333;
+      }
+
+      .social-links {
+        margin-bottom: 20px;
+      }
+
+      .social-link {
+        display: inline-block;
+        margin: 0 10px;
+        color: #9244d4;
+        text-decoration: none;
+        font-size: 14px;
+        font-weight: 800;
+      }
+
+      .social-link:hover {
+        color: #ec2b84;
+      }
+
+      .footer-text {
+        color: #1a1a1a;
+        font-size: 12px;
+        line-height: 1.6;
+      }
+
+      @media only screen and (max-width: 480px) {
+        .container {
+          margin: 10px;
+          border-radius: 12px;
+        }
+
+        .content {
+          padding: 30px 20px;
+        }
+
+        .title {
+          font-size: 20px;
+        }
+
+        .description {
+          font-size: 14px;
+          padding: 0 10px;
+        }
+
+        .status-details {
+          padding: 15px;
+        }
+
+        .status-timeline {
+          padding: 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <div class="header">
+        <img
+          src="https://www.bridgepay.com.ng/bridgepay-logo-base.svg"
+          alt="BridgePay"
+        />
+      </div>
+
+      <div class="content">
+        <div class="status-box">
+          <h1 class="title">System Status Update</h1>
+
+          <p class="description">
+            There has been a change in the health status of one or more system
+            components.
+          </p>
+
+          <div class="status-details">
+            <div class="status-item">
+              <div class="status-label">Component</div>
+              <div class="status-value {{var:statusClass:up}}">
+                {{var:componentName:BridgePay API}}
+              </div>
+            </div>
+            <div class="status-item">
+              <div class="status-label">Previous Status</div>
+              <div class="status-value {{var:previousStatusClass:up}}">
+                {{var:previousStatus:Operational}}
+              </div>
+            </div>
+            <div class="status-item">
+              <div class="status-label">Current Status</div>
+              <div class="status-value {{var:currentStatusClass:up}}">
+                {{var:currentStatus:Operational}}
+              </div>
+            </div>
+            <div class="status-item">
+              <div class="status-label">Change Detected At</div>
+              <div class="status-value">
+                {{var:timestamp:2025-03-06 10:00:00}}
+              </div>
+            </div>
+          </div>
+
+          <div class="status-timeline">
+            <div class="timeline-item">
+              <div class="timeline-status"></div>
+              <div class="timeline-label">Issue Detected</div>
+            </div>
+            <div class="timeline-item">
+              <div class="timeline-status"></div>
+              <div class="timeline-label">Investigation</div>
+            </div>
+            <div class="timeline-item">
+              <div class="timeline-status"></div>
+              <div class="timeline-label">Resolution</div>
+            </div>
+          </div>
+
+          <a
+            href="{{var:dashboardUrl:https://status.bridgepay.com.ng}}"
+            class="cta-button"
+            target="_blank"
+          >
+            View System Status
+          </a>
+
+          <p style="color: #1d1d1d; font-size: 14px; margin-top: 20px">
+            Our team has been notified and is actively monitoring the situation.
+          </p>
+        </div>
+      </div>
+
+      <div class="footer">
+        <div class="social-links">
+          <a
+            href="https://facebook.com/bridgepayng"
+            class="social-link"
+            target="_blank"
+            >Facebook</a
+          >
+          <a
+            href="https://twitter.com/bridgepayng"
+            class="social-link"
+            target="_blank"
+            >Twitter</a
+          >
+          <a
+            href="https://linkedin.com/company/bridgepayng"
+            class="social-link"
+            target="_blank"
+            >LinkedIn</a
+          >
+          <a
+            href="https://instagram.com/bridgepayng"
+            class="social-link"
+            target="_blank"
+            >Instagram</a
+          >
+        </div>
+
+        <div class="footer-text">
+          <p>© {{var:year:2025}} BridgePay. All rights reserved.</p>
+          <p style="margin-top: 8px">
+            This is an automated message, please do not reply.
+          </p>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

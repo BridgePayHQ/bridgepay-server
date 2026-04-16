@@ -1,15 +1,50 @@
 import { Module } from '@nestjs/common';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { MongooseModule } from '@nestjs/mongoose';
+import { JwtModule } from '@nestjs/jwt';
+import { EventEmitterModule } from '@nestjs/event-emitter';
+import configuration from './config/configuration';
+import { MailModule } from './app/modules/mail/mail.module';
 import { AppController } from './app.controller';
-import { AppService } from './app.service';
 
+/**
+ * Root application module.
+ *
+ * Feature modules are added here per phase as they are ported:
+ * - Phase 2: AuthModule, UsersModule, WalletsModule
+ * - Phase 3: TransactionsModule, TransferModule, CardsModule, ExchangeRateModule, ServiceFeeModule, CurrenciesModule, PaymentRequestsModule, WebhookModule
+ * - Phase 4: KYCModule, MasterModule, SystemConfigModule, StorageModule, HealthCheckModule, ProviderRouterModule, ProviderHealthModule
+ * - Phase 5: AuditModule, AnalyticsModule, PaymentAssistantsModule
+ */
 @Module({
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
+      load: [configuration],
     }),
+
+    EventEmitterModule.forRoot(),
+
+    MongooseModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: (configService: ConfigService) => ({
+        uri: configService.get<string>('MONGO_URL'),
+      }),
+    }),
+
+    JwtModule.registerAsync({
+      global: true,
+      inject: [ConfigService],
+      useFactory: (configService: ConfigService) => ({
+        secret: configService.get<string>('JWT_SECRET'),
+        signOptions: {
+          expiresIn: configService.get<string>('JWT_EXPIRATION', '7d'),
+        },
+      }),
+    }),
+
+    MailModule,
   ],
   controllers: [AppController],
-  providers: [AppService],
 })
 export class AppModule {}

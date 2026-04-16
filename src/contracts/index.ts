@@ -1,0 +1,4 @@
+export * from './user.interface';
+export * from './transaction.interface';
+export * from './wallet.interface';
+export * from './user-service.interface';

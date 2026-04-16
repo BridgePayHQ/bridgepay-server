@@ -8,7 +8,7 @@ Modules are ranked by **porting priority** — dependencies-first, then core fea
 ## Legend
 
 - ⚪ **Phase 0 — Coding Standards & Foundations** ✅ (style guide + reusable utilities)
-- 🔴 **Phase 1 — Foundation** (must port first, everything depends on these)
+- 🔴 **Phase 1 — Foundation** ✅ (must port first, everything depends on these)
 - 🟠 **Phase 2 — Core Business** (primary user-facing features)
 - 🟡 **Phase 3 — Financial Operations** (money movement, cards, payments)
 - 🟢 **Phase 4 — Admin & Compliance** (admin tools, KYC, audit)
@@ -51,99 +51,112 @@ Established before any module porting begins. All code must follow [NEST_CODING_
 
 ---
 
-## 🔴 Phase 1 — Foundation (Infrastructure Layer)
+## 🔴 Phase 1 — Foundation (Infrastructure Layer) ✅
 
 These have **zero** API endpoints but are imported everywhere. Port these first.
 
-### 1.1 `common/` — Shared Utilities
+### 1.1 `common/` — Shared Utilities ✅
 
 > **Source:** `src/common/` (14 subdirectories, 71 files)
 
-| Subdirectory | Purpose |
-|---|---|
-| `decorators/` | `@CurrentUser`, `@Public`, `@Roles`, `@RequirePermissions` (6 files) |
-| `guards/` | `RolesGuard` |
-| `enums/` | `UserRole`, `Permission` (added in Phase 0) |
-| `dtos/` | Shared DTOs (excludes `PaginationDto` - done in Phase 0) |
-| `exceptions/` | Custom exception filters (9 files) |
-| `interceptors/` | Response interceptors |
-| `controllers/` | Base `ResponseController` class |
-| `constants/` | App constants |
-| `schemas/` | Shared Mongoose schemas (9 files) |
-| `services/` | Shared services |
-| `utils/` | Utility functions |
-| `http/` | HTTP client services including SafeHaven client (26 files) |
-| `sudo/` | Sudo API integration client (9 files) |
-| `test-data/` | Test fixtures |
+| Subdirectory | Status | Notes |
+|---|---|---|
+| `decorators/` | ✅ Phase 0 | `@CurrentUser`, `@Public`, `@Roles`, `@RequirePermissions` |
+| `guards/` | ✅ | `RolesGuard` — reads `user.roles` array; integrates with `hasRole()`/`hasPermission()` in Phase 2 |
+| `enums/` | ✅ | `UserRole` (6 roles incl. `ACCOUNT_OFFICER`, `CUSTOMER_SERVICE`), `Permission` (70+ granular permissions) |
+| `dtos/` | ✅ Phase 0 | `PaginationDto` |
+| `exceptions/` | ✅ | `BaseException`, `AuthException`, `DatabaseException`, `ProviderException`, `ValidationException`, `CustomException`, `AppExceptionFilter` |
+| `interceptors/` | ✅ Phase 0 | `ResponseInterceptor` |
+| `constants/` | ✅ | `ROLE_PERMISSIONS` map |
+| `schemas/` | ✅ | `Address`, `Country`, `State`, `LGA`, `Status` (+ all status enums), `Guarantor`, `NextOfKin`, `UserAuditLog`, `Dispute` |
+| `utils/` | ✅ | `hashPassword`, `comparePassword`, `compareTransactionPin` |
+| `http/` | ⏳ Phase 4 | Maplerad, SafeHaven, TheSafeHaven HTTP clients |
+| `sudo/` | ⏳ Phase 4 | Sudo API integration client |
+| `test-data/` | ⏳ Phase 5 | Test fixtures |
 
 ---
 
-### 1.2 `config/` — Application Configuration
+### 1.2 `config/` — Application Configuration ✅
 
 > **Source:** `src/config/` (5 files)
 
-| File | Purpose |
-|---|---|
-| [configuration.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-backend/src/config/configuration.ts) | Main app config (18KB — env vars, provider settings) |
-| [logger.config.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-backend/src/config/logger.config.ts) | Winston logger configuration |
-| [mailer.config.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-backend/src/config/mailer.config.ts) | Mailjet/email configuration |
-| [countries.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-backend/src/config/countries.ts) | Countries reference data |
-| [states-and-lgas.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-backend/src/config/states-and-lgas.ts) | Nigerian states/LGAs reference data |
+| File | Status | Notes |
+|---|---|---|
+| `config/interfaces/config.interface.ts` | ✅ **New** | Extracted from `master/interfaces/` — config no longer depends on a feature module |
+| `configuration.ts` | ✅ | All provider configs (Sudo, Maplerad, SafeHaven), system settings, health config |
+| `logger.config.ts` | ✅ | Winston logger — console + file transports (error.log, combined.log) |
+| `mailer.config.ts` | ➖ Not ported | Backend used `@nestjs-modules/mailer`; replaced by `MailModule` (Resend + Nodemailer) |
+| `countries.ts` | ➖ Deferred | Static reference data — moved to `database/` alongside seeds when `DataSeeder` is built (Phase 2) |
+| `states-and-lgas.ts` | ➖ Deferred | Same as above |
 
 ---
 
-### 1.3 `contracts/` — Shared Interfaces
+### 1.3 `contracts/` — Shared Interfaces ✅
 
 > **Source:** `src/contracts/` (5 files)
 
-Shared TypeScript interfaces/types used across modules.
+| File | Status | Notes |
+|---|---|---|
+| `user.interface.ts` | ✅ | `IUser`, `IUserPhone`, `IUserAddress` — added `safehaven_id` field missing from backend |
+| `transaction.interface.ts` | ✅ | `ITransaction` + `TransactionMode`, `TransactionStatus`, `TransactionType` enums |
+| `wallet.interface.ts` | ✅ | `IWallet` |
+| `user-service.interface.ts` | ✅ | `IUserService` + `USER_SERVICE_TOKEN` injection token |
+| `index.ts` | ✅ | Barrel export |
 
 ---
 
-### 1.4 `database/` — Database Layer
+### 1.4 `database/` — Database Layer ✅ (scaffold)
 
 > **Source:** `src/database/` (16 files)
 
-| Item | Purpose |
-|---|---|
-| `schemas/` | Base database schemas |
-| `seeds/` | Data seeding scripts (6 files) |
-| `migrations/` | Database migrations (4 files) |
-| `seed.module.ts` | Seed module |
-| `seed.command.ts` | CLI seed command |
-| `config.seed.ts` | System config seed |
-| `data.seed.ts` | Data seed (23KB) |
+| Item | Status | Notes |
+|---|---|---|
+| `seeds/seed.command.ts` | ✅ | CLI command scaffold — seeders wired in per phase |
+| `seeds/seed.module.ts` | ✅ | Lean module with phase-by-phase comments for adding seeders |
+| `seeds/data.seed.ts` | ⏳ Phase 2 | Depends on User, Wallet, Card, KYC, PaymentAssistant schemas |
+| `seeds/config.seed.ts` | ⏳ Phase 4 | Depends on SystemConfig schema |
+| `seeds/exchange-rate.seed.ts` | ⏳ Phase 3 | Depends on ExchangeRate schema |
+| `seeds/service-fee.seed.ts` | ⏳ Phase 3 | Depends on ServiceFee schema |
+| `schemas/provider-health-entity.schema.ts` | ⏳ Phase 4 | Belongs with ProviderHealth module |
+| `schemas/routing-history.schema.ts` | ⏳ Phase 4 | Belongs with ProviderRouter module |
+| `migrations/` | ⏳ Phase 2 | Both migrations depend on User schema |
 
 ---
 
-### 1.5 `templates/` — Email Templates
+### 1.5 `templates/` — Email Templates ✅
 
 > **Source:** `src/templates/` (17 files)
 
-Email/notification templates (OTP, welcome, password reset, etc.)
+All templates copied into `src/templates/email/`. Three payment templates (`payment-confirmed.html`, `payment-recorded.html`, `payment-rejected.html`) moved from root into `email/` for consistency. All email templates now live under one directory.
 
 ---
 
-### 1.6 `app/modules/` — Shared Modules
+### 1.6 `app/modules/` — Shared Modules ✅
 
 > **Source:** `src/app/modules/` (6 files)
 
-| Module | Purpose |
-|---|---|
-| `mail/mail.service.ts` | Email sending service (Mailjet) |
+| File | Status | Notes |
+|---|---|---|
+| `mail/interfaces/mail.interface.ts` | ✅ | `IMailOptions`, `IEmailTrackingInfo`, `IEmailProviderConfig`, `EmailProvider` enum |
+| `mail/providers/base-mail.provider.ts` | ✅ | Abstract base with retry logic and tracking info formatting |
+| `mail/providers/resend.provider.ts` | ✅ | Primary provider via Resend SDK |
+| `mail/providers/nodemailer.provider.ts` | ✅ | Fallback provider via Resend SMTP |
+| `mail/mail.service.ts` | ✅ | Primary + fallback orchestration, `sendMail`, `sendBulkMail` — removed unused `upsertTemplate` |
+| `mail/mail.module.ts` | ✅ | `@Global()` module — `MailService` available everywhere without re-importing |
 
 ---
 
-### 1.7 `main.ts` & `app.module.ts` — App Bootstrap
+### 1.7 `main.ts` & `app.module.ts` — App Bootstrap ✅
 
 > **Source:** `src/main.ts`, `src/app/app.module.ts`, `src/app/app.controller.ts`, `src/cli.ts`
 
-| File | Purpose |
-|---|---|
-| [main.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-backend/src/main.ts) | App bootstrap (Swagger, CORS, compression, helmet, winston) |
-| [app.module.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-backend/src/app/app.module.ts) | Root module wiring |
-| [app.controller.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-backend/src/app/app.controller.ts) | Root health check |
-| [cli.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-backend/src/cli.ts) | CLI entry point |
+| File | Status | Notes |
+|---|---|---|
+| `main.ts` | ✅ | Winston logger, body parser (15MB), CORS (dev permissive / prod restrictive), Helmet, cookie-parser, compression, URI versioning, Swagger, global pipes/filters/interceptors |
+| `app.module.ts` | ✅ | `ConfigModule` (with `configuration.ts`), `EventEmitterModule`, `MongooseModule`, `JwtModule` (global), `MailModule` — feature modules added per phase |
+| `app.controller.ts` | ✅ | 404 catch-all (`@All('*')`) — ensures all unmatched routes go through `AppExceptionFilter` |
+| `app.service.ts` | ➖ Removed | Unused stub — deleted |
+| `cli.ts` | ✅ | `nestjs-command` CLI entry point for running seed commands |
 
 ---
 
@@ -597,7 +610,7 @@ No dedicated controller — used internally by other modules.
 | Phase | Modules | Endpoints | Priority |
 |-------|---------|-----------|----------|
 | ⚪ Phase 0 | Coding standards, utility foundations, pagination strategy | — | ✅ **DONE** |
-| 🔴 Phase 1 | Foundation (common, config, database, templates, modules) | 0 (internal) | **CRITICAL** |
+| 🔴 Phase 1 | Foundation (common, config, database, templates, modules) | 0 (internal) | ✅ **DONE** |
 | 🟠 Phase 2 | Auth, Users, Wallets | ~22 | **HIGH** |
 | 🟡 Phase 3 | Transactions, Transfer, Cards, Exchange, Fees, Currencies, Payment Requests, Webhook | ~43 | **HIGH** |
 | 🟢 Phase 4 | KYC, Tiers, SafeHaven, Config, Storage, Health, Providers | ~46 | **MEDIUM** |

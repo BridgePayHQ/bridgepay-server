@@ -1,0 +1,364 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Provider Failure Alert - BridgePay</title>
+    <link
+      href="https://fonts.googleapis.com/css?family=Roboto"
+      rel="stylesheet"
+    />
+    <style>
+      /* Reset styles */
+      body,
+      p,
+      div,
+      span,
+      h1,
+      h2,
+      h3,
+      h4,
+      h5,
+      h6 {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      body {
+        font-family:
+          Roboto,
+          -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          Oxygen,
+          Ubuntu,
+          Cantarell,
+          sans-serif;
+        line-height: 1.6;
+        color: #1a1a1a;
+        background-color: #ffffff;
+        font-size: 16px;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+      }
+
+      .container {
+        max-width: 600px;
+        margin: 20px auto;
+        border-radius: 16px;
+        overflow: hidden;
+        background-color: #ffffff;
+        box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3);
+      }
+
+      .header {
+        text-align: center;
+        padding: 40px 20px;
+        background: linear-gradient(135deg, #9244d4, #ec2b84);
+        position: relative;
+      }
+
+      .header::before {
+        content: '';
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        background: rgba(0, 0, 0, 0.2);
+        z-index: 1;
+      }
+
+      .header img {
+        max-width: 200px;
+        height: auto;
+        position: relative;
+        z-index: 2;
+        background: #ffffff;
+        padding: 20px;
+        filter: brightness(1.1) contrast(1.1);
+      }
+
+      .content {
+        padding: 40px 30px;
+        text-align: center;
+        color: #1a1a1a;
+        background-color: #ffffff;
+      }
+
+      .alert-box {
+        background-color: #ffffff;
+        border-radius: 12px;
+        padding: 30px;
+        margin: 20px 0;
+        box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+        border-left: 4px solid #ff4444;
+      }
+
+      .title {
+        font-size: 24px;
+        font-weight: 600;
+        color: #ff4444;
+        margin-bottom: 16px;
+      }
+
+      .description {
+        color: #1d1d1d;
+        font-size: 16px;
+        margin-bottom: 30px;
+        padding: 0 20px;
+      }
+
+      .failure-details {
+        background-color: #f8f8f8;
+        border-radius: 8px;
+        padding: 20px;
+        margin: 20px 0;
+        text-align: left;
+      }
+
+      .detail-item {
+        margin-bottom: 15px;
+        color: #1d1d1d;
+      }
+
+      .detail-label {
+        font-weight: 600;
+        color: #1a1a1a;
+        margin-bottom: 5px;
+      }
+
+      .detail-value {
+        color: #1d1d1d;
+        background-color: #fff;
+        padding: 8px;
+        border-radius: 4px;
+        border: 1px solid #eee;
+        font-family: monospace;
+      }
+
+      .error-code {
+        display: inline-block;
+        background-color: #fce8e6;
+        color: #d93025;
+        padding: 4px 8px;
+        border-radius: 4px;
+        font-family: monospace;
+        font-size: 14px;
+        margin-top: 5px;
+      }
+
+      .impact-section {
+        background-color: #fff3e0;
+        border-radius: 8px;
+        padding: 20px;
+        margin: 20px 0;
+        text-align: left;
+      }
+
+      .impact-title {
+        color: #f57c00;
+        font-weight: 600;
+        margin-bottom: 10px;
+      }
+
+      .impact-list {
+        list-style-type: none;
+        padding: 0;
+        margin: 0;
+      }
+
+      .impact-item {
+        margin-bottom: 8px;
+        color: #1d1d1d;
+        display: flex;
+        align-items: flex-start;
+      }
+
+      .impact-item::before {
+        content: '⚠️';
+        margin-right: 8px;
+      }
+
+      .cta-button {
+        display: inline-block;
+        background: linear-gradient(135deg, #9244d4, #ec2b84);
+        color: #ffffff;
+        padding: 12px 30px;
+        border-radius: 8px;
+        text-decoration: none;
+        font-weight: 600;
+        margin: 20px 0;
+        transition: opacity 0.3s ease;
+      }
+
+      .cta-button:hover {
+        opacity: 0.9;
+      }
+
+      .footer {
+        background-color: #e0e0e0;
+        padding: 30px;
+        text-align: center;
+        border-top: 1px solid #333333;
+      }
+
+      .social-links {
+        margin-bottom: 20px;
+      }
+
+      .social-link {
+        display: inline-block;
+        margin: 0 10px;
+        color: #9244d4;
+        text-decoration: none;
+        font-size: 14px;
+        font-weight: 800;
+      }
+
+      .social-link:hover {
+        color: #ec2b84;
+      }
+
+      .footer-text {
+        color: #1a1a1a;
+        font-size: 12px;
+        line-height: 1.6;
+      }
+
+      @media only screen and (max-width: 480px) {
+        .container {
+          margin: 10px;
+          border-radius: 12px;
+        }
+
+        .content {
+          padding: 30px 20px;
+        }
+
+        .title {
+          font-size: 20px;
+        }
+
+        .description {
+          font-size: 14px;
+          padding: 0 10px;
+        }
+
+        .failure-details,
+        .impact-section {
+          padding: 15px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <div class="header">
+        <img
+          src="https://www.bridgepay.com.ng/bridgepay-logo-base.svg"
+          alt="BridgePay"
+        />
+      </div>
+
+      <div class="content">
+        <div class="alert-box">
+          <h1 class="title">Provider Failure Alert</h1>
+
+          <p class="description">
+            A critical failure has been detected with one of our payment
+            providers. Immediate attention may be required.
+          </p>
+
+          <div class="failure-details">
+            <div class="detail-item">
+              <div class="detail-label">Provider Name</div>
+              <div class="detail-value">{{var:providerName:Sudo}}</div>
+            </div>
+            <div class="detail-item">
+              <div class="detail-label">Failure Type</div>
+              <div class="detail-value">{{var:failureType:Timeout}}</div>
+              <div class="error-code">Error {{var:errorCode:ETIMEDOUT}}</div>
+            </div>
+            <div class="detail-item">
+              <div class="detail-label">Time of Failure</div>
+              <div class="detail-value">
+                {{var:timestamp:2025-03-06 10:00:00}}
+              </div>
+            </div>
+            <div class="detail-item">
+              <div class="detail-label">Last Successful Operation</div>
+              <div class="detail-value">
+                {{var:lastSuccessful:2025-03-06 09:50:00}}
+              </div>
+            </div>
+          </div>
+
+          <div class="impact-section">
+            <h3 class="impact-title">Potential Impact</h3>
+            <ul class="impact-list">
+              <li class="impact-item">
+                Transactions through this provider may be temporarily affected
+              </li>
+              <li class="impact-item">
+                Alternative providers will be used where possible
+              </li>
+              <li class="impact-item">
+                Some services may experience increased latency
+              </li>
+            </ul>
+          </div>
+
+          <a
+            href="{{var:dashboardUrl:https://status.bridgepay.com.ng}}"
+            class="cta-button"
+            target="_blank"
+          >
+            View System Status
+          </a>
+
+          <p style="color: #1d1d1d; font-size: 14px; margin-top: 20px">
+            We will send another notification once the issue has been resolved.
+          </p>
+        </div>
+      </div>
+
+      <div class="footer">
+        <div class="social-links">
+          <a
+            href="https://facebook.com/bridgepayng"
+            class="social-link"
+            target="_blank"
+            >Facebook</a
+          >
+          <a
+            href="https://twitter.com/bridgepayng"
+            class="social-link"
+            target="_blank"
+            >Twitter</a
+          >
+          <a
+            href="https://linkedin.com/company/bridgepayng"
+            class="social-link"
+            target="_blank"
+            >LinkedIn</a
+          >
+          <a
+            href="https://instagram.com/bridgepayng"
+            class="social-link"
+            target="_blank"
+            >Instagram</a
+          >
+        </div>
+
+        <div class="footer-text">
+          <p>© {{var:year:2025}} BridgePay. All rights reserved.</p>
+          <p style="margin-top: 8px">
+            This is an automated message, please do not reply.
+          </p>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

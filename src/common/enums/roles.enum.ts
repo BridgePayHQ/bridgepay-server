@@ -1,9 +1,8 @@
-/**
- * User roles used throughout the application for RBAC.
- */
 export enum UserRole {
   USER = 'USER',
   ADMIN = 'ADMIN',
   SUPER_ADMIN = 'SUPER_ADMIN',
+  ACCOUNT_OFFICER = 'ACCOUNT_OFFICER',
+  CUSTOMER_SERVICE = 'CUSTOMER_SERVICE',
   PAYMENT_ASSISTANT = 'PAYMENT_ASSISTANT',
 }

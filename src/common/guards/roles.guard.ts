@@ -1,0 +1,60 @@
+import {
+  Injectable,
+  CanActivate,
+  ExecutionContext,
+  ForbiddenException,
+} from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import { UserRole } from '../enums/roles.enum';
+import { Permission } from '../enums/permissions.enum';
+
+@Injectable()
+export class RolesGuard implements CanActivate {
+  constructor(private readonly reflector: Reflector) {}
+
+  canActivate(context: ExecutionContext): boolean {
+    const requiredRoles = this.reflector.get<UserRole[]>(
+      'roles',
+      context.getHandler(),
+    );
+    const requiredPermissions = this.reflector.get<Permission[]>(
+      'permissions',
+      context.getHandler(),
+    );
+
+    if (!requiredRoles && !requiredPermissions) {
+      return true;
+    }
+
+    const request = context.switchToHttp().getRequest<{
+      user?: { roles?: UserRole[]; custom_permissions?: Permission[] };
+    }>();
+    const user = request.user;
+
+    if (!user) {
+      throw new ForbiddenException('User not authenticated');
+    }
+
+    if (requiredRoles) {
+      const hasRole = requiredRoles.some((role) => user.roles?.includes(role));
+      if (!hasRole) {
+        throw new ForbiddenException('Insufficient role permissions');
+      }
+    }
+
+    if (requiredPermissions) {
+      const userPermissions: Permission[] = [
+        ...(user.custom_permissions ?? []),
+      ];
+
+      const hasPermissions = requiredPermissions.every((permission) =>
+        userPermissions.includes(permission),
+      );
+      if (!hasPermissions) {
+        throw new ForbiddenException('Insufficient permissions');
+      }
+    }
+
+    return true;
+  }
+}

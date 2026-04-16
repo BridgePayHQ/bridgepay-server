@@ -1,14 +1,93 @@
 import { NestFactory, Reflector } from '@nestjs/core';
-import { ValidationPipe } from '@nestjs/common';
+import { ValidationPipe, VersioningType, Logger } from '@nestjs/common';
+import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
+import helmet from 'helmet';
+import compression from 'compression';
+import cookieParser from 'cookie-parser';
+import * as bodyParser from 'body-parser';
 import { AppModule } from './app.module';
 import { AppExceptionFilter } from './common/exceptions/app.exception-filter';
 import { ResponseInterceptor } from './common/interceptors/response.interceptor';
+import { winstonLogger } from './config/logger.config';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, { logger: winstonLogger });
 
-  // Global validation pipe
+  const configService = app.get(ConfigService);
+  const mainLogger = new Logger('Bootstrap');
+
+  // Body parser — 15MB limit for KYC document uploads
+  app.use(bodyParser.json({ limit: '15mb' }));
+  app.use(bodyParser.urlencoded({ limit: '15mb', extended: true }));
+
+  // CORS
+  const rawOrigins = process.env.CORS_ORIGIN || '*';
+  const allowedOrigins = rawOrigins
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (process.env.NODE_ENV === 'development') {
+    mainLogger.warn(
+      'NODE_ENV=development — allowing all CORS origins for local testing',
+    );
+    app.enableCors({
+      origin: true,
+      methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
+      allowedHeaders: [
+        'Content-Type',
+        'Authorization',
+        'X-Requested-With',
+        'Accept',
+        'Origin',
+      ],
+      credentials: true,
+      preflightContinue: false,
+      optionsSuccessStatus: 204,
+    });
+  } else {
+    app.enableCors({
+      origin: (
+        origin: string | undefined,
+        callback: (err: Error | null, allow?: boolean) => void,
+      ) => {
+        if (!origin) { callback(null, true); return; }
+        if (allowedOrigins.length === 1 && allowedOrigins[0] === '*') {
+          callback(null, true); return;
+        }
+        if (allowedOrigins.includes(origin)) {
+          callback(null, true); return;
+        }
+        mainLogger.warn(`Blocked CORS origin: ${origin}`);
+        callback(new Error(`Origin ${origin} not allowed by CORS`));
+      },
+      methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
+      allowedHeaders: [
+        'Content-Type',
+        'Authorization',
+        'X-Requested-With',
+        'Accept',
+        'Origin',
+      ],
+      credentials: true,
+      preflightContinue: false,
+      optionsSuccessStatus: 204,
+    });
+  }
+
+  // Security & middleware
+  app.use(helmet());
+  app.use(cookieParser());
+  app.use(compression());
+
+  // API versioning
+  app.enableVersioning({
+    type: VersioningType.URI,
+    defaultVersion: '1',
+  });
+
+  // Global pipes, filters, interceptors
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
@@ -16,13 +95,55 @@ async function bootstrap() {
       transform: true,
     }),
   );
-
-  // Global exception filter
-  app.useGlobalFilters(new AppExceptionFilter(app.get(ConfigService)));
-
-  // Global response interceptor
+  app.useGlobalFilters(new AppExceptionFilter(configService));
   app.useGlobalInterceptors(new ResponseInterceptor(app.get(Reflector)));
 
-  await app.listen(process.env.PORT ?? 3000);
+  // Swagger
+  const swaggerConfig = new DocumentBuilder()
+    .setTitle('BridgePay')
+    .setDescription(
+      `
+The API documentation for the BridgePay application.
+
+## Authentication
+All endpoints except those marked with \`@Public()\` require JWT Bearer authentication.
+
+## Authorization
+Endpoints are protected by roles and permissions:
+- **SUPER_ADMIN**: Full system access
+- **ADMIN**: Administrative access
+- **ACCOUNT_OFFICER**: Limited admin access
+- **CUSTOMER_SERVICE**: Read-only support access
+- **PAYMENT_ASSISTANT**: Payment processing access
+- **USER**: Standard user access
+    `.trim(),
+    )
+    .setVersion('1.0')
+    .addTag('Public', 'Endpoints that do not require authentication')
+    .addTag('Auth', 'Authentication endpoints')
+    .addTag('Users', 'User management endpoints')
+    .addTag('Wallets', 'Wallet endpoints')
+    .addTag('Transactions', 'Transaction endpoints')
+    .addTag('Cards', 'Card management endpoints')
+    .addTag('KYC', 'Know Your Customer endpoints')
+    .addTag('Payment Requests', 'Payment request endpoints')
+    .addTag('Admin', 'Administrative endpoints')
+    .addTag('System', 'System configuration and health endpoints')
+    .addBearerAuth({
+      type: 'http',
+      scheme: 'bearer',
+      bearerFormat: 'JWT',
+      description: 'Enter your JWT token',
+    })
+    .build();
+
+  SwaggerModule.setup('docs', app, () =>
+    SwaggerModule.createDocument(app, swaggerConfig),
+  );
+
+  const port = process.env.PORT || 3300;
+  await app.listen(port);
+  mainLogger.log(`BridgePay server running on port ${port}`);
 }
-bootstrap();
+
+void bootstrap();
