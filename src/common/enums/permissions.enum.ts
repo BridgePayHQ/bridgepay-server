@@ -1,0 +1,39 @@
+/**
+ * Granular permissions used with @RequirePermissions() decorator.
+ */
+export enum Permission {
+  // User permissions
+  VIEW_PROFILE = 'VIEW_PROFILE',
+  UPDATE_PROFILE = 'UPDATE_PROFILE',
+
+  // Card permissions
+  VIEW_CARD = 'VIEW_CARD',
+  CREATE_CARD = 'CREATE_CARD',
+  FUND_CARD = 'FUND_CARD',
+
+  // Transaction permissions
+  VIEW_TRANSACTIONS = 'VIEW_TRANSACTIONS',
+  CREATE_TRANSACTION = 'CREATE_TRANSACTION',
+  VERIFY_TRANSACTION = 'VERIFY_TRANSACTION',
+
+  // Wallet permissions
+  VIEW_WALLET = 'VIEW_WALLET',
+  MANAGE_WALLET = 'MANAGE_WALLET',
+
+  // KYC permissions
+  VIEW_KYC = 'VIEW_KYC',
+  MANAGE_KYC = 'MANAGE_KYC',
+  VERIFY_KYC = 'VERIFY_KYC',
+
+  // Storage permissions
+  UPLOAD_FILES = 'UPLOAD_FILES',
+  DOWNLOAD_FILES = 'DOWNLOAD_FILES',
+  VIEW_FILES = 'VIEW_FILES',
+  DELETE_FILES = 'DELETE_FILES',
+
+  // System / Admin permissions
+  VIEW_SYSTEM_HEALTH = 'VIEW_SYSTEM_HEALTH',
+  MANAGE_SYSTEM_HEALTH = 'MANAGE_SYSTEM_HEALTH',
+  MANAGE_SYSTEM_SETTINGS = 'MANAGE_SYSTEM_SETTINGS',
+  VIEW_AUDIT_LOGS = 'VIEW_AUDIT_LOGS',
+}

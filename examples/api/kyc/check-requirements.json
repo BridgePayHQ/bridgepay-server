@@ -1,0 +1,41 @@
+{
+  "request": {
+    "method": "GET",
+    "url": "/api/v1/kyc/tiers/check-requirements/TIER_1",
+    "headers": {
+      "Authorization": "Bearer {access_token}"
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "meets_requirements": true,
+      "missing_requirements": []
+    }
+  },
+  "error_responses": {
+    "400": {
+      "status": 400,
+      "body": {
+        "statusCode": 400,
+        "message": "Invalid tier level",
+        "error": "Bad Request"
+      }
+    },
+    "404": {
+      "status": 404,
+      "body": {
+        "statusCode": 404,
+        "message": "User not found",
+        "error": "Not Found"
+      }
+    }
+  },
+  "example_with_missing_requirements": {
+    "status": 200,
+    "body": {
+      "meets_requirements": false,
+      "missing_requirements": ["bvn", "identity_document", "identity_photo"]
+    }
+  }
+}

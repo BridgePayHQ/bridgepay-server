@@ -1,0 +1,59 @@
+/**
+ * Enum representing error codes used across the application.
+ * Each code maps to a specific type of error for consistent error handling.
+ *
+ * Ranges:
+ *  - 1xxx: Authentication & Authorization
+ *  - 2xxx: Validation
+ *  - 3xxx: Resource
+ *  - 4xxx: Provider / External API
+ *  - 5xxx: Transaction / Financial
+ *  - 6xxx: Account
+ *  - 7xxx: Card
+ *  - 9xxx: System / Internal
+ */
+export enum ErrorCodes {
+  // Authentication & Authorization (1xxx)
+  UNAUTHORIZED = 1001,
+  INVALID_CREDENTIALS = 1002,
+  TOKEN_EXPIRED = 1003,
+  INSUFFICIENT_PERMISSIONS = 1004,
+  INVALID_TOKEN = 1005,
+
+  // Validation (2xxx)
+  VALIDATION_ERROR = 2001,
+  INVALID_INPUT = 2002,
+  MISSING_REQUIRED_FIELD = 2003,
+  INVALID_FORMAT = 2004,
+
+  // Resource (3xxx)
+  RESOURCE_NOT_FOUND = 3001,
+  RESOURCE_ALREADY_EXISTS = 3002,
+  RESOURCE_CONFLICT = 3003,
+
+  // Provider / External API (4xxx)
+  PROVIDER_ERROR = 4001,
+  PROVIDER_UNAVAILABLE = 4002,
+  PROVIDER_TIMEOUT = 4003,
+  PROVIDER_INVALID_RESPONSE = 4004,
+
+  // Transaction / Financial (5xxx)
+  TRANSACTION_FAILED = 5001,
+  INSUFFICIENT_FUNDS = 5002,
+  INVALID_TRANSACTION = 5003,
+
+  // Account (6xxx)
+  ACCOUNT_CREATION_FAILED = 6001,
+  MAX_ACCOUNT_LIMIT_REACHED = 6002,
+
+  // Card (7xxx)
+  CARD_CREATION_FAILED = 7001,
+  CARD_RETRIEVAL_FAILED = 7002,
+  CARD_FUNDING_FAILED = 7003,
+
+  // System / Internal (9xxx)
+  INTERNAL_SERVER_ERROR = 9001,
+  DATABASE_ERROR = 9002,
+  NETWORK_ERROR = 9003,
+  UNEXPECTED_ERROR = 9999,
+}
