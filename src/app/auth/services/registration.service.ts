@@ -1,0 +1,507 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
+import { JwtService } from '@nestjs/jwt';
+import { ConfigService } from '@nestjs/config';
+import * as bcrypt from 'bcrypt';
+import { ulid } from 'ulid';
+import { AuthException } from '@common/exceptions/auth.exception';
+import { ValidationException } from '@common/exceptions/validation.exception';
+import { ProviderException } from '@common/exceptions/provider.exception';
+import { ErrorCodes } from '@common/exceptions/error-codes.enum';
+import { UserRole } from '@common/enums/roles.enum';
+import { SafeHavenService } from '../../../common/http/safehaven/safehaven.service';
+import { OtpService } from './otp.service';
+import {
+  RegistrationSession,
+  RegistrationSessionDocument,
+  RegistrationStep,
+  IdentityType,
+  VerifiedIdentity,
+} from '../schemas/registration-session.schema';
+import { User, UserDocument, UserPhone } from '../../users/schemas/user.schema';
+import { Wallet, WalletDocument } from '../../wallets/schemas/wallet.schema';
+import { Account, AccountDocument } from '../schemas/account.schema';
+
+@Injectable()
+export class RegistrationService {
+  private readonly logger = new Logger(RegistrationService.name);
+  private readonly BCRYPT_ROUNDS = 10;
+
+  constructor(
+    @InjectModel(RegistrationSession.name)
+    private readonly sessionModel: Model<RegistrationSessionDocument>,
+    @InjectModel(User.name)
+    private readonly userModel: Model<UserDocument>,
+    @InjectModel(Wallet.name)
+    private readonly walletModel: Model<WalletDocument>,
+    @InjectModel(Account.name)
+    private readonly accountModel: Model<AccountDocument>,
+    private readonly otpService: OtpService,
+    private readonly safeHavenService: SafeHavenService,
+    private readonly jwtService: JwtService,
+    private readonly configService: ConfigService,
+  ) {}
+
+  // ─── Step 1: Initiate email verification ──────────────────────────────────
+
+  /**
+   * Creates (or resets) a registration session and emails a 6-digit OTP.
+   * Calling this again for the same email acts as an OTP resend and resets
+   * any partially completed identity steps.
+   */
+  async initiateEmailVerification(
+    email: string,
+    referralCode?: string,
+  ): Promise<void> {
+    const existingUser = await this.userModel.findOne({ email });
+    if (existingUser) {
+      throw new ValidationException(
+        'An account with this email already exists.',
+        { email: ['This email address is already registered.'] },
+        ErrorCodes.RESOURCE_ALREADY_EXISTS,
+      );
+    }
+
+    const otp = this.otpService.generate();
+
+    await this.sessionModel.findOneAndUpdate(
+      { email },
+      {
+        email,
+        referral_code: referralCode,
+        email_otp: otp,
+        email_otp_expires_at: this.otpService.expiresAt(),
+        step: RegistrationStep.EMAIL_OTP_PENDING,
+        // Clear any progress from a previous attempt
+        identity_type: undefined,
+        identity_number: undefined,
+        entered_dob: undefined,
+        safehaven_identity_id: undefined,
+        verified_identity: undefined,
+        expires_at: new Date(Date.now() + 60 * 60 * 1_000),
+      },
+      { upsert: true, new: true },
+    );
+
+    await this.otpService.sendEmailVerification(email, otp);
+    this.logger.log(`Registration initiated for ${email}`);
+  }
+
+  // ─── Step 2: Verify email OTP ─────────────────────────────────────────────
+
+  /**
+   * Validates the email OTP and advances the session to EMAIL_VERIFIED.
+   *
+   * @returns A short-lived `sessionToken` the client must include (as Bearer)
+   *          in all subsequent registration requests.
+   */
+  async verifyEmail(
+    email: string,
+    otp: string,
+  ): Promise<{ sessionToken: string }> {
+    const session = await this.sessionModel.findOne({ email });
+
+    if (!session) {
+      throw new AuthException(
+        'No pending registration found for this email. Please start from step 1.',
+        ErrorCodes.INVALID_TOKEN,
+      );
+    }
+
+    if (session.step > RegistrationStep.EMAIL_OTP_PENDING) {
+      throw new AuthException(
+        'Email is already verified. Proceed to the next step.',
+        ErrorCodes.INVALID_TOKEN,
+      );
+    }
+
+    if (this.otpService.isExpired(session.email_otp_expires_at)) {
+      throw new AuthException(
+        'This OTP has expired. Please request a new one from step 1.',
+        ErrorCodes.TOKEN_EXPIRED,
+      );
+    }
+
+    if (session.email_otp !== otp) {
+      throw new AuthException(
+        'Incorrect OTP. Please check your email and try again.',
+        ErrorCodes.INVALID_CREDENTIALS,
+      );
+    }
+
+    session.step = RegistrationStep.EMAIL_VERIFIED;
+    session.email_otp = '';
+    await session.save();
+
+    const sessionToken = this.issueSessionToken(
+      session.id as string,
+      email,
+    );
+
+    this.logger.log(`Email verified for ${email}`);
+    return { sessionToken };
+  }
+
+  // ─── Step 3: Submit identity ──────────────────────────────────────────────
+
+  /**
+   * Calls SafeHaven's identity initiation endpoint.
+   * SafeHaven sends an OTP to the phone number linked to the BVN/NIN.
+   *
+   * Calling this again (re-submit) is allowed when the session is at
+   * IDENTITY_SUBMITTED — it simply triggers a new SafeHaven initiation.
+   */
+  async submitIdentity(
+    session: RegistrationSessionDocument,
+    identityType: IdentityType,
+    identityNumber: string,
+    dob: string,
+  ): Promise<void> {
+    const debitAccount =
+      this.configService.get<string>('SAFEHAVEN_DEBIT_ACCOUNT') ?? '';
+
+    let identityId: string;
+    try {
+      if (this.configService.get<string>('NODE_ENV') === 'development') {
+        this.logger.log(
+          `[DEV MODE] Mocking SafeHaven identity initiation for ${session.email}`,
+        );
+        identityId = 'DEV_IDENTITY_ID';
+      } else {
+        const record = await this.safeHavenService.identity().initiate({
+          type: identityType,
+          number: identityNumber,
+          debitAccountNumber: debitAccount,
+        });
+        identityId = record._id;
+      }
+    } catch (error) {
+      this.logger.error(
+        `SafeHaven identity initiation failed for ${session.email}`,
+        error,
+      );
+      throw new ProviderException(
+        'Identity verification could not be initiated. Please check your details and try again.',
+        ErrorCodes.PROVIDER_ERROR,
+        'safehaven',
+        'identity.initiate',
+      );
+    }
+
+    session.identity_type = identityType;
+    session.identity_number = identityNumber;
+    session.entered_dob = dob;
+    session.safehaven_identity_id = identityId;
+    session.step = RegistrationStep.IDENTITY_SUBMITTED;
+    await session.save();
+
+    this.logger.log(
+      `Identity submitted for ${session.email} — type: ${identityType}, SafeHaven ID: ${identityId}`,
+    );
+  }
+
+  // ─── Step 4: Verify identity OTP ─────────────────────────────────────────
+
+  /**
+   * Validates the OTP SafeHaven sent to the BVN/NIN registered phone.
+   * Also compares the user-supplied DOB against SafeHaven's record.
+   */
+  async verifyIdentityOtp(
+    session: RegistrationSessionDocument,
+    otp: string,
+  ): Promise<void> {
+    let verifiedIdentity: VerifiedIdentity;
+
+    try {
+      if (
+        this.configService.get<string>('NODE_ENV') === 'development' &&
+        otp === '123456'
+      ) {
+        this.logger.log(
+          `[DEV MODE] Mocking SafeHaven identity validation for ${session.email}`,
+        );
+        verifiedIdentity = {
+          firstName: 'John',
+          lastName: 'Doe',
+          dob: session.entered_dob || '1990-01-01',
+          phone: '08011112222',
+        };
+      } else {
+        const record = await this.safeHavenService.identity().validate({
+          // At IDENTITY_SUBMITTED, these fields are guaranteed to be set
+          identityId: session.safehaven_identity_id!,
+          type: session.identity_type!,
+          otp,
+        });
+
+        // ── DOB comparison ──────────────────────────────────────────────────
+        if (record.dateOfBirth) {
+          const safehavenDob = this.normaliseDob(record.dateOfBirth);
+          const enteredDob = this.normaliseDob(session.entered_dob ?? '');
+
+          if (safehavenDob !== enteredDob) {
+            throw new ValidationException(
+              'Date of birth does not match your identity records.',
+              {
+                dob: [
+                  'The date of birth you entered does not match your BVN/NIN records.',
+                ],
+              },
+              ErrorCodes.VALIDATION_ERROR,
+            );
+          }
+        } else {
+          this.logger.warn(
+            `SafeHaven did not return dateOfBirth for ${session.email} — skipping DOB check`,
+          );
+        }
+
+        verifiedIdentity = {
+          firstName: record.firstName ?? '',
+          middleName: record.middleName,
+          lastName: record.lastName ?? '',
+          dob: record.dateOfBirth
+            ? this.normaliseDob(record.dateOfBirth)
+            : (session.entered_dob ?? ''),
+          phone: record.phoneNumber ?? '',
+        };
+      }
+    } catch (error) {
+      // Re-throw ValidationException (DOB mismatch) as-is
+      if (error instanceof ValidationException) throw error;
+
+      this.logger.error(
+        `SafeHaven identity validation failed for ${session.email}`,
+        error,
+      );
+      throw new AuthException(
+        'Identity OTP verification failed. Please check the code and try again.',
+        ErrorCodes.INVALID_CREDENTIALS,
+      );
+    }
+
+    session.verified_identity = verifiedIdentity;
+    session.step = RegistrationStep.IDENTITY_VERIFIED;
+    await session.save();
+
+    this.logger.log(`Identity verified for ${session.email}`);
+  }
+
+  // ─── Step 5: Identity preview ─────────────────────────────────────────────
+
+  /** Returns the identity data confirmed by SafeHaven for the user to review. */
+  getIdentityPreview(session: RegistrationSessionDocument) {
+    // At IDENTITY_VERIFIED, verified_identity is guaranteed to be set
+    const identity = session.verified_identity!;
+
+    return {
+      firstName: identity.firstName,
+      middleName: identity.middleName ?? null,
+      lastName: identity.lastName,
+      dob: identity.dob,
+    };
+  }
+
+  // ─── Step 6: Complete registration ───────────────────────────────────────
+
+  /**
+   * Creates the User, Wallet, and SafeHaven sub-account, then issues the
+   * main application JWT.
+   *
+   * Sub-account creation failure is non-fatal: the user record is still
+   * created and the account can be provisioned in a follow-up job.
+   */
+  async completeRegistration(
+    session: RegistrationSessionDocument,
+    password: string,
+  ) {
+    const {
+      email,
+      identity_type,
+      identity_number,
+      safehaven_identity_id,
+    } = session;
+
+    // At IDENTITY_VERIFIED, all of these are guaranteed to be set
+    const identity = session.verified_identity!;
+    const idType = identity_type!;
+    const idNumber = identity_number!;
+    const idSafehavenId = safehaven_identity_id!;
+
+    // ── User ──────────────────────────────────────────────────────────────
+    const userId = ulid();
+    const hashedPassword = await bcrypt.hash(password, this.BCRYPT_ROUNDS);
+
+    const user = (await this.userModel.create({
+      id: userId,
+      email,
+      password: hashedPassword,
+      firstname: identity.firstName,
+      middlename: identity.middleName,
+      lastname: identity.lastName,
+      dob: identity.dob,
+      phone: this.parsePhone(identity.phone),
+      identity_type: idType,
+      identity_number: idNumber,
+      safehaven_identity_id: idSafehavenId,
+      roles: [UserRole.USER],
+      tier: 0,
+      kyc_level: 0,
+      is_verified: false,
+      is_email_verified: true,
+      last_login: new Date(),
+    })) as UserDocument;
+
+    // ── Wallet ────────────────────────────────────────────────────────────
+    const walletId = ulid();
+    await this.walletModel.create({
+      id: walletId,
+      user_id: userId,
+      wallet_name: 'Naira Wallet',
+      currency_code: 'NGN',
+      balance: 0,
+    });
+
+    // ── SafeHaven sub-account ─────────────────────────────────────────────
+    const reference = ulid();
+    await this.provisionSafeHavenAccount({
+      userId,
+      walletId,
+      email,
+      phone: identity.phone,
+      identityType: idType,
+      identityNumber: idNumber,
+      identityId: idSafehavenId,
+      reference,
+    });
+
+    // ── Clean up session ──────────────────────────────────────────────────
+    await this.sessionModel.deleteOne({ _id: session._id });
+
+    // ── Issue main JWT ────────────────────────────────────────────────────
+    const accessToken = this.jwtService.sign({
+      sub: userId,
+      email,
+      roles: [UserRole.USER],
+    });
+
+    const userProfile = user.toObject();
+
+    this.logger.log(`Registration complete for ${email} (user: ${String(userProfile.id)})`);
+
+    return {
+      accessToken,
+      user: {
+        id: userProfile.id,
+        email: userProfile.email,
+        firstname: userProfile.firstname,
+        lastname: userProfile.lastname,
+      },
+    };
+  }
+
+  // ─── Private helpers ──────────────────────────────────────────────────────
+
+  private issueSessionToken(sessionId: string, email: string): string {
+    return this.jwtService.sign(
+      { sub: sessionId, email, purpose: 'registration' },
+      {
+        secret: this.configService.get<string>('REGISTRATION_JWT_SECRET'),
+        expiresIn: '1h',
+      },
+    );
+  }
+
+  /**
+   * Normalise various DOB formats from SafeHaven to YYYY-MM-DD.
+   * SafeHaven may return DD-MM-YYYY or DD/MM/YYYY.
+   */
+  private normaliseDob(dob: string): string {
+    if (!dob) return '';
+
+    const cleaned = dob.replace(/\//g, '-');
+
+    if (/^\d{4}-\d{2}-\d{2}$/.test(cleaned)) {
+      return cleaned; // already YYYY-MM-DD
+    }
+
+    if (/^\d{2}-\d{2}-\d{4}$/.test(cleaned)) {
+      const [day, month, year] = cleaned.split('-');
+      return `${year}-${month}-${day}`;
+    }
+
+    return cleaned;
+  }
+
+  /**
+   * Parse a Nigerian phone number into its country-code and local parts.
+   * Assumes +234 prefix if the number doesn't start with '+'.
+   */
+  private parsePhone(phone: string): UserPhone {
+    if (!phone) {
+      return { phone_country_code: '+234', phone_number: '' };
+    }
+    if (phone.startsWith('+')) {
+      // e.g. +2348012345678 → code: +234, number: 8012345678
+      return {
+        phone_country_code: phone.substring(0, 4),
+        phone_number: phone.substring(4),
+      };
+    }
+    return { phone_country_code: '+234', phone_number: phone };
+  }
+
+  /**
+   * Provision a SafeHaven virtual account and persist the Account record.
+   * Failure is logged but does not abort registration.
+   */
+  private async provisionSafeHavenAccount(params: {
+    userId: string;
+    walletId: string;
+    email: string;
+    phone: string;
+    identityType: IdentityType;
+    identityNumber: string;
+    identityId: string;
+    reference: string;
+  }): Promise<void> {
+    try {
+      const subAccount = await this.safeHavenService.accounts().createSubAccount({
+        phoneNumber: params.phone,
+        emailAddress: params.email,
+        externalReference: params.reference,
+        identityType: params.identityType,
+        identityNumber: params.identityNumber,
+        identityId: params.identityId,
+      });
+
+      await this.accountModel.create({
+        id: ulid(),
+        user_id: params.userId,
+        wallet_id: params.walletId,
+        reference: params.reference,
+        provider: 'safeheaven',
+        account_number: subAccount.accountNumber,
+        account_name: subAccount.accountName,
+        bank_name: 'SafeHaven MFB',
+      });
+
+      // Record the SafeHaven sub-account ID on the user
+      await this.userModel.updateOne(
+        { id: params.userId },
+        { safehaven_id: subAccount._id ?? params.reference },
+      );
+
+      this.logger.log(
+        `SafeHaven sub-account created for user ${params.userId}: ${subAccount.accountNumber}`,
+      );
+    } catch (error) {
+      // Non-fatal: the user is registered; account provisioning can be retried
+      this.logger.error(
+        `SafeHaven sub-account creation failed for user ${params.userId}. Will retry later.`,
+        error,
+      );
+    }
+  }
+}

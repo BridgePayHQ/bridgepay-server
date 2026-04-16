@@ -30,6 +30,7 @@
 ### Patterns & conventions
 
 - **Responses**: Return plain data. `ResponseInterceptor` handles standard wrapping.
+- **HATEOAS**: Every response includes `_links`. Use `@HateoasLinks<T>((data, req) => ({...}))` on controller methods to define navigation links. Paginated endpoints automatically receive `first/prev/self/next/last` links — no decorator needed. Import from `@common/decorators`.
 - **Errors**: Throw NestBuilt-in (`NotFoundException`, etc.) or `BaseException` for domain errors. Never use `res.status().json()`.
 - **Async**: Use `async/await` for all operations.
 - **Pagination**: Use `mongoose-paginate-v2`. Return paginate result directly to the interceptor.

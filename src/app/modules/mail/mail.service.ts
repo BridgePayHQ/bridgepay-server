@@ -1,5 +1,6 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import {
   IMailOptions,
   IEmailTrackingInfo,
@@ -7,16 +8,17 @@ import {
   EmailProvider,
 } from './interfaces/mail.interface';
 import { ResendMailProvider } from './providers/resend.provider';
-import { NodemailerProvider } from './providers/nodemailer.provider';
-import { BaseMailProvider } from './providers/base-mail.provider';
+import { MailEvents, SendBulkMailEvent, SendMailEvent } from './events/mail.events';
 
 @Injectable()
 export class MailService implements OnModuleInit {
   private readonly logger = new Logger(MailService.name);
-  private primaryProvider: BaseMailProvider;
-  private fallbackProvider: BaseMailProvider;
+  private provider: ResendMailProvider;
 
-  constructor(private readonly configService: ConfigService) {}
+  constructor(
+    private readonly configService: ConfigService,
+    private readonly eventEmitter: EventEmitter2,
+  ) {}
 
   async onModuleInit() {
     const resendApiKey = this.configService.get<string>('RESEND_API_KEY');
@@ -40,111 +42,46 @@ export class MailService implements OnModuleInit {
       retryDelay: 1000,
     };
 
-    const nodemailerConfig: IEmailProviderConfig = {
-      provider: EmailProvider.NODEMAILER,
-      apiKey: resendApiKey,
-      defaultFrom,
-      maxRetries: 3,
-      retryDelay: 1000,
-    };
-
-    this.primaryProvider = new ResendMailProvider(resendConfig);
-    const primaryValid = await this.primaryProvider.validateConfig();
-    if (!primaryValid) {
+    this.provider = new ResendMailProvider(resendConfig);
+    const valid = await this.provider.validateConfig();
+    if (!valid) {
       throw new Error('Resend provider validation failed. Check your API key.');
     }
-    this.logger.log('Resend provider initialized');
 
-    this.fallbackProvider = new NodemailerProvider(nodemailerConfig);
-    const fallbackValid = await this.fallbackProvider.validateConfig();
-    if (!fallbackValid) {
-      throw new Error(
-        'Nodemailer fallback validation failed. Check SMTP configuration.',
-      );
-    }
-    this.logger.log('Nodemailer fallback provider initialized');
+    this.logger.log('Resend provider initialized');
   }
 
   async sendMail(options: IMailOptions): Promise<IEmailTrackingInfo> {
-    const mailOptions = {
+    const mailOptions: IMailOptions = {
       ...options,
       from:
         options.from ??
-        this.configService.get<string>(
-          'MAIL_FROM',
-          'no-reply@bridgepay.com.ng',
-        ),
+        this.configService.get<string>('MAIL_FROM', 'no-reply@bridgepay.com.ng'),
     };
 
-    const mailId = `mail-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
-
-    const toDisplay = Array.isArray(mailOptions.to)
-      ? mailOptions.to.join(', ')
-      : mailOptions.to;
-
-    try {
-      this.logger.debug(
-        `[${mailId}] Sending via primary provider to ${toDisplay}`,
-      );
-      return await this.primaryProvider.sendMail(mailOptions);
-    } catch (primaryError: unknown) {
-      const primaryMsg =
-        primaryError instanceof Error ? primaryError.message : String(primaryError);
-      this.logger.warn(
-        `[${mailId}] Primary provider failed, falling back: ${primaryMsg}`,
-      );
-
-      try {
-        this.logger.debug(
-          `[${mailId}] Sending via fallback provider to ${toDisplay}`,
-        );
-        return await this.fallbackProvider.sendMail(mailOptions);
-      } catch (fallbackError: unknown) {
-        const fallbackMsg =
-          fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
-        this.logger.error(`[${mailId}] Both providers failed`, {
-          primaryError: primaryMsg,
-          fallbackError: fallbackMsg,
-          recipient: mailOptions.to,
-          subject: mailOptions.subject,
-        });
-        throw new Error(
-          `Failed to send email: ${fallbackMsg} (primary also failed: ${primaryMsg})`,
-        );
-      }
-    }
+    return this.provider.sendMail(mailOptions);
   }
 
-  async sendBulkMail(
+  /**
+   * Fire-and-forget bulk mail via the event system.
+   * Batching and rate-limiting are handled by MailEventListener.
+   */
+  emitBulkMail(
     baseOptions: Omit<IMailOptions, 'to'>,
     recipients: string[],
     batchSize: number = 50,
-  ): Promise<IEmailTrackingInfo[]> {
-    const results: IEmailTrackingInfo[] = [];
+  ): void {
+    this.eventEmitter.emit(
+      MailEvents.SEND_BULK,
+      new SendBulkMailEvent(baseOptions, recipients, batchSize),
+    );
+  }
 
-    for (let i = 0; i < recipients.length; i += batchSize) {
-      const batch = recipients.slice(i, i + batchSize);
-
-      const settled = await Promise.allSettled(
-        batch.map((to) => this.sendMail({ ...baseOptions, to })),
-      );
-
-      settled.forEach((result, index) => {
-        if (result.status === 'fulfilled') {
-          results.push(result.value);
-        } else {
-          this.logger.error(
-            `Failed to send to ${batch[index]}: ${result.reason}`,
-          );
-        }
-      });
-
-      // Rate-limit guard between batches
-      if (i + batchSize < recipients.length) {
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-      }
-    }
-
-    return results;
+  /**
+   * Fire-and-forget single mail via the event system.
+   * Useful when the caller does not need to await delivery.
+   */
+  emitMail(options: IMailOptions): void {
+    this.eventEmitter.emit(MailEvents.SEND_SINGLE, new SendMailEvent(options));
   }
 }

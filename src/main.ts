@@ -17,6 +17,11 @@ async function bootstrap() {
   const configService = app.get(ConfigService);
   const mainLogger = new Logger('Bootstrap');
 
+  // Set global prefix
+  app.setGlobalPrefix('api', {
+    exclude: ['/', 'docs'],
+  });
+
   // Body parser — 15MB limit for KYC document uploads
   app.use(bodyParser.json({ limit: '15mb' }));
   app.use(bodyParser.urlencoded({ limit: '15mb', extended: true }));

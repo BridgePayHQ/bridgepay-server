@@ -1,0 +1,175 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
+import { ResponseMessage } from '@common/decorators';
+import { RegistrationService } from '../services/registration.service';
+import {
+  InitiateEmailDto,
+  VerifyEmailDto,
+  SubmitIdentityDto,
+  VerifyIdentityOtpDto,
+  CompleteRegistrationDto,
+} from '../dtos/registration.dto';
+import {
+  RegistrationSessionGuard,
+  RequireRegistrationStep,
+} from '../guards/registration-session.guard';
+import type { RegistrationRequest } from '../guards/registration-session.guard';
+import { RegistrationStep } from '../schemas/registration-session.schema';
+
+/**
+ * Multi-step account registration flow (PERSONAL accounts).
+ *
+ * ┌───────┬───────────────────────────────────┬────────────────────────────────────┐
+ * │ Step  │ Endpoint                          │ What happens                       │
+ * ├───────┼───────────────────────────────────┼────────────────────────────────────┤
+ * │  1    │ POST /auth/register               │ Send email OTP                     │
+ * │  2    │ POST /auth/register/verify-email  │ Verify OTP → receive sessionToken  │
+ * │  3    │ POST /auth/register/identity      │ Submit BVN/NIN → SafeHaven OTP     │
+ * │  4    │ POST /auth/register/identity/verify│ Validate phone OTP + DOB check   │
+ * │  5    │ GET  /auth/register/identity/preview│ Review confirmed identity data   │
+ * │  6    │ POST /auth/register/complete      │ Set password → account created     │
+ * └───────┴───────────────────────────────────┴────────────────────────────────────┘
+ *
+ * Steps 3–6 require the `sessionToken` (from step 2) as a Bearer token.
+ */
+@ApiTags('Auth')
+@Controller('auth/register')
+export class RegistrationController {
+  constructor(private readonly registrationService: RegistrationService) {}
+
+  // ─── Step 1 ────────────────────────────────────────────────────────────────
+
+  @Post()
+  @ApiOperation({
+    summary: 'Step 1 — Initiate registration',
+    description:
+      'Submit an email address to start registration. A 6-digit OTP is sent to that address. ' +
+      'Calling this endpoint again for the same email resends the OTP and resets any progress.',
+  })
+  @ResponseMessage('Verification code sent to your email')
+  async initiateEmailVerification(
+    @Body() dto: InitiateEmailDto,
+  ): Promise<null> {
+    await this.registrationService.initiateEmailVerification(
+      dto.email,
+      dto.referral_code,
+    );
+    return null;
+  }
+
+  // ─── Step 2 ────────────────────────────────────────────────────────────────
+
+  @Post('verify-email')
+  @ApiOperation({
+    summary: 'Step 2 — Verify email OTP',
+    description:
+      'Submit the OTP received by email. On success, a `sessionToken` is returned. ' +
+      'Include it as `Authorization: Bearer <sessionToken>` in steps 3–6.',
+  })
+  @ResponseMessage('Email verified successfully')
+  async verifyEmail(@Body() dto: VerifyEmailDto) {
+    return this.registrationService.verifyEmail(dto.email, dto.otp);
+  }
+
+  // ─── Step 3 ────────────────────────────────────────────────────────────────
+
+  @Post('identity')
+  @UseGuards(RegistrationSessionGuard)
+  @RequireRegistrationStep(RegistrationStep.EMAIL_VERIFIED)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Step 3 — Submit BVN / NIN',
+    description:
+      'Provide identity type, the 11-digit number, and date of birth. ' +
+      'SafeHaven will look up the identity and send an OTP to the registered phone number. ' +
+      'Re-submitting this step triggers a new SafeHaven OTP (useful if the previous one expired).',
+  })
+  @ResponseMessage('Identity submitted — OTP sent to your registered phone number')
+  async submitIdentity(
+    @Req() req: RegistrationRequest,
+    @Body() dto: SubmitIdentityDto,
+  ): Promise<null> {
+    await this.registrationService.submitIdentity(
+      req.registrationSession,
+      dto.identity_type,
+      dto.identity_number,
+      dto.dob,
+    );
+    return null;
+  }
+
+  // ─── Step 4 ────────────────────────────────────────────────────────────────
+
+  @Post('identity/verify')
+  @UseGuards(RegistrationSessionGuard)
+  @RequireRegistrationStep(RegistrationStep.IDENTITY_SUBMITTED)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Step 4 — Verify identity OTP',
+    description:
+      'Submit the OTP sent to the phone number linked to your BVN/NIN. ' +
+      'The date of birth you entered in step 3 is validated against SafeHaven records.',
+  })
+  @ResponseMessage('Identity verified successfully')
+  async verifyIdentityOtp(
+    @Req() req: RegistrationRequest,
+    @Body() dto: VerifyIdentityOtpDto,
+  ): Promise<null> {
+    await this.registrationService.verifyIdentityOtp(
+      req.registrationSession,
+      dto.otp,
+    );
+    return null;
+  }
+
+  // ─── Step 5 ────────────────────────────────────────────────────────────────
+
+  @Get('identity/preview')
+  @UseGuards(RegistrationSessionGuard)
+  @RequireRegistrationStep(RegistrationStep.IDENTITY_VERIFIED)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Step 5 — Preview confirmed identity',
+    description:
+      'Returns the name and date of birth confirmed by SafeHaven. ' +
+      'Display this to the user so they can confirm it is correct before setting a password.',
+  })
+  @ResponseMessage('Identity data retrieved')
+  getIdentityPreview(@Req() req: RegistrationRequest) {
+    return this.registrationService.getIdentityPreview(req.registrationSession);
+  }
+
+  // ─── Step 6 ────────────────────────────────────────────────────────────────
+
+  @Post('complete')
+  @UseGuards(RegistrationSessionGuard)
+  @RequireRegistrationStep(RegistrationStep.IDENTITY_VERIFIED)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Step 6 — Complete registration',
+    description:
+      'Set a password to finalise account creation. ' +
+      'Returns an access token and basic user profile on success.',
+  })
+  @ResponseMessage('Account created successfully. Welcome to BridgePay!')
+  async completeRegistration(
+    @Req() req: RegistrationRequest,
+    @Body() dto: CompleteRegistrationDto,
+  ) {
+    return this.registrationService.completeRegistration(
+      req.registrationSession,
+      dto.password,
+    );
+  }
+}

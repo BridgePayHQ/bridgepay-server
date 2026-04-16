@@ -1,6 +1,4 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { NotFoundException } from '@nestjs/common';
-import { Request } from 'express';
 import { AppController } from './app.controller';
 
 describe('AppController', () => {
@@ -14,10 +12,12 @@ describe('AppController', () => {
     appController = app.get<AppController>(AppController);
   });
 
-  describe('notFound', () => {
-    it('should throw NotFoundException for unmatched routes', () => {
-      const mockReq = { method: 'GET', path: '/unknown' } as unknown as Request;
-      expect(() => appController.notFound(mockReq)).toThrow(NotFoundException);
+  describe('getHealth', () => {
+    it('should return health status', () => {
+      const result = appController.getHealth();
+      expect(result.status).toBe('success');
+      expect(result.message).toBe('BridgePay API is running');
+      expect(result.timestamp).toBeDefined();
     });
   });
 });

@@ -1,4 +1,4 @@
-import { WinstonModule } from 'nest-winston';
+import { WinstonModule, utilities as nestWinstonModuleUtilities } from 'nest-winston';
 import * as winston from 'winston';
 import * as path from 'path';
 
@@ -10,34 +10,14 @@ const logFormat = winston.format.combine(
 );
 
 const consoleFormat = winston.format.combine(
-  winston.format.colorize(),
-  winston.format.printf(
-    ({
-      timestamp,
-      level,
-      message,
-      stack,
-      ...metadata
-    }: {
-      timestamp: string;
-      level: string;
-      message: string;
-      stack?: string;
-      [key: string]: any;
-    }) => {
-      let log = `${timestamp} [${level}]: ${message} `;
-
-      if (Object.keys(metadata).length > 0) {
-        log += JSON.stringify(metadata);
-      }
-
-      if (stack) {
-        log += `\n${stack}`;
-      }
-
-      return log;
-    },
-  ),
+  winston.format.timestamp({ format: 'YYYY-MM-DD HH:mm:ss' }),
+  winston.format.ms(),
+  nestWinstonModuleUtilities.format.nestLike('BridgePay', {
+    colors: true,
+    prettyPrint: true,
+    processId: true,
+    appName: true,
+  }),
 );
 
 export const loggerConfig = {

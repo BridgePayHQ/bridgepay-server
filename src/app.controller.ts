@@ -1,10 +1,16 @@
-import { Controller, All, NotFoundException, Req } from '@nestjs/common';
-import type { Request } from 'express';
+import { Controller, Get, Version, VERSION_NEUTRAL } from '@nestjs/common';
+import { Public } from './common/decorators';
 
 @Controller()
 export class AppController {
-  @All('*')
-  notFound(@Req() req: Request) {
-    throw new NotFoundException(`Cannot ${req.method} ${req.path}`);
+  @Get()
+  @Public()
+  @Version(VERSION_NEUTRAL)
+  getHealth() {
+    return {
+      status: 'success',
+      message: 'BridgePay API is running',
+      timestamp: new Date().toISOString(),
+    };
   }
 }

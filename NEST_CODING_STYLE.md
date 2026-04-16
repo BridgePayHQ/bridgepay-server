@@ -459,31 +459,28 @@ throw new ProviderException(
 
 ---
 
-## Response Format
+## Response Format (HATEOAS)
 
-### Successful responses
+BridgePay follows **HATEOAS** (Hypermedia as the Engine of Application State). Every successful response includes a `_links` object that tells the client what it can do next, eliminating the need to hard-code URIs on the frontend.
 
-The `ResponseInterceptor` wraps all controller returns:
+### Envelope shape
 
 ```json
 {
   "status": "success",
-  "message": "Users retrieved successfully",
-  "data": { ... }
+  "message": "...",
+  "data": { ... },
+  "_links": {
+    "self":   { "href": "/v1/users/abc123", "method": "GET" },
+    "update": { "href": "/v1/users/abc123", "method": "PATCH" },
+    "delete": { "href": "/v1/users/abc123", "method": "DELETE" }
+  }
 }
 ```
 
-Controllers return plain data:
+The `_links` object uses **relation names** as keys (HAL-style). Every response carries at minimum a `self` link.
 
-```typescript
-// Controller returns:
-return this.usersService.getUsers(pagination);
-
-// Interceptor wraps to:
-// { "status": "success", "message": "Users retrieved successfully", "data": { docs: [...], totalDocs: ... } }
-```
-
-### Setting custom messages
+### Setting a custom message
 
 Use the `@ResponseMessage()` decorator:
 
@@ -495,9 +492,34 @@ async createUser(@Body() dto: CreateUserDto) {
 }
 ```
 
+### Adding HATEOAS links — `@HateoasLinks()`
+
+Use the `@HateoasLinks()` decorator with a factory function. The factory receives the resolved data and the incoming `Request`, so hrefs can be built dynamically from IDs in the response payload.
+
+```typescript
+import { HateoasLinks } from '@common/decorators';
+
+@Get(':id')
+@ResponseMessage('User retrieved successfully')
+@HateoasLinks<UserDocument>((data, req) => ({
+  self:   { href: `${req.baseUrl}/${data.id}`, method: 'GET' },
+  update: { href: `${req.baseUrl}/${data.id}`, method: 'PATCH' },
+  delete: { href: `${req.baseUrl}/${data.id}`, method: 'DELETE' },
+  cards:  { href: `${req.baseUrl}/${data.id}/cards`, method: 'GET' },
+}))
+async getUser(@Param('id') id: string) {
+  return this.usersService.getUser(id);
+}
+```
+
+**Rules**:
+- Factory-provided links are merged on top of any auto-generated links, so they can override defaults.
+- Links are optional per-method — add them wherever the client needs navigation context.
+- Bare endpoints with no decorator get a `self` link auto-generated from the current URL.
+
 ### Paginated responses
 
-Services return the raw `mongoose-paginate-v2` result, and the interceptor wraps it:
+For paginated endpoints, the interceptor **automatically generates** `first`, `prev`, `self`, `next`, and `last` links from the `mongoose-paginate-v2` payload. No decorator needed.
 
 ```json
 {
@@ -507,14 +529,44 @@ Services return the raw `mongoose-paginate-v2` result, and the interceptor wraps
     "docs": [...],
     "totalDocs": 264,
     "limit": 10,
-    "page": 1,
+    "page": 2,
     "totalPages": 27,
-    "pagingCounter": 1,
-    "hasPrevPage": false,
+    "pagingCounter": 11,
+    "hasPrevPage": true,
     "hasNextPage": true,
-    "prevPage": null,
-    "nextPage": 2
+    "prevPage": 1,
+    "nextPage": 3
+  },
+  "_links": {
+    "first": { "href": "/v1/users?limit=10&page=1", "method": "GET" },
+    "prev":  { "href": "/v1/users?limit=10&page=1", "method": "GET" },
+    "self":  { "href": "/v1/users?limit=10&page=2", "method": "GET" },
+    "next":  { "href": "/v1/users?limit=10&page=3", "method": "GET" },
+    "last":  { "href": "/v1/users?limit=10&page=27", "method": "GET" }
   }
+}
+```
+
+You can still add a `@HateoasLinks()` decorator to a paginated endpoint to append extra links (e.g. a `create` link on the collection):
+
+```typescript
+@Get()
+@ResponseMessage('Users retrieved successfully')
+@HateoasLinks((_, req) => ({
+  create: { href: req.baseUrl, method: 'POST', title: 'Create a new user' },
+}))
+async getUsers(@Query() pagination: PaginationDto) {
+  return this.usersService.getUsers(pagination);
+}
+```
+
+### HateoasLink type reference
+
+```typescript
+interface HateoasLink {
+  href: string;                                              // Target URI (absolute or path-only)
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';   // HTTP method for the action
+  title?: string;                                            // Human-readable label (optional)
 }
 ```
 
@@ -538,6 +590,7 @@ Services return the raw `mongoose-paginate-v2` result, and the interceptor wraps
 | `@Roles(UserRole.ADMIN)` | Class or method | Require specific role(s) |
 | `@RequirePermissions(Permission.VIEW_CARD)` | Method | Require specific permission(s) |
 | `@ResponseMessage('...')` | Method | Set custom success message for response wrapper |
+| `@HateoasLinks<T>(factory)` | Method | Attach HATEOAS `_links` via a `(data, req) => HateoasLinksMap` factory |
 
 ---
 
@@ -623,6 +676,8 @@ When implementing a new feature module:
    - Decorate with `@ApiTags`, `@Controller`, `@UseGuards`.
    - Extract params via `@Body()`, `@Param()`, `@Query()`, `@CurrentUser()`.
    - Call service and return result — **no response formatting**.
+   - Add `@HateoasLinks()` on resource endpoints to expose navigation links.
+   - Paginated endpoints get `first/prev/self/next/last` links automatically — no decorator needed unless adding extra relations.
 
 5. **Module**
    - Create module in `src/app/<feature>/<feature>.module.ts`.

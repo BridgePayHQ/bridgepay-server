@@ -5,13 +5,14 @@ import { JwtModule } from '@nestjs/jwt';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import configuration from './config/configuration';
 import { MailModule } from './app/modules/mail/mail.module';
+import { AuthModule } from './app/auth/auth.module';
 import { AppController } from './app.controller';
 
 /**
  * Root application module.
  *
  * Feature modules are added here per phase as they are ported:
- * - Phase 2: AuthModule, UsersModule, WalletsModule
+ * - Phase 2: AuthModule ✅ | UsersModule, WalletsModule
  * - Phase 3: TransactionsModule, TransferModule, CardsModule, ExchangeRateModule, ServiceFeeModule, CurrenciesModule, PaymentRequestsModule, WebhookModule
  * - Phase 4: KYCModule, MasterModule, SystemConfigModule, StorageModule, HealthCheckModule, ProviderRouterModule, ProviderHealthModule
  * - Phase 5: AuditModule, AnalyticsModule, PaymentAssistantsModule
@@ -44,6 +45,9 @@ import { AppController } from './app.controller';
     }),
 
     MailModule,
+
+    // ── Phase 2 ──────────────────────────────────────────────────────────────
+    AuthModule,
   ],
   controllers: [AppController],
 })

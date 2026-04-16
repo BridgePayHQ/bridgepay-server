@@ -5,6 +5,14 @@ import {
 } from '@nestjs/common';
 import { Request } from 'express';
 
+export { ResponseMessage, HateoasLinks } from '../interceptors/response.interceptor';
+export type {
+  HateoasLink,
+  HateoasLinksMap,
+  HateoasLinksFactory,
+  ApiResponse,
+} from '../interceptors/response.interceptor';
+
 /**
  * Extract the authenticated user from the request.
  *
