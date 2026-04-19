@@ -168,29 +168,26 @@ All templates copied into `src/templates/email/`. Three payment templates (`paym
 
 > **Source:** `src/app/auth/` (15 files)
 
-| Method  | Route                            | Handler                                  | Description                     |
-| ------- | -------------------------------- | ---------------------------------------- | ------------------------------- |
-| `POST`  | `/auth/signup`                   | `AuthController.signup`                  | User registration               |
-| `POST`  | `/auth/verify-email`             | `AuthController.verifyEmail`             | Verify email OTP                |
-| `POST`  | `/auth/resend-otp`               | `AuthController.resendOtp`               | Resend verification OTP         |
-| `POST`  | `/auth/login`                    | `AuthController.login`                   | User login                      |
-| `POST`  | `/auth/send-email-verification`  | `AuthController.sendEmailVerification`   | Send email verification         |
-| `POST`  | `/auth/verify-initial-email`     | `AuthController.verifyInitialEmail`      | Verify initial email            |
-| `POST`  | `/auth/check-email-verification` | `AuthController.checkEmailVerification`  | Check verification status       |
-| `POST`  | `/auth/forgot-password`          | `PasswordResetController.forgotPassword` | Initiate password reset         |
-| `POST`  | `/auth/verify-reset-otp`         | `PasswordResetController.verifyResetOTP` | Verify reset OTP                |
-| `POST`  | `/auth/reset-password`           | `PasswordResetController.resetPassword`  | Reset password                  |
-| `PATCH` | `/auth/change-password`          | `PasswordResetController.changePassword` | Change password (authenticated) |
+| Method | Route                                | Handler                                            | Description                                |
+| ------ | ------------------------------------ | -------------------------------------------------- | ------------------------------------------ |
+| `POST` | `/auth/login`                        | `AuthController.login`                            | User login (JWT)                           |
+| `POST` | `/auth/register`                     | `RegistrationController.initiateEmailVerification` | Step 1 — Initiate registration (Email OTP) |
+| `POST` | `/auth/register/verify-email`        | `RegistrationController.verifyEmail`               | Step 2 — Verify email OTP                  |
+| `POST` | `/auth/register/identity`            | `RegistrationController.submitIdentity`            | Step 3 — Submit BVN/NIN                    |
+| `POST` | `/auth/register/identity/verify`     | `RegistrationController.verifyIdentityOtp`         | Step 4 — Verify identity OTP               |
+| `GET`  | `/auth/register/identity/preview`    | `RegistrationController.getIdentityPreview`        | Step 5 — Preview confirmed identity        |
+| `POST` | `/auth/register/complete`            | `RegistrationController.completeRegistration`      | Step 6 — Set password & complete           |
 
 **Controller files:**
 
-- [auth.controller.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-backend/src/app/auth/controllers/auth.controller.ts)
-- [password-reset.controller.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-backend/src/app/auth/controllers/password-reset.controller.ts)
+- [auth.controller.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-server/src/app/auth/controllers/auth.controller.ts)
+- [registration.controller.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-server/src/app/auth/controllers/registration.controller.ts)
 
 **Service files:**
 
-- [auth.service.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-backend/src/app/auth/services/auth.service.ts)
-- [otp.service.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-backend/src/app/auth/services/otp/otp.service.ts)
+- [auth.service.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-server/src/app/auth/services/auth.service.ts)
+- [registration.service.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-server/src/app/auth/services/registration.service.ts)
+- [otp.service.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-server/src/app/auth/services/otp.service.ts)
 
 ---
 

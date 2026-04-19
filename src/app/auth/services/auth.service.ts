@@ -6,10 +6,10 @@ import * as bcrypt from 'bcrypt';
 import { AuthException } from '@common/exceptions/auth.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { User, UserDocument } from '../../users/schemas/user.schema';
+import { OtpService } from './otp.service';
 
 /**
- * Handles authentication for existing accounts.
- * Registration is handled separately by RegistrationService.
+ * Handles multi-step authentication for existing accounts.
  */
 @Injectable()
 export class AuthService {
@@ -19,15 +19,100 @@ export class AuthService {
     @InjectModel(User.name)
     private readonly userModel: Model<UserDocument>,
     private readonly jwtService: JwtService,
+    private readonly otpService: OtpService,
   ) {}
 
   /**
-   * Authenticate a user with email and password.
-   *
-   * @returns Access token and basic user profile on success.
-   * @throws AuthException with a generic message on any failure (prevents
-   *         enumeration of registered emails).
+   * Step 1: Check if an identity (email or phone) exists.
    */
+  async checkIdentity(identity: string): Promise<{ exists: boolean }> {
+    const user = await this.findUserByIdentity(identity);
+    return { exists: !!user };
+  }
+
+  /**
+   * Step 2: Authenticate with password and trigger OTP.
+   */
+  async authenticate(identity: string, password: string): Promise<void> {
+    const user = await this.findUserByIdentity(identity, true);
+
+    if (!user) {
+      throw new AuthException('Invalid identity or password.', ErrorCodes.INVALID_CREDENTIALS);
+    }
+
+    const passwordMatches = await bcrypt.compare(password, user.password);
+    if (!passwordMatches) {
+      throw new AuthException('Invalid identity or password.', ErrorCodes.INVALID_CREDENTIALS);
+    }
+
+    // Generate and send OTP
+    const otp = this.otpService.generate();
+    const expiresAt = this.otpService.expiresAt();
+
+    await this.userModel.updateOne(
+      { id: user.id },
+      {
+        login_otp: otp,
+        login_otp_expires_at: expiresAt,
+      },
+    );
+
+    // Send OTP via email
+    // Note: If we had SMS, we'd check if it's a phone number and send SMS instead.
+    // For now, we follow the design which shows "Verify Your Email".
+    await this.otpService.sendEmailVerification(user.email, otp);
+
+    this.logger.log(`Login OTP sent to ${user.email}`);
+  }
+
+  /**
+   * Step 3: Verify OTP and issue JWT.
+   */
+  async verifyOtp(identity: string, otp: string) {
+    const user = await this.findUserByIdentity(identity, false, true);
+
+    if (!user) {
+      throw new AuthException('Invalid request.', ErrorCodes.INVALID_CREDENTIALS);
+    }
+
+    if (!user.login_otp || user.login_otp !== otp) {
+      throw new AuthException('Incorrect OTP.', ErrorCodes.INVALID_CREDENTIALS);
+    }
+
+    if (this.otpService.isExpired(user.login_otp_expires_at!)) {
+      throw new AuthException('OTP has expired.', ErrorCodes.TOKEN_EXPIRED);
+    }
+
+    // Clear OTP and update last_login
+    await this.userModel.updateOne(
+      { id: user.id },
+      {
+        $unset: { login_otp: 1, login_otp_expires_at: 1 },
+        last_login: new Date(),
+      },
+    );
+
+    const accessToken = this.jwtService.sign({
+      sub: user.id,
+      email: user.email,
+      roles: user.roles,
+    });
+
+    this.logger.log(`User logged in via 3-step auth: ${user.email}`);
+
+    return {
+      accessToken,
+      user: {
+        id: user.id,
+        email: user.email,
+        firstname: user.firstname,
+        lastname: user.lastname,
+        roles: user.roles,
+      },
+    };
+  }
+
+  /** @deprecated Use authenticate + verifyOtp instead */
   async login(email: string, password: string) {
     const INVALID_CREDENTIALS_MESSAGE = 'Invalid email or password.';
 
@@ -77,5 +162,44 @@ export class AuthService {
         roles: user.roles,
       },
     };
+  }
+
+  /**
+   * Internal helper to find user by email or phone.
+   */
+  private async findUserByIdentity(
+    identity: string,
+    includePassword = false,
+    includeOtp = false,
+  ): Promise<UserDocument | null> {
+    const isEmail = identity.includes('@');
+    let query: any;
+
+    if (isEmail) {
+      query = { email: identity.toLowerCase() };
+    } else {
+      // Basic normalization: remove non-digits
+      const normalizedPhone = identity.replace(/\D/g, '');
+      // Match if the phone_number field contains the identity (allowing for leading zero differences)
+      query = {
+        $or: [
+          { 'phone.phone_number': normalizedPhone },
+          { 'phone.phone_number': normalizedPhone.replace(/^0/, '') },
+          { 'phone.phone_number': '0' + normalizedPhone },
+        ],
+      };
+    }
+
+    const dbQuery = this.userModel.findOne(query);
+
+    const selections = [];
+    if (includePassword) selections.push('+password');
+    if (includeOtp) selections.push('+login_otp', '+login_otp_expires_at');
+
+    if (selections.length > 0) {
+      dbQuery.select(selections.join(' '));
+    }
+
+    return dbQuery.exec();
   }
 }

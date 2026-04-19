@@ -58,7 +58,11 @@ export class User {
   @Prop()
   safehaven_id?: string;
 
-  @Prop({ type: [String], enum: Object.values(UserRole), default: [UserRole.USER] })
+  @Prop({
+    type: [String],
+    enum: Object.values(UserRole),
+    default: [UserRole.USER],
+  })
   roles: UserRole[];
 
   /** KYC tier level (0 = unverified, increases with KYC completion). */
@@ -72,9 +76,14 @@ export class User {
   @Prop({ default: false })
   is_verified: boolean;
 
-  /** True after email OTP is confirmed during registration. */
   @Prop({ default: false })
   is_email_verified: boolean;
+
+  @Prop({ select: false })
+  login_otp?: string;
+
+  @Prop({ select: false })
+  login_otp_expires_at?: Date;
 
   @Prop()
   last_login?: Date;
