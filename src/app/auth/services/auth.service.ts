@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import { FilterQuery, Model } from 'mongoose';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import { AuthException } from '@common/exceptions/auth.exception';
@@ -37,12 +37,18 @@ export class AuthService {
     const user = await this.findUserByIdentity(identity, true);
 
     if (!user) {
-      throw new AuthException('Invalid identity or password.', ErrorCodes.INVALID_CREDENTIALS);
+      throw new AuthException(
+        'Invalid identity or password.',
+        ErrorCodes.INVALID_CREDENTIALS,
+      );
     }
 
     const passwordMatches = await bcrypt.compare(password, user.password);
     if (!passwordMatches) {
-      throw new AuthException('Invalid identity or password.', ErrorCodes.INVALID_CREDENTIALS);
+      throw new AuthException(
+        'Invalid identity or password.',
+        ErrorCodes.INVALID_CREDENTIALS,
+      );
     }
 
     // Generate and send OTP
@@ -50,7 +56,7 @@ export class AuthService {
     const expiresAt = this.otpService.expiresAt();
 
     await this.userModel.updateOne(
-      { id: user.id },
+      { id: user.id as string },
       {
         login_otp: otp,
         login_otp_expires_at: expiresAt,
@@ -72,7 +78,10 @@ export class AuthService {
     const user = await this.findUserByIdentity(identity, false, true);
 
     if (!user) {
-      throw new AuthException('Invalid request.', ErrorCodes.INVALID_CREDENTIALS);
+      throw new AuthException(
+        'Invalid request.',
+        ErrorCodes.INVALID_CREDENTIALS,
+      );
     }
 
     if (!user.login_otp || user.login_otp !== otp) {
@@ -85,7 +94,7 @@ export class AuthService {
 
     // Clear OTP and update last_login
     await this.userModel.updateOne(
-      { id: user.id },
+      { id: user.id as string },
       {
         $unset: { login_otp: 1, login_otp_expires_at: 1 },
         last_login: new Date(),
@@ -93,7 +102,7 @@ export class AuthService {
     );
 
     const accessToken = this.jwtService.sign({
-      sub: user.id,
+      sub: user.id as string,
       email: user.email,
       roles: user.roles,
     });
@@ -103,7 +112,7 @@ export class AuthService {
     return {
       accessToken,
       user: {
-        id: user.id,
+        id: user.id as string,
         email: user.email,
         firstname: user.firstname,
         lastname: user.lastname,
@@ -173,7 +182,7 @@ export class AuthService {
     includeOtp = false,
   ): Promise<UserDocument | null> {
     const isEmail = identity.includes('@');
-    let query: any;
+    let query: FilterQuery<UserDocument>;
 
     if (isEmail) {
       query = { email: identity.toLowerCase() };
@@ -192,7 +201,7 @@ export class AuthService {
 
     const dbQuery = this.userModel.findOne(query);
 
-    const selections = [];
+    const selections: string[] = [];
     if (includePassword) selections.push('+password');
     if (includeOtp) selections.push('+login_otp', '+login_otp_expires_at');
 

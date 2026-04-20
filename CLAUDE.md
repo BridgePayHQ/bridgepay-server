@@ -34,6 +34,7 @@
 - **Errors**: Throw NestBuilt-in (`NotFoundException`, etc.) or `BaseException` for domain errors. Never use `res.status().json()`.
 - **Async**: Use `async/await` for all operations.
 - **Pagination**: Use `mongoose-paginate-v2`. Return paginate result directly to the interceptor.
+- **Documentation**: All endpoints must be documented in `ENDPOINTS.md`. Update this file whenever a new endpoint is created.
 - **Logging**: Use `private readonly logger = new Logger(ServiceName.name)`. Avoid `console.log`.
 - **Guards**: Apply `JwtGuard` at class or method level. Use `@CurrentUser()` for auth context.
 - **Naming**:

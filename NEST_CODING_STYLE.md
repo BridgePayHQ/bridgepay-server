@@ -688,6 +688,10 @@ When implementing a new feature module:
    - Rely on `AppExceptionFilter` for all error translation.
    - Use `ErrorCodes` enum for domain-specific error categorization.
 
+7. **Documentation**
+   - Every new endpoint must be documented in [ENDPOINTS.md](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-server/ENDPOINTS.md).
+   - Ensure the structure remains easy to follow and includes sample requests/responses.
+
 ---
 
 This file is safe to copy to other NestJS projects or hand to any AI agent as the canonical description of how backend code should be structured in this repository.
