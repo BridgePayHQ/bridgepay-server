@@ -1,0 +1,130 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import * as jwt from 'jsonwebtoken';
+import axios from 'axios';
+
+interface SafeHavenTokenResponse {
+  access_token: string;
+  expires_in: number;
+}
+
+/**
+ * Handles the OAuth 2.0 Client Assertion flow for SafeHaven.
+ * Automatically generates JWT assertions and exchanges them for Access Tokens.
+ */
+@Injectable()
+export class SafeHavenAuthService {
+  private readonly logger = new Logger(SafeHavenAuthService.name);
+  private accessToken: string | null = null;
+  private tokenExpiry: number | null = null;
+
+  constructor(private readonly configService: ConfigService) {}
+
+  /**
+   * Returns a valid Access Token, refreshing it if necessary.
+   */
+  async getAccessToken(): Promise<string> {
+    // If token is still valid (with 30s buffer), return it
+    if (
+      this.accessToken &&
+      this.tokenExpiry &&
+      Date.now() < this.tokenExpiry - 30000
+    ) {
+      return this.accessToken;
+    }
+
+    return this.refreshAccessToken();
+  }
+
+  /**
+   * Forces a token refresh by performing the Client Credentials flow.
+   */
+  private async refreshAccessToken(): Promise<string> {
+    const isProd = process.env.NODE_ENV !== 'development';
+
+    const baseURL = isProd
+      ? this.configService.get<string>('SAFEHAVEN_URL')
+      : this.configService.get<string>('SAFEHAVEN_SANDBOX_URL');
+
+    const clientId = isProd
+      ? this.configService.get<string>('SAFEHAVEN_CLIENT_ID')
+      : this.configService.get<string>('SAFEHAVEN_SANDBOX_CLIENT_ID');
+
+    const privateKey = isProd
+      ? this.configService.get<string>('SAFEHAVEN_OAUTH_CLIENT_PRIVATE_KEY')
+      : this.configService.get<string>(
+          'SAFEHAVEN_SANDBOX_OAUTH_CLIENT_PRIVATE_KEY',
+        );
+
+    if (!baseURL || !clientId || !privateKey) {
+      this.logger.error('SafeHaven OAuth configuration is incomplete in .env');
+      throw new Error('SafeHaven OAuth configuration is incomplete.');
+    }
+
+    const assertion = this.generateClientAssertion(
+      clientId,
+      privateKey,
+      baseURL.replace(/\/$/, ''), // Remove trailing slash if present
+    );
+
+    try {
+      const response = await axios.post<SafeHavenTokenResponse>(
+        `${baseURL.replace(/\/$/, '')}/oauth2/token`,
+        new URLSearchParams({
+          grant_type: 'client_credentials',
+          client_id: clientId,
+          client_assertion_type:
+            'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
+          client_assertion: assertion,
+        }).toString(),
+        {
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        },
+      );
+
+      this.accessToken = response.data.access_token;
+      // expires_in is typically in seconds
+      this.tokenExpiry = Date.now() + response.data.expires_in * 1000;
+
+      this.logger.log('SafeHaven access token refreshed successfully.');
+      return this.accessToken;
+    } catch (error: unknown) {
+      if (axios.isAxiosError(error)) {
+        const errorData = error.response?.data as unknown;
+        this.logger.error(
+          'Failed to refresh SafeHaven access token',
+          errorData ? JSON.stringify(errorData) : error.message,
+        );
+      } else if (error instanceof Error) {
+        this.logger.error(
+          'Failed to refresh SafeHaven access token',
+          error.message,
+        );
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Generates a signed JWT for the Client Assertion.
+   */
+  private generateClientAssertion(
+    clientId: string,
+    privateKey: string,
+    audience: string,
+  ): string {
+    const now = Math.floor(Date.now() / 1000);
+    const payload = {
+      iss: 'bridgepay.com.ng',
+      sub: clientId,
+      aud: audience,
+      iat: now,
+      exp: now + 600, // 10 minutes validity for the assertion itself
+    };
+
+    // Replace escaped newlines if present in .env
+    const formattedKey = privateKey.replace(/\\n/g, '\n');
+
+    return jwt.sign(payload, formattedKey, { algorithm: 'RS256' });
+  }
+}

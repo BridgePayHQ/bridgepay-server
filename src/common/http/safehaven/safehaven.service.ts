@@ -10,6 +10,7 @@ import { ProviderException } from '@common/exceptions/provider.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { IdentityResource } from './resources/identity/identity.resource';
 import { AccountsResource } from './resources/accounts/accounts.resource';
+import { SafeHavenAuthService } from './safehaven-auth.service';
 
 /**
  * Central SafeHaven API client.
@@ -25,42 +26,37 @@ export class SafeHavenService {
   private readonly logger = new Logger(SafeHavenService.name);
   private readonly client: AxiosInstance;
 
-  constructor(private readonly configService: ConfigService) {
+  constructor(
+    private readonly configService: ConfigService,
+    private readonly authService: SafeHavenAuthService,
+  ) {
     const isProd = process.env.NODE_ENV !== 'development';
 
     const baseURL = isProd
       ? this.configService.get<string>('SAFEHAVEN_URL')
       : this.configService.get<string>('SAFEHAVEN_SANDBOX_URL');
 
-    const apiKey = isProd
-      ? this.configService.get<string>('SAFEHAVEN_SECRET_KEY')
-      : this.configService.get<string>('SAFEHAVEN_SANDBOX_SECRET_KEY');
-
-    const clientId = isProd
-      ? this.configService.get<string>('SAFEHAVEN_CLIENT_ID')
-      : this.configService.get<string>('SAFEHAVEN_SANDBOX_CLIENT_ID');
-
-    if (!baseURL || !apiKey) {
+    if (!baseURL) {
       throw new ProviderException(
-        'SafeHaven API configuration is incomplete. Check SAFEHAVEN_URL and SAFEHAVEN_SECRET_KEY.',
+        'SafeHaven API configuration is incomplete. Check SAFEHAVEN_URL.',
         ErrorCodes.PROVIDER_ERROR,
         'safehaven',
         'initialization',
-        { missingBaseURL: !baseURL, missingApiKey: !apiKey },
+        { missingBaseURL: !baseURL },
       );
     }
 
     this.client = axios.create({
       baseURL,
       headers: {
-        Authorization: `Bearer ${apiKey}`,
-        ...(clientId && { ClientID: clientId }),
         'Content-Type': 'application/json',
       },
     });
 
     this.setupInterceptors();
-    this.logger.log(`SafeHaven client initialised (${isProd ? 'production' : 'sandbox'})`);
+    this.logger.log(
+      `SafeHaven client initialised (${isProd ? 'production' : 'sandbox'})`,
+    );
   }
 
   // ─── Resource accessors ────────────────────────────────────────────────────
@@ -79,7 +75,19 @@ export class SafeHavenService {
 
   private setupInterceptors(): void {
     this.client.interceptors.request.use(
-      (config) => {
+      async (config) => {
+        const token = await this.authService.getAccessToken();
+        config.headers.Authorization = `Bearer ${token}`;
+
+        const isProd = process.env.NODE_ENV !== 'development';
+        const clientId = isProd
+          ? this.configService.get<string>('SAFEHAVEN_CLIENT_ID')
+          : this.configService.get<string>('SAFEHAVEN_SANDBOX_CLIENT_ID');
+
+        if (clientId) {
+          config.headers['ClientID'] = clientId;
+        }
+
         this.logger.debug(
           `SafeHaven → ${config.method?.toUpperCase()} ${config.url}`,
         );
