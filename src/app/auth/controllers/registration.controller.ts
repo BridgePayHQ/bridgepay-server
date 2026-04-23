@@ -57,7 +57,7 @@ export class RegistrationController {
       'Submit an email address to start registration. A 6-digit OTP is sent to that address. ' +
       'Calling this endpoint again for the same email resends the OTP and resets any progress.',
   })
-  @ResponseMessage('Registration initiated')
+  @ResponseMessage('Registration initiated. OTP sent to your email address.')
   async initiateEmailVerification(
     @Body() dto: InitiateEmailDto,
   ): Promise<null> {

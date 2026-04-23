@@ -141,7 +141,7 @@ Submit an email address to start registration. A 6-digit OTP is sent to that add
     ```json
     {
       "status": "success",
-      "message": "Verification code sent to your email",
+      "message": "Registration initiated. OTP sent to your email address.",
       "data": null,
       "_links": {
         "self": { "href": "/auth/register", "method": "POST" }
