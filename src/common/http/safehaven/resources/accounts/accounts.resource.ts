@@ -16,6 +16,8 @@ export interface CreateSubAccountInput {
   /** Webhook URL. Defaults to dashboard webhook if omitted. */
   callbackUrl?: string;
   autoSweep?: boolean;
+  /** SafeHaven IBS client ID (optional, injected by service if omitted). */
+  ibs_client_id?: string;
 }
 
 // ─── Response shape ───────────────────────────────────────────────────────────

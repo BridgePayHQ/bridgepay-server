@@ -163,11 +163,11 @@ export class RegistrationService {
 
     let identityId: string;
     try {
-      if (this.configService.get<string>('NODE_ENV') === 'development') {
+      if (this.isBvnBypassEnabled()) {
         this.logger.log(
-          `[DEV MODE] Mocking SafeHaven identity initiation for ${session.email}`,
+          `[BYPASS] Using test identity ID for ${session.email}`,
         );
-        identityId = 'DEV_IDENTITY_ID';
+        identityId = this.configService.get<string>('SAFEHAVEN_TEST_IDENTITY_ID')!;
       } else {
         const record = await this.safeHavenService.identity().initiate({
           type: identityType,
@@ -214,18 +214,15 @@ export class RegistrationService {
     let verifiedIdentity: VerifiedIdentity;
 
     try {
-      if (
-        this.configService.get<string>('NODE_ENV') === 'development' &&
-        otp === '123456'
-      ) {
+      if (this.isBvnBypassEnabled() && (otp === '123456' || otp === '000000')) {
         this.logger.log(
-          `[DEV MODE] Mocking SafeHaven identity validation for ${session.email}`,
+          `[BYPASS] Mocking identity validation success for ${session.email}`,
         );
         verifiedIdentity = {
-          firstName: 'John',
-          lastName: 'Doe',
+          firstName: 'JOHN',
+          lastName: 'DOE',
           dob: session.entered_dob || '1990-01-01',
-          phone: '08011112222',
+          phone: this.configService.get<string>('SAFEHAVEN_TEST_IDENTITY_NUMBER') || '08011112222',
         };
       } else {
         const record = await this.safeHavenService.identity().validate({
@@ -365,7 +362,7 @@ export class RegistrationService {
 
     // ── SafeHaven sub-account ─────────────────────────────────────────────
     const reference = ulid();
-    await this.provisionSafeHavenAccount({
+    const account = await this.provisionSafeHavenAccount({
       userId,
       walletId,
       email,
@@ -388,7 +385,9 @@ export class RegistrationService {
 
     const userProfile = user.toObject();
 
-    this.logger.log(`Registration complete for ${email} (user: ${String(userProfile.id)})`);
+    this.logger.log(
+      `Registration complete for ${email} (user: ${String(userProfile.id)})`,
+    );
 
     return {
       accessToken,
@@ -398,6 +397,13 @@ export class RegistrationService {
         firstname: userProfile.firstname,
         lastname: userProfile.lastname,
       },
+      account: account
+        ? {
+            number: account.number,
+            name: account.name,
+            bank: account.bank,
+          }
+        : null,
     };
   }
 
@@ -465,43 +471,58 @@ export class RegistrationService {
     identityNumber: string;
     identityId: string;
     reference: string;
-  }): Promise<void> {
+  }): Promise<Account | null> {
+    const {
+      userId,
+      walletId,
+      email,
+      phone,
+      identityType,
+      identityNumber,
+      identityId,
+      reference,
+    } = params;
+
     try {
-      const subAccount = await this.safeHavenService.accounts().createSubAccount({
-        phoneNumber: params.phone,
-        emailAddress: params.email,
-        externalReference: params.reference,
-        identityType: params.identityType,
-        identityNumber: params.identityNumber,
-        identityId: params.identityId,
-      });
+      const response = await this.safeHavenService
+        .accounts()
+        .createSubAccount({
+          phoneNumber: phone,
+          emailAddress: email,
+          externalReference: reference,
+          identityId,
+          identityType,
+          identityNumber,
+        });
 
-      await this.accountModel.create({
+      const account = await this.accountModel.create({
         id: ulid(),
-        user_id: params.userId,
-        wallet_id: params.walletId,
-        reference: params.reference,
+        user_id: userId,
+        wallet_id: walletId,
+        reference,
         provider: 'safeheaven',
-        account_number: subAccount.accountNumber,
-        account_name: subAccount.accountName,
-        bank_name: 'SafeHaven MFB',
+        number: response.accountNumber ?? '',
+        name: response.accountName ?? '',
+        bank: 'Safeheaven MFB',
       });
 
-      // Record the SafeHaven sub-account ID on the user
-      await this.userModel.updateOne(
-        { id: params.userId },
-        { safehaven_id: subAccount._id ?? params.reference },
-      );
-
-      this.logger.log(
-        `SafeHaven sub-account created for user ${params.userId}: ${subAccount.accountNumber}`,
-      );
-    } catch (error) {
-      // Non-fatal: the user is registered; account provisioning can be retried
+      this.logger.log(`SafeHaven sub-account created for user ${userId}`);
+      return account;
+    } catch (error: unknown) {
       this.logger.error(
-        `SafeHaven sub-account creation failed for user ${params.userId}. Will retry later.`,
-        error,
+        `SafeHaven sub-account creation failed for user ${userId}`,
+        error instanceof Error ? error.message : String(error),
       );
+      return null;
     }
   }
+
+  private isBvnBypassEnabled(): boolean {
+    const mockEnabled = this.configService.get<string>('SAFEHAVEN_MOCK_ENABLED') === 'true';
+    const bypassEnabled = this.configService.get<string>('BVN_BYPASS') === 'true';
+
+    return mockEnabled && bypassEnabled;
+  }
+
+  /** Normalises DOB to YYYY-MM-DD for comparison. */
 }

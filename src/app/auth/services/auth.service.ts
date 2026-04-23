@@ -27,7 +27,13 @@ export class AuthService {
    */
   async checkIdentity(identity: string): Promise<{ exists: boolean }> {
     const user = await this.findUserByIdentity(identity);
-    return { exists: !!user };
+    if (!user) {
+      throw new AuthException(
+        'No account found with this identity.',
+        ErrorCodes.RESOURCE_NOT_FOUND,
+      );
+    }
+    return { exists: true };
   }
 
   /**

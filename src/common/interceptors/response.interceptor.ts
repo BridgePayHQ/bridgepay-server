@@ -9,6 +9,8 @@ import { map } from 'rxjs/operators';
 import { Reflector } from '@nestjs/core';
 import { Request } from 'express';
 
+import { SetMetadata } from '@nestjs/common';
+
 // ─── Metadata keys ────────────────────────────────────────────────────────────
 
 export const RESPONSE_MESSAGE_KEY = 'response_message';
@@ -18,34 +20,15 @@ export const HATEOAS_LINKS_KEY = 'hateoas_links';
 
 /**
  * Set a custom success message on a controller method.
- *
- * @example
- *   @Post()
- *   @ResponseMessage('User created successfully')
- *   async create(@Body() dto: CreateUserDto) { ... }
  */
 export const ResponseMessage = (message: string) =>
-  Reflect.metadata(RESPONSE_MESSAGE_KEY, message);
+  SetMetadata(RESPONSE_MESSAGE_KEY, message);
 
 /**
  * Attach HATEOAS _links to the response via a factory function.
- * The factory receives the resolved data and the incoming Request,
- * so hrefs can be built dynamically from IDs in the response payload.
- *
- * Auto-generated pagination links (first/prev/self/next/last) are
- * merged BEFORE the factory runs, so the factory can override them.
- *
- * @example
- *   @Get(':id')
- *   @HateoasLinks<UserDocument>((data, req) => ({
- *     self:   { href: `${req.baseUrl}/${data.id}`, method: 'GET' },
- *     update: { href: `${req.baseUrl}/${data.id}`, method: 'PATCH' },
- *     delete: { href: `${req.baseUrl}/${data.id}`, method: 'DELETE' },
- *   }))
- *   async getUser(@Param('id') id: string) { ... }
  */
 export const HateoasLinks = <T = unknown>(factory: HateoasLinksFactory<T>) =>
-  Reflect.metadata(HATEOAS_LINKS_KEY, factory);
+  SetMetadata(HATEOAS_LINKS_KEY, factory);
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -75,8 +58,6 @@ export interface ApiResponse<T = unknown> {
   status: 'success';
   message: string;
   data: T;
-  /** HATEOAS hypermedia links. Always present — minimum: { self }. */
-  _links: HateoasLinksMap;
 }
 
 // ─── Pagination helpers ───────────────────────────────────────────────────────
@@ -102,10 +83,6 @@ function isPaginated(data: unknown): data is PaginatedPayload {
   );
 }
 
-/**
- * Build first / prev / self / next / last links for a paginated payload.
- * Preserves all existing query-string params except `page`.
- */
 function buildPaginationLinks(
   data: PaginatedPayload,
   req: Request,
@@ -141,20 +118,6 @@ function buildPaginationLinks(
   return links;
 }
 
-// ─── Interceptor ──────────────────────────────────────────────────────────────
-
-/**
- * Global interceptor that wraps all successful controller returns into:
- *   { status, message, data, _links }
- *
- * _links behaviour:
- *   1. Paginated responses → first/prev/self/next/last generated automatically.
- *   2. @HateoasLinks() decorator → factory result merged on top.
- *   3. Bare (non-paginated, no decorator) → { self } pointing at current URL.
- *
- * Register in main.ts:
- *   app.useGlobalInterceptors(new ResponseInterceptor(app.get(Reflector)));
- */
 @Injectable()
 export class ResponseInterceptor<T>
   implements NestInterceptor<T, ApiResponse<T>>
@@ -178,26 +141,37 @@ export class ResponseInterceptor<T>
 
     return next.handle().pipe(
       map((data: T) => {
-        // 1. Start with pagination links (if applicable)
-        let links: HateoasLinksMap = isPaginated(data)
-          ? buildPaginationLinks(data as unknown as PaginatedPayload, req)
-          : {
-              self: {
-                href: `${req.protocol}://${req.get('host')}${req.originalUrl}`,
-                method: req.method as HateoasLink['method'],
-              },
-            };
+        // Build links only if data is present and we want HATEOAS
+        let links: HateoasLinksMap | undefined;
+        
+        if (data !== null && data !== undefined) {
+          links = isPaginated(data)
+            ? buildPaginationLinks(data as unknown as PaginatedPayload, req)
+            : {
+                self: {
+                  href: `${req.protocol}://${req.get('host')}${req.originalUrl}`,
+                  method: req.method as HateoasLink['method'],
+                },
+              };
 
-        // 2. Merge decorator-provided links on top (allows overrides)
-        if (linksFactory) {
-          links = { ...links, ...linksFactory(data, req) };
+          if (linksFactory) {
+            links = { ...links, ...linksFactory(data, req) };
+          }
+        }
+
+        // If data is paginated or has links, we can either nest them or keep them at top level.
+        // The user specifically asked for { status, message, data }.
+        // To include links without breaking the pattern, we'll nest them inside 'data' if 'data' is an object.
+        
+        let finalData = data;
+        if (links && typeof data === 'object' && data !== null) {
+          finalData = { ...data, _links: links };
         }
 
         return {
           status: 'success' as const,
           message,
-          data,
-          _links: links,
+          data: finalData,
         };
       }),
     );

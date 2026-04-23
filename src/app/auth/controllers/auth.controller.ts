@@ -19,7 +19,7 @@ export class AuthController {
     summary: 'Login Step 1 — Check Identity',
     description: 'Check if an email or mobile number exists in the database.',
   })
-  @ResponseMessage('Identity check complete')
+  @ResponseMessage('Email Checked for Login')
   async check(@Body() dto: LoginCheckDto) {
     return this.authService.checkIdentity(dto.identity);
   }

@@ -80,16 +80,39 @@ export class SafeHavenService {
         config.headers.Authorization = `Bearer ${token}`;
 
         const isProd = process.env.NODE_ENV !== 'development';
-        const clientId = isProd
+        const configClientId = isProd
           ? this.configService.get<string>('SAFEHAVEN_CLIENT_ID')
           : this.configService.get<string>('SAFEHAVEN_SANDBOX_CLIENT_ID');
 
-        if (clientId) {
-          config.headers['ClientID'] = clientId;
+        // Resolution order for ibs_client_id:
+        //   1. Value returned by SafeHaven's token exchange response (most authoritative)
+        //   2. Explicit SAFEHAVEN_IBS_CLIENT_ID / SAFEHAVEN_SANDBOX_IBS_CLIENT_ID env var
+        //      (set this if SafeHaven doesn't return it in the token response)
+        //   3. OAuth client_id as last-resort fallback (often wrong — avoid relying on this)
+        const explicitIbsClientId = isProd
+          ? this.configService.get<string>('SAFEHAVEN_IBS_CLIENT_ID')
+          : this.configService.get<string>('SAFEHAVEN_SANDBOX_IBS_CLIENT_ID');
+        const ibsClientId =
+          (await this.authService.getIbsClientId()) || explicitIbsClientId || configClientId;
+
+        if (ibsClientId) {
+          config.headers['ClientId'] = ibsClientId;
+
+          // Also inject into the body for POST requests if missing, as required by v2 endpoints
+          if (
+            config.method?.toLowerCase() === 'post' &&
+            config.data &&
+            typeof config.data === 'object' &&
+            !config.data.ibs_client_id
+          ) {
+            config.data.ibs_client_id = ibsClientId;
+          }
+        } else {
+          this.logger.warn('SafeHaven request sent WITHOUT ClientId header — ibs_client_id could not be resolved');
         }
 
         this.logger.debug(
-          `SafeHaven → ${config.method?.toUpperCase()} ${config.url}`,
+          `SafeHaven → ${config.method?.toUpperCase()} ${config.url} [ClientId: ${ibsClientId ?? 'MISSING'}]`,
         );
         return config;
       },
@@ -103,11 +126,28 @@ export class SafeHavenService {
         );
         return response;
       },
-      (error: AxiosError<{ message?: string }>) => {
+      async (error: AxiosError<{ message?: string }>) => {
         const status = error.response?.status ?? 'N/A';
         const data = error.response?.data;
         const url = error.config?.url ?? 'unknown';
         const method = error.config?.method?.toUpperCase() ?? 'UNKNOWN';
+
+        // SafeHaven returns 403 "Expired token" instead of 401 for expired tokens.
+        // Force-refresh and retry the request exactly once.
+        const isExpiredToken =
+          status === HttpStatus.FORBIDDEN &&
+          typeof data?.message === 'string' &&
+          data.message.toLowerCase().includes('expired token');
+
+        if (isExpiredToken && !error.config?.['_retry']) {
+          this.logger.warn(
+            `SafeHaven token expired on ${method} ${url} — refreshing and retrying`,
+          );
+          error.config!['_retry'] = true;
+          const newToken = await this.authService.forceRefreshAccessToken();
+          error.config!.headers['Authorization'] = `Bearer ${newToken}`;
+          return this.client.request(error.config!);
+        }
 
         this.logger.error(
           `SafeHaven error [${status}] on ${method} ${url}: ${error.message}`,
@@ -120,7 +160,10 @@ export class SafeHavenService {
           );
         }
 
-        if (status === HttpStatus.UNAUTHORIZED) {
+        if (
+          status === HttpStatus.UNAUTHORIZED ||
+          status === HttpStatus.FORBIDDEN
+        ) {
           throw new ProviderException(
             'SafeHaven authentication failed',
             ErrorCodes.UNAUTHORIZED,

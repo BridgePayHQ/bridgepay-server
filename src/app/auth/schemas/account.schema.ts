@@ -30,13 +30,13 @@ export class Account {
   provider: string;
 
   @Prop({ required: true, unique: true })
-  account_number: string;
+  number: string;
 
   @Prop({ required: true })
-  account_name: string;
+  name: string;
 
   @Prop({ required: true })
-  bank_name: string;
+  bank: string;
 }
 
 export const AccountSchema = SchemaFactory.createForClass(Account);

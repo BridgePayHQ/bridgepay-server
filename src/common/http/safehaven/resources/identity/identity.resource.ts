@@ -9,6 +9,8 @@ export interface InitiateVerificationInput {
   number: string;
   /** BridgePay's SafeHaven account number charged for the lookup. */
   debitAccountNumber: string;
+  /** SafeHaven IBS client ID (optional, injected by service if omitted). */
+  ibs_client_id?: string;
 }
 
 export interface ValidateVerificationInput {
@@ -18,6 +20,8 @@ export interface ValidateVerificationInput {
   type: 'BVN' | 'NIN';
   /** OTP SafeHaven sent to the identity's registered phone number. */
   otp: string;
+  /** SafeHaven IBS client ID (optional, injected by service if omitted). */
+  ibs_client_id?: string;
 }
 
 // ─── Response shape ───────────────────────────────────────────────────────────
@@ -60,7 +64,7 @@ export class IdentityResource extends SafeHavenResourceAbstract {
     data: InitiateVerificationInput,
   ): Promise<IdentityVerificationRecord> {
     try {
-      const response = await this.client.post<{ data?: IdentityVerificationRecord } | IdentityVerificationRecord>('/identity/v2/initiate', data);
+      const response = await this.client.post<{ data?: IdentityVerificationRecord } | IdentityVerificationRecord>('/identity/v2', data);
       return this.processResponse<IdentityVerificationRecord>(response);
     } catch (error) {
       return this.handleError(error);

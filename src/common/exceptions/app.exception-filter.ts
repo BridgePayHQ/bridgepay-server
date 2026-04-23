@@ -85,7 +85,13 @@ export class AppExceptionFilter implements ExceptionFilter {
       errorResponse.stack = exceptionObj.stack;
     }
 
-    response.status(errorResponse.statusCode).json(errorResponse);
+    const { message, ...data } = errorResponse;
+
+    response.status(errorResponse.statusCode).json({
+      status: 'error',
+      message: message,
+      data: data,
+    });
   }
 
   private mapHttpStatusToErrorCode(status: HttpStatus): ErrorCodes {

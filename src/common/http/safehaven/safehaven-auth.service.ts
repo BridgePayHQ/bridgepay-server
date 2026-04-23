@@ -1,21 +1,27 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import * as jwt from 'jsonwebtoken';
 import axios from 'axios';
+import * as crypto from 'crypto';
 
 interface SafeHavenTokenResponse {
   access_token: string;
   expires_in: number;
+  ibs_client_id?: string;
 }
 
 /**
  * Handles the OAuth 2.0 Client Assertion flow for SafeHaven.
  * Automatically generates JWT assertions and exchanges them for Access Tokens.
+ *
+ * Note: Uses native `node:crypto` for signing to allow 1024-bit keys
+ * recommended by SafeHaven, which bypasses the 2048-bit restriction
+ * in the jsonwebtoken library.
  */
 @Injectable()
 export class SafeHavenAuthService {
   private readonly logger = new Logger(SafeHavenAuthService.name);
   private accessToken: string | null = null;
+  private ibsClientId: string | null = null;
   private tokenExpiry: number | null = null;
 
   constructor(private readonly configService: ConfigService) {}
@@ -34,6 +40,28 @@ export class SafeHavenAuthService {
     }
 
     return this.refreshAccessToken();
+  }
+
+  /**
+   * Forces an immediate token refresh, bypassing the validity cache.
+   * Use this after receiving a 403 "Expired token" response.
+   */
+  async forceRefreshAccessToken(): Promise<string> {
+    this.accessToken = null;
+    this.ibsClientId = null;
+    this.tokenExpiry = null;
+    return this.refreshAccessToken();
+  }
+
+  /**
+   * Returns the IBS Client ID associated with the current session.
+   * This is returned by SafeHaven during the token exchange.
+   */
+  async getIbsClientId(): Promise<string | null> {
+    if (!this.accessToken) {
+      await this.getAccessToken();
+    }
+    return this.ibsClientId;
   }
 
   /**
@@ -83,10 +111,19 @@ export class SafeHavenAuthService {
       );
 
       this.accessToken = response.data.access_token;
+      this.ibsClientId = response.data.ibs_client_id || null;
       // expires_in is typically in seconds
       this.tokenExpiry = Date.now() + response.data.expires_in * 1000;
 
       this.logger.log('SafeHaven access token refreshed successfully.');
+      if (this.ibsClientId) {
+        this.logger.log(`SafeHaven ibs_client_id from token response: ${this.ibsClientId}`);
+      } else {
+        this.logger.warn(
+          'SafeHaven token response did NOT include ibs_client_id — will fall back to env config. ' +
+          'Check SAFEHAVEN_IBS_CLIENT_ID in your .env if the ClientId header is being rejected.',
+        );
+      }
       return this.accessToken;
     } catch (error: unknown) {
       if (axios.isAxiosError(error)) {
@@ -106,13 +143,15 @@ export class SafeHavenAuthService {
   }
 
   /**
-   * Generates a signed JWT for the Client Assertion.
+   * Generates a signed JWT for the Client Assertion using native crypto.
+   * This allows the use of 1024-bit keys.
    */
   private generateClientAssertion(
     clientId: string,
     privateKey: string,
     audience: string,
   ): string {
+    const header = { alg: 'RS256', typ: 'JWT' };
     const now = Math.floor(Date.now() / 1000);
     const payload = {
       iss: 'bridgepay.com.ng',
@@ -122,9 +161,20 @@ export class SafeHavenAuthService {
       exp: now + 600, // 10 minutes validity for the assertion itself
     };
 
+    const encodedHeader = Buffer.from(JSON.stringify(header)).toString(
+      'base64url',
+    );
+    const encodedPayload = Buffer.from(JSON.stringify(payload)).toString(
+      'base64url',
+    );
+
     // Replace escaped newlines if present in .env
     const formattedKey = privateKey.replace(/\\n/g, '\n');
 
-    return jwt.sign(payload, formattedKey, { algorithm: 'RS256' });
+    const signer = crypto.createSign('RSA-SHA256');
+    signer.update(`${encodedHeader}.${encodedPayload}`);
+    const signature = signer.sign(formattedKey, 'base64url');
+
+    return `${encodedHeader}.${encodedPayload}.${signature}`;
   }
 }

@@ -57,7 +57,7 @@ export class RegistrationController {
       'Submit an email address to start registration. A 6-digit OTP is sent to that address. ' +
       'Calling this endpoint again for the same email resends the OTP and resets any progress.',
   })
-  @ResponseMessage('Verification code sent to your email')
+  @ResponseMessage('Registration initiated')
   async initiateEmailVerification(
     @Body() dto: InitiateEmailDto,
   ): Promise<null> {
@@ -77,7 +77,7 @@ export class RegistrationController {
       'Submit the OTP received by email. On success, a `sessionToken` is returned. ' +
       'Include it as `Authorization: Bearer <sessionToken>` in steps 3–6.',
   })
-  @ResponseMessage('Email verified successfully')
+  @ResponseMessage('Email verified successfully — you can now proceed with identity verification')
   async verifyEmail(@Body() dto: VerifyEmailDto) {
     return this.registrationService.verifyEmail(dto.email, dto.otp);
   }
@@ -145,7 +145,7 @@ export class RegistrationController {
       'Returns the name and date of birth confirmed by SafeHaven. ' +
       'Display this to the user so they can confirm it is correct before setting a password.',
   })
-  @ResponseMessage('Identity data retrieved')
+  @ResponseMessage('Confirmed identity data retrieved successfully')
   getIdentityPreview(@Req() req: RegistrationRequest) {
     return this.registrationService.getIdentityPreview(req.registrationSession);
   }
