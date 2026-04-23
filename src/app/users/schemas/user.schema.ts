@@ -25,10 +25,10 @@ export class User {
   @Prop({ required: true, unique: true, index: true })
   id: string;
 
-  @Prop({ required: true, type: String, nullable: true, default: null })
+  @Prop({ required: false, type: String, nullable: true, default: null })
   sudo_id: string;
 
-  @Prop({ required: true, type: String, nullable: true, default: 'MAPLERAD_USER' })
+  @Prop({ required: false, type: String, nullable: true, default: 'MAPLERAD_USER' })
   maplerad_id: string;
 
   @Prop({ required: true, unique: true, index: true, lowercase: true })
@@ -38,21 +38,21 @@ export class User {
   @Prop({ required: true, select: false })
   password: string;
 
-  @Prop({ required: true })
+  @Prop({ required: false })
   firstname: string;
 
   @Prop()
   middlename?: string;
 
-  @Prop({ required: true })
+  @Prop({ required: false })
   lastname: string;
 
   /** Date of birth sourced from BVN/NIN verification (DD-MM-YYYY). */
-  @Prop({ required: true })
+  @Prop({ required: false })
   dob: string;
 
   @Prop({
-    required: true,
+    required: false,
     enum: ['MALE', 'FEMALE', 'OTHER'],
     nullable: true,
     default: null,
@@ -60,18 +60,18 @@ export class User {
   gender: string;
 
   /** Phone number from BVN/NIN identity verification. */
-  @Prop({ type: Object, required: true })
+  @Prop({ type: Object, required: false })
   phone: UserPhone;
 
-  @Prop({ required: true, type: AddressSchema, default: {} })
+  @Prop({ required: false, type: AddressSchema, default: {} })
   address: Address;
 
   /** The identity type used during registration. */
-  @Prop({ required: true, enum: ['BVN', 'NIN'] })
+  @Prop({ required: false, enum: ['BVN', 'NIN'] })
   identity_type: string;
 
   /** The BVN or NIN number provided during registration (identification_number). */
-  @Prop({ required: true })
+  @Prop({ required: false })
   identity_number: string;
 
   @Prop({ required: false, nullable: true, default: null })

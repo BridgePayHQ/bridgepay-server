@@ -5,6 +5,8 @@ import {
   Post,
   Req,
   UseGuards,
+  HttpCode,
+  HttpStatus,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -51,6 +53,7 @@ export class RegistrationController {
   // ─── Step 1 ────────────────────────────────────────────────────────────────
 
   @Post()
+  @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Step 1 — Initiate registration',
     description:
@@ -71,6 +74,7 @@ export class RegistrationController {
   // ─── Step 2 ────────────────────────────────────────────────────────────────
 
   @Post('verify-email')
+  @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Step 2 — Verify email OTP',
     description:
@@ -85,6 +89,7 @@ export class RegistrationController {
   // ─── Step 3 ────────────────────────────────────────────────────────────────
 
   @Post('identity')
+  @HttpCode(HttpStatus.OK)
   @UseGuards(RegistrationSessionGuard)
   @RequireRegistrationStep(RegistrationStep.EMAIL_VERIFIED)
   @ApiBearerAuth()
@@ -112,6 +117,7 @@ export class RegistrationController {
   // ─── Step 4 ────────────────────────────────────────────────────────────────
 
   @Post('identity/verify')
+  @HttpCode(HttpStatus.OK)
   @UseGuards(RegistrationSessionGuard)
   @RequireRegistrationStep(RegistrationStep.IDENTITY_SUBMITTED)
   @ApiBearerAuth()
