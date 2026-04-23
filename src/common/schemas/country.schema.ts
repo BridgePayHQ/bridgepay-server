@@ -3,19 +3,20 @@ import { Document, Types } from 'mongoose';
 
 @Schema({ timestamps: true })
 export class Country {
+  @Prop({ required: true, unique: true, type: String })
+  id: string;
+
   @Prop({ required: true })
   name: string;
 
-  @Prop({ required: true, minlength: 2, maxlength: 2, unique: true })
+  @Prop({ required: true, minlength: 2, maxlength: 2 })
   code: string;
 
-  // String ref — avoids cross-module schema dependency on Currency
-  @Prop({ required: true, type: Types.ObjectId, ref: 'Currency' })
-  currency_id: Types.ObjectId;
+  @Prop({ required: true })
+  currency_id: string;
 
   @Prop({ required: true })
   phone_code: string;
 }
 
-export type CountryDocument = Country & Document;
 export const CountrySchema = SchemaFactory.createForClass(Country);

@@ -16,13 +16,22 @@ export class Wallet {
   @Prop({ required: true })
   wallet_name: string;
 
-  /** ISO currency code, e.g. 'NGN'. */
+  /** ISO currency code, e.g. 'NGN'. (Mapping to currency_id in backend) */
   @Prop({ required: true, default: 'NGN' })
   currency_code: string;
 
   /** Balance in the smallest currency unit (kobo for NGN). */
   @Prop({ required: true, default: 0 })
   balance: number;
+
+  @Prop({ required: false, nullable: true, default: null })
+  account_id?: string;
+
+  @Prop({ required: true, default: () => new Date() })
+  created_at: Date;
+
+  @Prop({ required: true, default: Date.now })
+  updated_at: Date;
 }
 
 export const WalletSchema = SchemaFactory.createForClass(Wallet);

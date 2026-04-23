@@ -1,29 +1,22 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
-import { Document, Types } from 'mongoose';
+import { Document } from 'mongoose';
 
-@Schema({ timestamps: true })
+@Schema({ _id: false })
 export class Address {
-  @Prop({ required: true, type: Types.ObjectId, ref: 'User' })
-  user_id: Types.ObjectId;
-
-  @Prop({ required: true })
+  @Prop({ required: false, default: '' })
   street: string;
 
-  @Prop({ required: true, type: Number, ref: 'LGA' })
-  lga_id: number;
-
-  @Prop({ required: true })
+  @Prop({ required: false, default: '' })
   city: string;
 
-  @Prop({ required: true, type: Number, ref: 'State' })
-  state_id: number;
+  @Prop({ required: false, default: '' })
+  state: string;
 
-  @Prop({ required: true, type: Types.ObjectId, ref: 'Country', default: null })
-  country_id: Types.ObjectId;
+  @Prop({ required: false, default: 'NG' })
+  country: string;
 
-  @Prop({ required: false, match: /^\d{5,10}$/ })
-  postal_code?: string;
+  @Prop({ required: false, default: '' })
+  postal_code: string;
 }
 
-export type AddressDocument = Address & Document;
 export const AddressSchema = SchemaFactory.createForClass(Address);

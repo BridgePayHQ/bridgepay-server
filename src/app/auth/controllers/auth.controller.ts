@@ -8,7 +8,7 @@ import {
   LoginOtpVerifyDto,
 } from '../dtos/auth.dto';
 
-@ApiTags('Auth')
+@ApiTags('Login')
 @Controller('auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}

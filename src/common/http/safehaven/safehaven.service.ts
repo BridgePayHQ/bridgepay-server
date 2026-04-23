@@ -30,7 +30,7 @@ export class SafeHavenService {
     private readonly configService: ConfigService,
     private readonly authService: SafeHavenAuthService,
   ) {
-    const isProd = process.env.NODE_ENV !== 'development';
+    const isProd = this.configService.get<string>('NODE_ENV') === 'production';
 
     const baseURL = isProd
       ? this.configService.get<string>('SAFEHAVEN_URL')
@@ -79,7 +79,7 @@ export class SafeHavenService {
         const token = await this.authService.getAccessToken();
         config.headers.Authorization = `Bearer ${token}`;
 
-        const isProd = process.env.NODE_ENV !== 'development';
+        const isProd = this.configService.get<string>('NODE_ENV') === 'production';
         const configClientId = isProd
           ? this.configService.get<string>('SAFEHAVEN_CLIENT_ID')
           : this.configService.get<string>('SAFEHAVEN_SANDBOX_CLIENT_ID');

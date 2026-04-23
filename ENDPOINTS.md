@@ -283,6 +283,11 @@ Set a password to finalise account creation.
           "email": "newuser@example.com",
           "firstname": "John",
           "lastname": "Doe"
+        },
+        "account": {
+          "number": "8027428856",
+          "name": "PROVAREX / JOHN DOE",
+          "bank": "Safeheaven MFB"
         }
       },
       "_links": {
@@ -290,3 +295,8 @@ Set a password to finalise account creation.
       }
     }
     ```
+
+---
+
+> [!NOTE]
+> In the Swagger documentation, **Registration** and **Login** are now split into separate categories for better clarity.

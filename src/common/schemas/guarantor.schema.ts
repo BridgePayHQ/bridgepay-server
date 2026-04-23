@@ -1,26 +1,31 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
-import { Document, Types } from 'mongoose';
+import { Document } from 'mongoose';
 
 @Schema({ timestamps: true })
 export class Guarantor {
-  @Prop({ required: true, type: Types.ObjectId, ref: 'PaymentAssistant' })
-  payment_assistant_id: Types.ObjectId;
+  @Prop({ required: true, unique: true, type: String })
+  id: string;
 
   @Prop({ required: true })
-  first_name: string;
+  user_id: string;
 
   @Prop({ required: true })
-  last_name: string;
-
-  @Prop({ required: true, unique: true })
-  email: string;
-
-  @Prop({ required: true, unique: true })
-  phone_number: string;
+  firstname: string;
 
   @Prop({ required: true })
-  office_document_id: string;
+  lastname: string;
+
+  @Prop({ required: true })
+  relationship: string;
+
+  @Prop({ required: true })
+  phone: string;
+
+  @Prop({ required: false })
+  email?: string;
+
+  @Prop({ required: false })
+  address?: string;
 }
 
-export type GuarantorDocument = Guarantor & Document;
 export const GuarantorSchema = SchemaFactory.createForClass(Guarantor);

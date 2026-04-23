@@ -68,7 +68,7 @@ export class SafeHavenAuthService {
    * Forces a token refresh by performing the Client Credentials flow.
    */
   private async refreshAccessToken(): Promise<string> {
-    const isProd = process.env.NODE_ENV !== 'development';
+    const isProd = this.configService.get<string>('NODE_ENV') === 'production';
 
     const baseURL = isProd
       ? this.configService.get<string>('SAFEHAVEN_URL')

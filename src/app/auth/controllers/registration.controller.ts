@@ -43,7 +43,7 @@ import { RegistrationStep } from '../schemas/registration-session.schema';
  *
  * Steps 3–6 require the `sessionToken` (from step 2) as a Bearer token.
  */
-@ApiTags('Auth')
+@ApiTags('Registration')
 @Controller('auth/register')
 export class RegistrationController {
   constructor(private readonly registrationService: RegistrationService) {}

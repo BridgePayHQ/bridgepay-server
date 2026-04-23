@@ -3,18 +3,17 @@ import { Document } from 'mongoose';
 
 @Schema({ timestamps: true })
 export class State {
-  @Prop({ required: true, unique: true })
-  id: number;
+  @Prop({ required: true, unique: true, type: String })
+  id: string;
 
-  @Prop({ required: true, unique: true })
+  @Prop({ required: true })
   name: string;
 
-  @Prop({ required: true, unique: true })
-  short_code: string;
+  @Prop({ required: true })
+  country_id: string;
 
-  @Prop({ required: true, default: Date.now })
-  created_at: Date;
+  @Prop({ required: false })
+  code?: string;
 }
 
-export type StateDocument = State & Document;
 export const StateSchema = SchemaFactory.createForClass(State);

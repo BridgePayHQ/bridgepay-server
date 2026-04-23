@@ -85,7 +85,7 @@ export class RegistrationService {
     );
 
     await this.otpService.sendEmailVerification(email, otp);
-    this.logger.log(`Registration initiated for ${email}`);
+    this.logger.log(`Registration initiated. OTP sent to ${email}.`);
   }
 
   // ─── Step 2: Verify email OTP ─────────────────────────────────────────────
@@ -329,25 +329,42 @@ export class RegistrationService {
     // ── User ──────────────────────────────────────────────────────────────
     const userId = ulid();
     const hashedPassword = await bcrypt.hash(password, this.BCRYPT_ROUNDS);
+    const bypassEnabled = this.isBvnBypassEnabled();
 
     const user = (await this.userModel.create({
       id: userId,
+      sudo_id: null,
+      maplerad_id: 'MAPLERAD_USER',
       email,
       password: hashedPassword,
       firstname: identity.firstName,
       middlename: identity.middleName,
       lastname: identity.lastName,
-      dob: identity.dob,
+      dob: this.formatDobLegacy(identity.dob),
+      gender: null, // SafeHaven doesn't always provide gender, default to null
       phone: this.parsePhone(identity.phone),
+      address: {},
       identity_type: idType,
       identity_number: idNumber,
+      identification_number: idNumber,
+      bvn: idType === 'BVN' ? idNumber : null,
+      bvn_verification_id: bypassEnabled
+        ? `DEV_BYPASS_${userId}`
+        : idSafehavenId,
       safehaven_identity_id: idSafehavenId,
       roles: [UserRole.USER],
       tier: 0,
-      kyc_level: 0,
-      is_verified: false,
+      kyc_level: '0',
+      is_verified: bypassEnabled, // Mark verified if bypassed
       is_email_verified: true,
       last_login: new Date(),
+      total_cards_count: 0,
+      active_cards_count: 0,
+      frozen_cards_count: 0,
+      deleted_cards_count: 0,
+      created_at: new Date(),
+      updated_at: new Date(),
+      mail_support: false,
     })) as UserDocument;
 
     // ── Wallet ────────────────────────────────────────────────────────────
@@ -525,4 +542,11 @@ export class RegistrationService {
   }
 
   /** Normalises DOB to YYYY-MM-DD for comparison. */
+
+  private formatDobLegacy(dob: string): string {
+    const normalized = this.normaliseDob(dob); // Returns YYYY-MM-DD
+    if (!normalized) return '';
+    const [year, month, day] = normalized.split('-');
+    return `${day}-${month}-${year}`; // Returns DD-MM-YYYY
+  }
 }
