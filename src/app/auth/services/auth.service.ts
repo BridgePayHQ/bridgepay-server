@@ -1,9 +1,15 @@
-import { Injectable, Logger } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { FilterQuery, Model } from 'mongoose';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import { AuthException } from '@common/exceptions/auth.exception';
+import { ValidationException } from '@common/exceptions/validation.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { User, UserDocument } from '../../users/schemas/user.schema';
 import { OtpService } from './otp.service';
@@ -216,5 +222,108 @@ export class AuthService {
     }
 
     return dbQuery.exec();
+  }
+
+  /**
+   * Initiates password reset by sending an OTP to the user's email.
+   */
+  async initiatePasswordReset(email: string): Promise<void> {
+    const user = await this.userModel.findOne({
+      email: email.toLowerCase(),
+    });
+
+    if (!user) {
+      // For security, don't reveal if user doesn't exist
+      this.logger.warn(
+        `Password reset attempted for non-existent email: ${email}`,
+      );
+      return;
+    }
+
+    const otp = this.otpService.generate();
+    const expiresAt = this.otpService.expiresAt();
+
+    await this.userModel.updateOne(
+      { id: user.id },
+      {
+        security_otp: otp,
+        security_otp_expires_at: expiresAt,
+      },
+    );
+
+    // TODO: Use a specific email template for password reset if available
+    await this.otpService.sendEmailVerification(user.email, otp);
+    this.logger.log(`Password reset OTP sent to ${user.email}`);
+  }
+
+  /**
+   * Resets password using email and OTP.
+   */
+  async resetPassword(
+    email: string,
+    otp: string,
+    password: string,
+  ): Promise<void> {
+    const user = await this.userModel
+      .findOne({ email: email.toLowerCase() })
+      .select('+security_otp +security_otp_expires_at');
+
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    if (!user.security_otp || user.security_otp !== otp) {
+      throw new AuthException('Incorrect OTP.', ErrorCodes.INVALID_CREDENTIALS);
+    }
+
+    if (this.otpService.isExpired(user.security_otp_expires_at!)) {
+      throw new AuthException('OTP has expired.', ErrorCodes.TOKEN_EXPIRED);
+    }
+
+    const hashedPassword = await bcrypt.hash(password, 10);
+
+    await this.userModel.updateOne(
+      { id: user.id },
+      {
+        password: hashedPassword,
+        $unset: { security_otp: 1, security_otp_expires_at: 1 },
+      },
+    );
+
+    this.logger.log(`Password reset successful for ${user.email}`);
+  }
+
+  /**
+   * Changes password for an authenticated user.
+   */
+  async changePassword(
+    userId: string,
+    oldPassword: string,
+    newPassword: string,
+  ): Promise<void> {
+    const user = await this.userModel
+      .findOne({ id: userId })
+      .select('+password');
+
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    const isMatch = await bcrypt.compare(oldPassword, user.password);
+    if (!isMatch) {
+      throw new AuthException(
+        'Incorrect old password.',
+        ErrorCodes.INVALID_CREDENTIALS,
+      );
+    }
+
+    const hashedPassword = await bcrypt.hash(newPassword, 10);
+
+    await this.userModel.updateOne(
+      { id: userId },
+      { password: hashedPassword },
+    );
+
+    this.logger.log(`Password changed for user ${userId}`);
   }
 }

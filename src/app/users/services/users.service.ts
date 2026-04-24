@@ -1,0 +1,288 @@
+import {
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
+import * as bcrypt from 'bcrypt';
+import { OtpService } from '../../auth/services/otp.service';
+import { AuthException } from '@common/exceptions/auth.exception';
+import { ErrorCodes } from '@common/exceptions/error-codes.enum';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
+import type { PaginateModel } from 'mongoose';
+import { User, UserDocument } from '../schemas/user.schema';
+import { Wallet, WalletDocument } from '../../wallets/schemas/wallet.schema';
+import { Account, AccountDocument } from '../../auth/schemas/account.schema';
+import {
+  Transaction,
+  TransactionDocument,
+} from '../../transactions/schemas/transaction.schema';
+import { PaginationDto } from '@common/dtos/pagination.dto';
+
+@Injectable()
+export class UsersService {
+  private readonly logger = new Logger(UsersService.name);
+
+  constructor(
+    @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
+    @InjectModel(Wallet.name)
+    private readonly walletModel: Model<WalletDocument>,
+    @InjectModel(Account.name)
+    private readonly accountModel: Model<AccountDocument>,
+    @InjectModel(Transaction.name)
+    private readonly transactionModel: PaginateModel<TransactionDocument>,
+    private readonly otpService: OtpService,
+  ) {}
+
+  /**
+   * Fetches data for the dashboard.
+   */
+  async getDashboardData(userId: string) {
+    const user = await this.userModel.findOne({ id: userId });
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    // Fetch NGN wallet
+    const wallet = await this.walletModel.findOne({
+      user_id: userId,
+      currency_code: 'NGN',
+    });
+
+    // Fetch associated account details
+    const account = wallet
+      ? await this.accountModel.findOne({
+          user_id: userId,
+          wallet_id: wallet.id,
+        })
+      : null;
+
+    return {
+      user: {
+        firstname: user.firstname,
+        lastname: user.lastname,
+      },
+      naira_balance: wallet ? wallet.balance / 100 : 0, // Convert kobo to Naira
+      usd_equivalent: null,
+      lock_balance: 0, // Placeholder for now, check if we have a lock feature
+      account: account
+        ? {
+            account_number: account.number,
+            account_name: account.name,
+            bank_name: account.bank,
+          }
+        : null,
+    };
+  }
+
+  /**
+   * Fetches recent transactions with pagination.
+   */
+  async getRecentTransactions(userId: string, pagination: PaginationDto) {
+    const { page, limit, sort } = pagination;
+
+    const options = {
+      page: page || 1,
+      limit: limit || 10,
+      sort: { [sort || 'created_at']: -1 },
+    };
+
+    const query = { user_id: userId };
+
+    const result = await this.transactionModel.paginate(query, options);
+
+    return {
+      transactions: result.docs,
+      meta: {
+        totalDocs: result.totalDocs,
+        limit: result.limit,
+        totalPages: result.totalPages,
+        page: result.page,
+        pagingCounter: result.pagingCounter,
+        hasPrevPage: result.hasPrevPage,
+        hasNextPage: result.hasNextPage,
+        prevPage: result.prevPage,
+        nextPage: result.nextPage,
+      },
+    };
+  }
+
+  /**
+   * Updates the user's username.
+   */
+  async setUsername(userId: string, username: string): Promise<UserDocument> {
+    const cleanUsername = username.toLowerCase().replace(/^@/, '').trim();
+
+    // Check if the username is already taken
+    const existingUser = await this.userModel.findOne({
+      username: cleanUsername,
+    });
+    if (existingUser) {
+      if (existingUser.id === userId) {
+        return existingUser; // Already set to this
+      }
+      throw new ConflictException('Username is already taken');
+    }
+
+    const user = await this.userModel.findOneAndUpdate(
+      { id: userId },
+      { username: cleanUsername },
+      { new: true },
+    );
+
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    this.logger.log(`Username updated for user ${userId} to ${cleanUsername}`);
+    return user.toObject();
+  }
+
+  /**
+   * Finds a user by various identifiers: id, email, username, or account number.
+   * Identifier with '@' prefix is treated as a username.
+   */
+  async findByIdentifier(identifier: string): Promise<UserDocument | null> {
+    let cleanIdentifier = identifier.trim();
+
+    // 1. Try finding by ID, email, or username directly
+    const isProbablyUsername = cleanIdentifier.startsWith('@');
+    if (isProbablyUsername) {
+      cleanIdentifier = cleanIdentifier.substring(1).toLowerCase();
+      return this.userModel.findOne({ username: cleanIdentifier });
+    }
+
+    const user = await this.userModel.findOne({
+      $or: [
+        { id: cleanIdentifier },
+        { email: cleanIdentifier.toLowerCase() },
+        { username: cleanIdentifier.toLowerCase() },
+      ],
+    });
+
+    if (user) return user;
+
+    // 2. Try finding by account number in the Account collection
+    const account = await this.accountModel.findOne({
+      number: cleanIdentifier,
+    });
+
+    if (account) {
+      return this.userModel.findOne({ id: account.user_id });
+    }
+
+    return null;
+  }
+
+  /**
+   * Sets the user's transaction PIN.
+   */
+  async createPin(userId: string, pin: string): Promise<void> {
+    const user = await this.userModel.findOne({ id: userId });
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    const hashedPin = await bcrypt.hash(pin, 10);
+    await this.userModel.updateOne(
+      { id: userId },
+      { transaction_pin: hashedPin },
+    );
+
+    this.logger.log(`Transaction PIN created for user ${userId}`);
+  }
+
+  /**
+   * Changes the user's transaction PIN.
+   */
+  async changePin(
+    userId: string,
+    oldPin: string,
+    newPin: string,
+  ): Promise<void> {
+    const user = await this.userModel
+      .findOne({ id: userId })
+      .select('+transaction_pin');
+
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    if (!user.transaction_pin) {
+      throw new ConflictException('Transaction PIN is not set');
+    }
+
+    const isMatch = await bcrypt.compare(oldPin, user.transaction_pin);
+    if (!isMatch) {
+      throw new AuthException(
+        'Incorrect old PIN.',
+        ErrorCodes.INVALID_CREDENTIALS,
+      );
+    }
+
+    const hashedPin = await bcrypt.hash(newPin, 10);
+    await this.userModel.updateOne(
+      { id: userId },
+      { transaction_pin: hashedPin },
+    );
+
+    this.logger.log(`Transaction PIN changed for user ${userId}`);
+  }
+
+  /**
+   * Initiates PIN reset by sending an OTP to the user's email.
+   */
+  async initiatePinReset(userId: string): Promise<void> {
+    const user = await this.userModel.findOne({ id: userId });
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    const otp = this.otpService.generate();
+    const expiresAt = this.otpService.expiresAt();
+
+    await this.userModel.updateOne(
+      { id: userId },
+      {
+        security_otp: otp,
+        security_otp_expires_at: expiresAt,
+      },
+    );
+
+    await this.otpService.sendEmailVerification(user.email, otp);
+    this.logger.log(`PIN reset OTP sent to ${user.email}`);
+  }
+
+  /**
+   * Resets transaction PIN using OTP.
+   */
+  async resetPin(userId: string, otp: string, newPin: string): Promise<void> {
+    const user = await this.userModel
+      .findOne({ id: userId })
+      .select('+security_otp +security_otp_expires_at');
+
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    if (!user.security_otp || user.security_otp !== otp) {
+      throw new AuthException('Incorrect OTP.', ErrorCodes.INVALID_CREDENTIALS);
+    }
+
+    if (this.otpService.isExpired(user.security_otp_expires_at!)) {
+      throw new AuthException('OTP has expired.', ErrorCodes.TOKEN_EXPIRED);
+    }
+
+    const hashedPin = await bcrypt.hash(newPin, 10);
+    await this.userModel.updateOne(
+      { id: userId },
+      {
+        transaction_pin: hashedPin,
+        $unset: { security_otp: 1, security_otp_expires_at: 1 },
+      },
+    );
+
+    this.logger.log(`Transaction PIN reset successful for user ${userId}`);
+  }
+}

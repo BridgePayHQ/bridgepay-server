@@ -1,0 +1,161 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Patch,
+  Post,
+  Query,
+  UseGuards,
+  Request as NestRequest,
+} from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
+import { Request } from 'express';
+import { ResponseMessage, HateoasLinks } from '@common/decorators';
+import { UsersService } from '../services/users.service';
+import { PaginationDto } from '@common/dtos/pagination.dto';
+import { SetUsernameDto } from '../dtos/users.dto';
+import { CreatePinDto, ChangePinDto, ResetPinDto } from '../dtos/security.dto';
+import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+
+interface AuthenticatedRequest extends Request {
+  user: {
+    id: string;
+    email: string;
+    roles: string[];
+  };
+}
+
+@ApiTags('Users')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard)
+@Controller('users')
+export class UsersController {
+  constructor(private readonly usersService: UsersService) {}
+
+  @Get('dashboard')
+  @ApiOperation({ summary: 'Get user dashboard data' })
+  @HateoasLinks((_, req) => ({
+    'recent-transactions': {
+      href: `${req.protocol}://${req.get('host')}/users/recent-transactions`,
+      method: 'GET',
+      title: 'Recent Transactions',
+    },
+  }))
+  async getDashboard(@NestRequest() req: AuthenticatedRequest) {
+    const userId = req.user.id;
+    return this.usersService.getDashboardData(userId);
+  }
+
+  @Get('recent-transactions')
+  @ApiOperation({ summary: 'Get user recent transactions' })
+  @HateoasLinks((_, req) => ({
+    dashboard: {
+      href: `${req.protocol}://${req.get('host')}/users/dashboard`,
+      method: 'GET',
+      title: 'User Dashboard',
+    },
+  }))
+  async getRecentTransactions(
+    @NestRequest() req: AuthenticatedRequest,
+    @Query() pagination: PaginationDto,
+  ) {
+    const userId = req.user.id;
+    return this.usersService.getRecentTransactions(userId, pagination);
+  }
+
+  @Patch('username')
+  @ApiOperation({ summary: 'Set or update user username' })
+  @HateoasLinks((_, req) => ({
+    dashboard: {
+      href: `${req.protocol}://${req.get('host')}/users/dashboard`,
+      method: 'GET',
+      title: 'User Dashboard',
+    },
+  }))
+  @ResponseMessage('Username updated successfully')
+  async setUsername(
+    @NestRequest() req: AuthenticatedRequest,
+    @Body() dto: SetUsernameDto,
+  ) {
+    const userId = req.user.id;
+    return await this.usersService.setUsername(userId, dto.username);
+  }
+
+  @Post('pin')
+  @ApiOperation({ summary: 'Create transaction PIN' })
+  @HateoasLinks((_, req) => ({
+    dashboard: {
+      href: `${req.protocol}://${req.get('host')}/users/dashboard`,
+      method: 'GET',
+      title: 'User Dashboard',
+    },
+  }))
+  @ResponseMessage('Transaction PIN created successfully')
+  async createPin(
+    @NestRequest() req: AuthenticatedRequest,
+    @Body() dto: CreatePinDto,
+  ) {
+    await this.usersService.createPin(req.user.id, dto.pin);
+    return null;
+  }
+
+  @Patch('pin/change')
+  @ApiOperation({ summary: 'Change transaction PIN' })
+  @HateoasLinks((_, req) => ({
+    'forgot-pin': {
+      href: `${req.protocol}://${req.get('host')}/users/pin/forgot`,
+      method: 'POST',
+      title: 'Reset Forgotten PIN',
+    },
+  }))
+  @ResponseMessage('Transaction PIN updated successfully')
+  async changePin(
+    @NestRequest() req: AuthenticatedRequest,
+    @Body() dto: ChangePinDto,
+  ) {
+    await this.usersService.changePin(req.user.id, dto.old_pin, dto.new_pin);
+    return null;
+  }
+
+  @Post('pin/forgot')
+  @ApiOperation({ summary: 'Initiate transaction PIN reset' })
+  @HttpCode(HttpStatus.OK)
+  @HateoasLinks((_, req) => ({
+    next: {
+      href: `${req.protocol}://${req.get('host')}/users/pin/reset`,
+      method: 'POST',
+      title: 'Complete PIN Reset',
+    },
+  }))
+  @ResponseMessage('A recovery OTP has been sent to your email for PIN reset')
+  async forgotPin(@NestRequest() req: AuthenticatedRequest) {
+    await this.usersService.initiatePinReset(req.user.id);
+    return null;
+  }
+
+  @Post('pin/reset')
+  @ApiOperation({ summary: 'Reset transaction PIN with OTP' })
+  @HttpCode(HttpStatus.OK)
+  @HateoasLinks((_, req) => ({
+    retry: {
+      href: `${req.protocol}://${req.get('host')}/users/pin/forgot`,
+      method: 'POST',
+      title: 'Resend PIN Recovery OTP',
+    },
+    dashboard: {
+      href: `${req.protocol}://${req.get('host')}/users/dashboard`,
+      method: 'GET',
+      title: 'User Dashboard',
+    },
+  }))
+  @ResponseMessage('Transaction PIN has been reset successfully')
+  async resetPin(
+    @NestRequest() req: AuthenticatedRequest,
+    @Body() dto: ResetPinDto,
+  ) {
+    await this.usersService.resetPin(req.user.id, dto.otp, dto.new_pin);
+    return null;
+  }
+}

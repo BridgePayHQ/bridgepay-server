@@ -1,12 +1,36 @@
-import { Body, Controller, Post, HttpCode, HttpStatus } from '@nestjs/common';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { ResponseMessage } from '@common/decorators';
+import {
+  Body,
+  Controller,
+  Post,
+  HttpCode,
+  HttpStatus,
+  Patch,
+  UseGuards,
+  Request as NestRequest,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Request } from 'express';
+import { ResponseMessage, HateoasLinks } from '@common/decorators';
 import { AuthService } from '../services/auth.service';
 import {
   LoginCheckDto,
   LoginAuthenticateDto,
   LoginOtpVerifyDto,
 } from '../dtos/auth.dto';
+import {
+  ForgotPasswordDto,
+  ResetPasswordDto,
+  ChangePasswordDto,
+} from '../../users/dtos/security.dto';
+import { JwtAuthGuard } from '../guards/jwt-auth.guard';
+
+interface AuthenticatedRequest extends Request {
+  user: {
+    id: string;
+    email: string;
+    roles: string[];
+  };
+}
 
 @ApiTags('Login')
 @Controller('auth')
@@ -19,6 +43,13 @@ export class AuthController {
     summary: 'Login Step 1 — Check Identity',
     description: 'Check if an email or mobile number exists in the database.',
   })
+  @HateoasLinks((_, req) => ({
+    next: {
+      href: `${req.protocol}://${req.get('host')}/auth/login/authenticate`,
+      method: 'POST',
+      title: 'Authenticate (Password)',
+    },
+  }))
   @ResponseMessage('Email Checked for Login')
   async check(@Body() dto: LoginCheckDto) {
     return this.authService.checkIdentity(dto.identity);
@@ -28,9 +59,19 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Login Step 2 — Authenticate',
-    description: 'Verify password and trigger an OTP send to the registered email.',
+    description:
+      'Verify password and trigger an OTP send to the registered email.',
   })
-  @ResponseMessage('Account authenticated — Verification code sent to your email')
+  @HateoasLinks((_, req) => ({
+    next: {
+      href: `${req.protocol}://${req.get('host')}/auth/login/otp-verify`,
+      method: 'POST',
+      title: 'Verify OTP',
+    },
+  }))
+  @ResponseMessage(
+    'Account authenticated — Verification code sent to your email',
+  )
   async authenticate(@Body() dto: LoginAuthenticateDto) {
     await this.authService.authenticate(dto.identity, dto.password);
     return null;
@@ -42,8 +83,76 @@ export class AuthController {
     summary: 'Login Step 3 — Verify OTP',
     description: 'Submit the 6-digit OTP to complete login and receive a JWT.',
   })
+  @HateoasLinks((_, req) => ({
+    dashboard: {
+      href: `${req.protocol}://${req.get('host')}/users/dashboard`,
+      method: 'GET',
+      title: 'User Dashboard',
+    },
+  }))
   @ResponseMessage('Login successful')
   async otpVerify(@Body() dto: LoginOtpVerifyDto) {
     return this.authService.verifyOtp(dto.identity, dto.otp);
+  }
+
+  @Post('password/forgot')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Initiate password reset' })
+  @HateoasLinks((_, req) => ({
+    next: {
+      href: `${req.protocol}://${req.get('host')}/auth/password/reset`,
+      method: 'POST',
+      title: 'Complete Password Reset',
+    },
+  }))
+  @ResponseMessage('If your email is registered, you will receive an OTP')
+  async forgotPassword(@Body() dto: ForgotPasswordDto) {
+    await this.authService.initiatePasswordReset(dto.email);
+    return null;
+  }
+
+  @Post('password/reset')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Reset password with OTP' })
+  @HateoasLinks((_, req) => ({
+    retry: {
+      href: `${req.protocol}://${req.get('host')}/auth/password/forgot`,
+      method: 'POST',
+      title: 'Resend OTP',
+    },
+    login: {
+      href: `${req.protocol}://${req.get('host')}/auth/login/check`,
+      method: 'POST',
+      title: 'Login',
+    },
+  }))
+  @ResponseMessage('Password has been reset successfully')
+  async resetPassword(@Body() dto: ResetPasswordDto) {
+    await this.authService.resetPassword(dto.email, dto.otp, dto.password);
+    return null;
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Patch('password/change')
+  @ApiOperation({ summary: 'Change password (authenticated)' })
+  @HateoasLinks((_, req) => ({
+    profile: {
+      href: `${req.protocol}://${req.get('host')}/users/dashboard`,
+      method: 'GET',
+      title: 'User Dashboard',
+    },
+  }))
+  @ResponseMessage('Password changed successfully')
+  async changePassword(
+    @NestRequest() req: AuthenticatedRequest,
+    @Body() dto: ChangePasswordDto,
+  ) {
+    await this.authService.changePassword(
+      req.user.id,
+      dto.old_password,
+      dto.new_password,
+    );
+    return null;
   }
 }

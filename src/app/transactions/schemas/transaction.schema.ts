@@ -1,5 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document } from 'mongoose';
+import mongoosePaginate from 'mongoose-paginate-v2';
 
 export enum TransactionType {
   CHARGE = 'charge',
@@ -62,6 +63,8 @@ export class Transaction {
 
 export type TransactionDocument = Transaction & Document;
 export const TransactionSchema = SchemaFactory.createForClass(Transaction);
+
+TransactionSchema.plugin(mongoosePaginate);
 
 TransactionSchema.pre('save', function (next) {
   if (!this.transaction_status && this.status) {

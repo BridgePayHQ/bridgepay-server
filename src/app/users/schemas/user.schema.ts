@@ -28,11 +28,26 @@ export class User {
   @Prop({ required: false, type: String, nullable: true, default: null })
   sudo_id: string;
 
-  @Prop({ required: false, type: String, nullable: true, default: 'MAPLERAD_USER' })
+  @Prop({
+    required: false,
+    type: String,
+    nullable: true,
+    default: 'MAPLERAD_USER',
+  })
   maplerad_id: string;
 
   @Prop({ required: true, unique: true, index: true, lowercase: true })
   email: string;
+
+  @Prop({
+    required: false,
+    unique: true,
+    index: true,
+    lowercase: true,
+    trim: true,
+    sparse: true,
+  })
+  username?: string;
 
   /** Excluded from query results by default — use `.select('+password')` when needed. */
   @Prop({ required: true, select: false })
@@ -135,6 +150,12 @@ export class User {
 
   @Prop({ select: false })
   login_otp_expires_at?: Date;
+
+  @Prop({ select: false })
+  security_otp?: string;
+
+  @Prop({ select: false })
+  security_otp_expires_at?: Date;
 
   @Prop()
   last_login?: Date;

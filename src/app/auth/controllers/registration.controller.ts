@@ -8,12 +8,8 @@ import {
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
-import {
-  ApiBearerAuth,
-  ApiOperation,
-  ApiTags,
-} from '@nestjs/swagger';
-import { ResponseMessage } from '@common/decorators';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ResponseMessage, HateoasLinks } from '@common/decorators';
 import { RegistrationService } from '../services/registration.service';
 import {
   InitiateEmailDto,
@@ -61,6 +57,13 @@ export class RegistrationController {
       'Calling this endpoint again for the same email resends the OTP and resets any progress.',
   })
   @ResponseMessage('Registration initiated. OTP sent to your email address.')
+  @HateoasLinks((_, req) => ({
+    next: {
+      href: `${req.protocol}://${req.get('host')}/auth/register/verify-email`,
+      method: 'POST',
+      title: 'Verify Email OTP',
+    },
+  }))
   async initiateEmailVerification(
     @Body() dto: InitiateEmailDto,
   ): Promise<null> {
@@ -81,7 +84,16 @@ export class RegistrationController {
       'Submit the OTP received by email. On success, a `sessionToken` is returned. ' +
       'Include it as `Authorization: Bearer <sessionToken>` in steps 3–6.',
   })
-  @ResponseMessage('Email verified successfully — you can now proceed with identity verification')
+  @ResponseMessage(
+    'Email verified successfully — you can now proceed with identity verification',
+  )
+  @HateoasLinks((_, req) => ({
+    next: {
+      href: `${req.protocol}://${req.get('host')}/auth/register/identity`,
+      method: 'POST',
+      title: 'Submit Identity (BVN/NIN)',
+    },
+  }))
   async verifyEmail(@Body() dto: VerifyEmailDto) {
     return this.registrationService.verifyEmail(dto.email, dto.otp);
   }
@@ -100,7 +112,16 @@ export class RegistrationController {
       'SafeHaven will look up the identity and send an OTP to the registered phone number. ' +
       'Re-submitting this step triggers a new SafeHaven OTP (useful if the previous one expired).',
   })
-  @ResponseMessage('Identity submitted — OTP sent to your registered phone number')
+  @ResponseMessage(
+    'Identity submitted — OTP sent to your registered phone number',
+  )
+  @HateoasLinks((_, req) => ({
+    next: {
+      href: `${req.protocol}://${req.get('host')}/auth/register/identity/verify`,
+      method: 'POST',
+      title: 'Verify Identity OTP',
+    },
+  }))
   async submitIdentity(
     @Req() req: RegistrationRequest,
     @Body() dto: SubmitIdentityDto,
@@ -128,6 +149,13 @@ export class RegistrationController {
       'The date of birth you entered in step 3 is validated against SafeHaven records.',
   })
   @ResponseMessage('Identity verified successfully')
+  @HateoasLinks((_, req) => ({
+    next: {
+      href: `${req.protocol}://${req.get('host')}/auth/register/identity/preview`,
+      method: 'GET',
+      title: 'Preview Confirmed Identity',
+    },
+  }))
   async verifyIdentityOtp(
     @Req() req: RegistrationRequest,
     @Body() dto: VerifyIdentityOtpDto,
@@ -152,6 +180,13 @@ export class RegistrationController {
       'Display this to the user so they can confirm it is correct before setting a password.',
   })
   @ResponseMessage('Confirmed identity data retrieved successfully')
+  @HateoasLinks((_, req) => ({
+    next: {
+      href: `${req.protocol}://${req.get('host')}/auth/register/complete`,
+      method: 'POST',
+      title: 'Complete Registration',
+    },
+  }))
   getIdentityPreview(@Req() req: RegistrationRequest) {
     return this.registrationService.getIdentityPreview(req.registrationSession);
   }
@@ -169,6 +204,13 @@ export class RegistrationController {
       'Returns an access token and basic user profile on success.',
   })
   @ResponseMessage('Account created successfully. Welcome to BridgePay!')
+  @HateoasLinks((_, req) => ({
+    dashboard: {
+      href: `${req.protocol}://${req.get('host')}/users/dashboard`,
+      method: 'GET',
+      title: 'User Dashboard',
+    },
+  }))
   async completeRegistration(
     @Req() req: RegistrationRequest,
     @Body() dto: CompleteRegistrationDto,

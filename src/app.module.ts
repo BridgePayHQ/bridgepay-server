@@ -6,6 +6,7 @@ import { EventEmitterModule } from '@nestjs/event-emitter';
 import configuration from './config/configuration';
 import { MailModule } from './app/modules/mail/mail.module';
 import { AuthModule } from './app/auth/auth.module';
+import { UsersModule } from './app/users/users.module';
 import { AppController } from './app.controller';
 
 /**
@@ -38,7 +39,7 @@ import { AppController } from './app.controller';
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => ({
         secret: configService.get<string>('JWT_SECRET'),
-        signOptions: {
+      signOptions: {
           expiresIn: configService.get<string>('JWT_EXPIRATION', '7d'),
         },
       }),
@@ -48,7 +49,9 @@ import { AppController } from './app.controller';
 
     // ── Phase 2 ──────────────────────────────────────────────────────────────
     AuthModule,
+    UsersModule,
   ],
   controllers: [AppController],
 })
 export class AppModule {}
+

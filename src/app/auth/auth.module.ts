@@ -32,6 +32,6 @@ import { AuthController } from './controllers/auth.controller';
     RegistrationSessionGuard,
   ],
   controllers: [RegistrationController, AuthController],
-  exports: [AuthService],
+  exports: [AuthService, OtpService],
 })
 export class AuthModule {}
