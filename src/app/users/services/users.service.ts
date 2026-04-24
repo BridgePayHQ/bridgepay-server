@@ -58,13 +58,17 @@ export class UsersService {
         })
       : null;
 
+    const nairaBalance = wallet ? wallet.balance / 100 : 0;
+    const EXCHANGE_RATE = 1500;
+    const usdEquivalent = parseFloat((nairaBalance / EXCHANGE_RATE).toFixed(2));
+
     return {
       user: {
         firstname: user.firstname,
         lastname: user.lastname,
       },
-      naira_balance: wallet ? wallet.balance / 100 : 0, // Convert kobo to Naira
-      usd_equivalent: null,
+      naira_balance: nairaBalance, // Convert kobo to Naira
+      usd_equivalent: usdEquivalent,
       lock_balance: 0, // Placeholder for now, check if we have a lock feature
       account: account
         ? {
