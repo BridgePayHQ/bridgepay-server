@@ -41,6 +41,14 @@ export interface IdentityVerificationRecord {
   /** Phone number linked to the BVN/NIN. */
   phoneNumber?: string;
   type?: string;
+  /** Nested response data, especially in sandbox/v2 environments. */
+  providerResponse?: {
+    firstName?: string;
+    middleName?: string;
+    lastName?: string;
+    dateOfBirth?: string;
+    phoneNumber?: string;
+  };
   [key: string]: unknown;
 }
 
@@ -64,7 +72,9 @@ export class IdentityResource extends SafeHavenResourceAbstract {
     data: InitiateVerificationInput,
   ): Promise<IdentityVerificationRecord> {
     try {
-      const response = await this.client.post<{ data?: IdentityVerificationRecord } | IdentityVerificationRecord>('/identity/v2', data);
+      const response = await this.client.post<
+        { data?: IdentityVerificationRecord } | IdentityVerificationRecord
+      >('/identity/v2', data);
       return this.processResponse<IdentityVerificationRecord>(response);
     } catch (error) {
       return this.handleError(error);
@@ -81,7 +91,9 @@ export class IdentityResource extends SafeHavenResourceAbstract {
     data: ValidateVerificationInput,
   ): Promise<IdentityVerificationRecord> {
     try {
-      const response = await this.client.post<{ data?: IdentityVerificationRecord } | IdentityVerificationRecord>('/identity/v2/validate', data);
+      const response = await this.client.post<
+        { data?: IdentityVerificationRecord } | IdentityVerificationRecord
+      >('/identity/v2/validate', data);
       return this.processResponse<IdentityVerificationRecord>(response);
     } catch (error) {
       return this.handleError(error);

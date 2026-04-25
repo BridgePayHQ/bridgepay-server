@@ -30,7 +30,7 @@ export class Account {
   provider: string;
 
   @Prop({ required: true, unique: true })
-  number: string;
+  account_number: string;
 
   @Prop({ required: true })
   name: string;

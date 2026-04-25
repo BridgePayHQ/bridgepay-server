@@ -19,7 +19,10 @@ export enum EmploymentStatus {
   RETIRED = 'RETIRED',
 }
 
-@Schema({ timestamps: true, collection: 'users' })
+@Schema({
+  timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' },
+  collection: 'users',
+})
 export class User {
   /** Application-level unique ID (ULID). Separate from MongoDB's `_id`. */
   @Prop({ required: true, unique: true, index: true })
@@ -173,11 +176,8 @@ export class User {
   @Prop({ required: true, default: 0 })
   deleted_cards_count: number;
 
-  // Timestamps (Explicit lowercase for legacy compatibility)
-  @Prop({ required: true, default: Date.now })
+  /** Managed automatically by Mongoose timestamps option. */
   created_at: Date;
-
-  @Prop({ required: true, default: Date.now })
   updated_at: Date;
 
   @Prop({ required: true, default: false })

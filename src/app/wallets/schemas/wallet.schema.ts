@@ -3,7 +3,10 @@ import { HydratedDocument } from 'mongoose';
 
 export type WalletDocument = HydratedDocument<Wallet>;
 
-@Schema({ timestamps: true, collection: 'wallets' })
+@Schema({
+  timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' },
+  collection: 'wallets',
+})
 export class Wallet {
   /** Application-level unique ID (ULID). */
   @Prop({ required: true, unique: true, index: true })
@@ -27,10 +30,8 @@ export class Wallet {
   @Prop({ required: false, nullable: true, default: null })
   account_id?: string;
 
-  @Prop({ required: true, default: () => new Date() })
+  /** Managed automatically by Mongoose timestamps option. */
   created_at: Date;
-
-  @Prop({ required: true, default: Date.now })
   updated_at: Date;
 }
 

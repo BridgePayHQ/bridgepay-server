@@ -5,7 +5,12 @@ import {
 } from '@nestjs/common';
 import { Request } from 'express';
 
-export { ResponseMessage, HateoasLinks } from '../interceptors/response.interceptor';
+export {
+  ResponseMessage,
+  HateoasLinks,
+} from '../interceptors/response.interceptor';
+export { Idempotent } from './idempotent.decorator';
+export type { IdempotentOptions } from './idempotent.decorator';
 export type {
   HateoasLink,
   HateoasLinksMap,

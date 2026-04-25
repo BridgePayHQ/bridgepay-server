@@ -72,7 +72,7 @@ export class UsersService {
       lock_balance: 0, // Placeholder for now, check if we have a lock feature
       account: account
         ? {
-            account_number: account.number,
+            account_number: account.account_number,
             account_name: account.name,
             bank_name: account.bank,
           }
@@ -169,7 +169,7 @@ export class UsersService {
 
     // 2. Try finding by account number in the Account collection
     const account = await this.accountModel.findOne({
-      number: cleanIdentifier,
+      account_number: cleanIdentifier,
     });
 
     if (account) {

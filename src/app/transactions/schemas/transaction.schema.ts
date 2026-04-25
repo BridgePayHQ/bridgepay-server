@@ -8,6 +8,7 @@ export enum TransactionType {
   ACCOUNT = 'account',
   PAYMENT_REQUEST = 'payment-request',
   BANK_TRANSFER = 'bank-transfer',
+  BOOK_TRANSFER = 'book-transfer',
   REFUND = 'refund',
 }
 
@@ -16,7 +17,7 @@ export enum TransactionMode {
   DEBIT = 'DEBIT',
 }
 
-@Schema({ timestamps: true })
+@Schema({ timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' } })
 export class Transaction {
   @Prop({ required: true, type: String, index: true })
   user_id: string;
@@ -54,10 +55,20 @@ export class Transaction {
   @Prop({ type: Object, default: {} })
   meta: Record<string, any>;
 
-  @Prop({ required: true, default: () => new Date() })
-  created_at: Date;
+  @Prop({
+    required: false,
+    type: String,
+    unique: true,
+    sparse: true,
+    index: true,
+  })
+  idempotency_key?: string;
 
-  @Prop({ required: true, default: Date.now })
+  @Prop({ required: false, type: String, index: true })
+  recipient_id?: string;
+
+  /** Managed automatically by Mongoose timestamps option. */
+  created_at: Date;
   updated_at: Date;
 }
 
@@ -67,7 +78,7 @@ export const TransactionSchema = SchemaFactory.createForClass(Transaction);
 TransactionSchema.plugin(mongoosePaginate);
 
 TransactionSchema.pre('save', function (next) {
-  if (!this.transaction_status && this.status) {
+  if (this.status) {
     this.transaction_status = this.status;
   }
   next();
