@@ -1,6 +1,6 @@
 import { Global, Module, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import Redis from 'ioredis';
+import Redis, { RedisOptions } from 'ioredis';
 
 import { REDIS_CLIENT } from './redis.constants';
 import { CacheService } from './cache.service';
@@ -19,10 +19,11 @@ import { CacheService } from './cache.service';
         const password = config.get<string>('REDIS_PASSWORD');
         const username = config.get<string>('REDIS_USERNAME');
 
-        const baseOptions = {
+        const baseOptions: RedisOptions = {
           maxRetriesPerRequest: 10,
           connectTimeout: 15000, // 15 seconds
           keepAlive: 10000,
+          family: 0, // 0 means both IPv4 and IPv6
           retryStrategy: (times: number) => {
             const delay = Math.min(times * 200, 5000);
             return delay;
@@ -39,11 +40,16 @@ import { CacheService } from './cache.service';
               ? url
               : `redis://${url}`;
 
-          logger.log(`Connecting to Redis via URL...`);
+          // Mask password for logging
+          const logUrl = formattedUrl.replace(
+            /(redis|rediss):\/\/(.*:)?(.*)@/,
+            '$1://***:***@',
+          );
+          logger.log(`Connecting to Redis via URL: ${logUrl}`);
           client = new Redis(formattedUrl, baseOptions);
         } else {
           logger.log(
-            `Connecting to Redis via parameters (${host || 'localhost'}:${port || 6379})...`,
+            `Connecting to Redis via params (${host || 'localhost'}:${port || 6379})...`,
           );
           client = new Redis({
             ...baseOptions,
@@ -54,11 +60,20 @@ import { CacheService } from './cache.service';
           });
         }
 
-        client.on('connect', () => logger.log('Redis connected'));
+        client.on('connect', () =>
+          logger.log('Redis TCP connection established'),
+        );
         client.on('ready', () =>
           logger.log('Redis ready and accepting commands'),
         );
-        client.on('error', (err) => logger.error('Redis error:', err));
+        client.on('error', (err: Error & { code?: string }) => {
+          logger.error(`Redis error [${err.code || 'UNKNOWN'}]:`, err.message);
+          if (err.stack) {
+            // Log only a snippet of the stack to avoid noise, but keep important parts
+            const snippet = err.stack.split('\n').slice(0, 3).join('\n');
+            logger.debug(`Redis stack trace: ${snippet}`);
+          }
+        });
         client.on('reconnecting', () => logger.warn('Redis reconnecting...'));
 
         return client;
