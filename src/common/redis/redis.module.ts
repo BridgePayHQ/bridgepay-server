@@ -33,7 +33,19 @@ import { CacheService } from './cache.service';
 
         let client: Redis;
 
-        if (url) {
+        // Priority: Use parameters if HOST is provided, otherwise use URL
+        if (host) {
+          logger.log(
+            `Connecting to Redis via params (${host}:${port || 6379})...`,
+          );
+          client = new Redis({
+            ...baseOptions,
+            host: host,
+            port: port || 6379,
+            password: password || undefined,
+            username: username || undefined,
+          });
+        } else if (url) {
           // Ensure protocol prefix for ioredis
           const formattedUrl =
             url.startsWith('redis://') || url.startsWith('rediss://')
@@ -48,15 +60,11 @@ import { CacheService } from './cache.service';
           logger.log(`Connecting to Redis via URL: ${logUrl}`);
           client = new Redis(formattedUrl, baseOptions);
         } else {
-          logger.log(
-            `Connecting to Redis via params (${host || 'localhost'}:${port || 6379})...`,
-          );
+          logger.log('Connecting to default Redis (localhost:6379)...');
           client = new Redis({
             ...baseOptions,
-            host: host || 'localhost',
-            port: port || 6379,
-            password: password || undefined,
-            username: username || undefined,
+            host: 'localhost',
+            port: 6379,
           });
         }
 
