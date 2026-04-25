@@ -134,10 +134,7 @@ export class RegistrationService {
     session.email_otp = '';
     await session.save();
 
-    const sessionToken = this.issueSessionToken(
-      session.id as string,
-      email,
-    );
+    const sessionToken = this.issueSessionToken(session.id as string, email);
 
     this.logger.log(`Email verified for ${email}`);
     return { sessionToken };
@@ -164,10 +161,10 @@ export class RegistrationService {
     let identityId: string;
     try {
       if (this.isBvnBypassEnabled()) {
-        this.logger.log(
-          `[BYPASS] Using test identity ID for ${session.email}`,
-        );
-        identityId = this.configService.get<string>('SAFEHAVEN_TEST_IDENTITY_ID')!;
+        this.logger.log(`[BYPASS] Using test identity ID for ${session.email}`);
+        identityId = this.configService.get<string>(
+          'SAFEHAVEN_TEST_IDENTITY_ID',
+        )!;
       } else {
         const record = await this.safeHavenService.identity().initiate({
           type: identityType,
@@ -236,11 +233,11 @@ export class RegistrationService {
       // SafeHaven sometimes returns name data in a nested providerResponse (especially in sandbox)
       const firstName =
         record.firstName ||
-        (record as any).providerResponse?.firstName ||
+        record.providerResponse?.firstName ||
         (this.isBvnBypassEnabled() ? 'JOHN' : '');
       const lastName =
         record.lastName ||
-        (record as any).providerResponse?.lastName ||
+        record.providerResponse?.lastName ||
         (this.isBvnBypassEnabled() ? 'DOE' : '');
 
       // Check if SafeHaven returned the required name data (or if we have a bypass fallback)
@@ -257,7 +254,7 @@ export class RegistrationService {
       }
 
       // ── DOB comparison ──────────────────────────────────────────────────
-      const rawDob = record.dateOfBirth || (record as any).providerResponse?.dateOfBirth;
+      const rawDob = record.dateOfBirth || record.providerResponse?.dateOfBirth;
 
       if (rawDob && !this.isBvnBypassEnabled()) {
         const safehavenDob = this.normaliseDob(rawDob);
@@ -282,14 +279,12 @@ export class RegistrationService {
 
       verifiedIdentity = {
         firstName: firstName,
-        middleName: record.middleName || (record as any).providerResponse?.middleName,
+        middleName:
+          record.middleName || record.providerResponse?.middleName || '',
         lastName: lastName,
-        dob: rawDob
-          ? this.normaliseDob(rawDob)
-          : (session.entered_dob ?? ''),
-        phone: record.phoneNumber || (record as any).providerResponse?.phoneNumber || '',
+        dob: rawDob ? this.normaliseDob(rawDob) : (session.entered_dob ?? ''),
+        phone: record.phoneNumber || record.providerResponse?.phoneNumber || '',
       };
-
     } catch (error) {
       // Re-throw ValidationException (DOB mismatch) as-is
       if (error instanceof ValidationException) throw error;
@@ -339,12 +334,8 @@ export class RegistrationService {
     session: RegistrationSessionDocument,
     password: string,
   ) {
-    const {
-      email,
-      identity_type,
-      identity_number,
-      safehaven_identity_id,
-    } = session;
+    const { email, identity_type, identity_number, safehaven_identity_id } =
+      session;
 
     // At IDENTITY_VERIFIED, all of these are guaranteed to be set
     const identity = session.verified_identity!;
@@ -373,7 +364,7 @@ export class RegistrationService {
       identity_type: idType,
       identity_number: idNumber,
       identification_number: idNumber,
-      bvn: idType === 'BVN' ? idNumber : null,
+      bvn: idType === IdentityType.BVN ? idNumber : null,
       bvn_verification_id: bypassEnabled
         ? `DEV_BYPASS_${userId}`
         : idSafehavenId,
@@ -405,16 +396,26 @@ export class RegistrationService {
 
     // ── SafeHaven sub-account ─────────────────────────────────────────────
     const reference = ulid();
-    const account = await this.provisionSafeHavenAccount({
-      userId,
-      walletId,
-      email,
-      phone: identity.phone,
-      identityType: idType,
-      identityNumber: idNumber,
-      identityId: idSafehavenId,
-      reference,
-    });
+    let account: Account | null = null;
+    try {
+      account = await this.provisionSafeHavenAccount({
+        userId,
+        walletId,
+        email,
+        phone: identity.phone,
+        identityType: idType,
+        identityNumber: idNumber,
+        identityId: idSafehavenId,
+        reference,
+      });
+    } catch (error) {
+      this.logger.error(
+        `Registration failed at sub-account provisioning: ${email}`,
+        error,
+      );
+      await this.rollbackRegistration(userId);
+      throw error;
+    }
 
     // ── Clean up session ──────────────────────────────────────────────────
     await this.sessionModel.deleteOne({ _id: session._id });
@@ -442,7 +443,7 @@ export class RegistrationService {
       },
       account: account
         ? {
-            number: account.number,
+            number: account.account_number,
             name: account.name,
             bank: account.bank,
           }
@@ -451,6 +452,18 @@ export class RegistrationService {
   }
 
   // ─── Private helpers ──────────────────────────────────────────────────────
+
+  private async rollbackRegistration(userId: string) {
+    try {
+      this.logger.warn(
+        `Rolling back partially created user ${userId} due to provisioning failure.`,
+      );
+      await this.userModel.deleteOne({ id: userId });
+      await this.walletModel.deleteOne({ user_id: userId });
+    } catch (err) {
+      this.logger.error(`Rollback failed for user ${userId}`, err);
+    }
+  }
 
   private issueSessionToken(sessionId: string, email: string): string {
     return this.jwtService.sign(
@@ -526,43 +539,44 @@ export class RegistrationService {
       reference,
     } = params;
 
-    try {
-      const response = await this.safeHavenService
-        .accounts()
-        .createSubAccount({
-          phoneNumber: phone,
-          emailAddress: email,
-          externalReference: reference,
-          identityId,
-          identityType,
-          identityNumber,
-        });
+    const response = await this.safeHavenService.accounts().createSubAccount({
+      phoneNumber: phone,
+      emailAddress: email,
+      externalReference: reference,
+      identityId,
+      identityType,
+      identityNumber,
+    });
 
-      const account = await this.accountModel.create({
-        id: ulid(),
-        user_id: userId,
-        wallet_id: walletId,
-        reference,
-        provider: 'safeheaven',
-        number: response.accountNumber ?? '',
-        name: response.accountName ?? '',
-        bank: 'Safeheaven MFB',
-      });
-
-      this.logger.log(`SafeHaven sub-account created for user ${userId}`);
-      return account;
-    } catch (error: unknown) {
-      this.logger.error(
-        `SafeHaven sub-account creation failed for user ${userId}`,
-        error instanceof Error ? error.message : String(error),
+    if (!response.accountNumber) {
+      throw new ProviderException(
+        'SafeHaven succeeded but did not return an account number.',
+        ErrorCodes.PROVIDER_ERROR,
+        'safehaven',
+        'accounts.createSubAccount',
       );
-      return null;
     }
+
+    const account = await this.accountModel.create({
+      id: ulid(),
+      user_id: userId,
+      wallet_id: walletId,
+      reference,
+      provider: 'safeheaven',
+      account_number: response.accountNumber,
+      name: response.accountName ?? '',
+      bank: 'Safeheaven MFB',
+    });
+
+    this.logger.log(`SafeHaven sub-account created for user ${userId}`);
+    return account;
   }
 
   private isBvnBypassEnabled(): boolean {
-    const mockEnabled = this.configService.get<string>('SAFEHAVEN_MOCK_ENABLED') === 'true';
-    const bypassEnabled = this.configService.get<string>('BVN_BYPASS') === 'true';
+    const mockEnabled =
+      this.configService.get<string>('SAFEHAVEN_MOCK_ENABLED') === 'true';
+    const bypassEnabled =
+      this.configService.get<string>('BVN_BYPASS') === 'true';
 
     return mockEnabled && bypassEnabled;
   }

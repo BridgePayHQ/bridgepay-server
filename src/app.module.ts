@@ -4,9 +4,11 @@ import { MongooseModule } from '@nestjs/mongoose';
 import { JwtModule } from '@nestjs/jwt';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import configuration from './config/configuration';
+import { RedisModule } from './common/redis/redis.module';
 import { MailModule } from './app/modules/mail/mail.module';
 import { AuthModule } from './app/auth/auth.module';
 import { UsersModule } from './app/users/users.module';
+import { TransfersModule } from './app/transfers/transfers.module';
 import { AppController } from './app.controller';
 
 /**
@@ -39,19 +41,22 @@ import { AppController } from './app.controller';
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => ({
         secret: configService.get<string>('JWT_SECRET'),
-      signOptions: {
+        signOptions: {
           expiresIn: configService.get<string>('JWT_EXPIRATION', '7d'),
         },
       }),
     }),
 
     MailModule,
+    RedisModule,
 
     // ── Phase 2 ──────────────────────────────────────────────────────────────
     AuthModule,
     UsersModule,
+
+    // ── Phase 3 ──────────────────────────────────────────────────────────────
+    TransfersModule,
   ],
   controllers: [AppController],
 })
 export class AppModule {}
-

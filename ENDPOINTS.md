@@ -662,5 +662,150 @@ Reset your transaction PIN using the recovery OTP received via email.
 
 ---
 
+## 💸 Transfers (Book-to-Book)
+
+Internal wallet-to-wallet transfers between BridgePay users. Uses a 3-step flow with idempotency.
+
+### Step 1: Resolve Recipient
+
+Look up a user by email, username, or account number to confirm their identity before sending money.
+
+- **URL**: `/transfers/resolve`
+- **Method**: `POST`
+- **Auth Required**: Yes (JWT)
+- **Request Body**:
+  ```json
+  {
+    "identifier": "john@example.com"
+  }
+  ```
+  > `identifier` can be an email, username (with or without `@`), or 10-digit account number.
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "Recipient resolved successfully",
+      "data": {
+        "user_id": "01HXYZ...",
+        "name": "John Doe",
+        "username": "@johndoe",
+        "account_number": "1234567890",
+        "bank_name": "BridgePay"
+      },
+      "_links": {
+        "initiate": {
+          "href": "/transfers/initiate",
+          "method": "POST",
+          "title": "Initiate a Book Transfer"
+        }
+      }
+    }
+    ```
+
+### Step 2: Initiate Transfer
+
+Create a pending transfer. Validates balance and blocks self-transfers. The client must provide an `idempotency_key` to enable safe retries.
+
+- **URL**: `/transfers/initiate`
+- **Method**: `POST`
+- **Auth Required**: Yes (JWT)
+- **Wait Header Required**: `X-Idempotency-Key` (UUID v4)
+- **Request Body**:
+  ```json
+  {
+    "identifier": "john@example.com",
+    "amount": 500,
+    "remark": "Lunch money"
+  }
+  ```
+  > `amount` is in **Naira** (converted to kobo internally). `remark` is optional.
+  > `X-Idempotency-Key` header is **mandatory** for this endpoint.
+- **Success Response**:
+  - **Code**: 201 Created
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "Transfer initiated successfully",
+      "data": {
+        "_id": "6626f1c1e4b0a1234abcd567",
+        "user_id": "01HABC...",
+        "amount": 50000,
+        "currency_code": "NGN",
+        "reference": "BPT-01HXYZ...",
+        "type": "book-transfer",
+        "mode": "DEBIT",
+        "status": "Pending",
+        "idempotency_key": "62d342d1-f859-4e6b-863b-b2d63b50a178",
+        "recipient_id": "01HXYZ...",
+        "meta": {
+          "recipient_name": "John Doe",
+          "recipient_username": "@johndoe",
+          "amount_naira": 500
+        }
+      },
+      "_links": {
+        "confirm": {
+          "href": "/transfers/confirm?transaction_id=6626f1c1e4b0a1234abcd567",
+          "method": "POST",
+          "title": "Confirm Transfer with PIN"
+        }
+      }
+    }
+    ```
+- **Idempotency**: Repeating with the same `X-Idempotency-Key` header returns the existing transaction (200) without creating a duplicate. Retrying with the same key but different body data returns a `400 Bad Request`.
+
+### Step 3: Confirm Transfer
+
+Authorize a pending transfer with your transaction PIN. Performs an atomic balance swap.
+
+- **URL**: `/transfers/confirm?transaction_id=6626f1c1e4b0a1234abcd567`
+- **Method**: `POST`
+- **Auth Required**: Yes (JWT)
+- **Request Body**:
+  ```json
+  {
+    "pin": "1234"
+  }
+  ```
+  > `transaction_id` must be passed as a **query parameter**.
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "Transfer completed successfully",
+      "data": {
+        "_id": "6626f1c1e4b0a1234abcd567",
+        "status": "Completed",
+        "balance": 450000,
+        "...": "..."
+      },
+      "_links": {
+        "recent-transactions": {
+          "href": "/users/recent-transactions",
+          "method": "GET",
+          "title": "View Recent Transactions"
+        },
+        "dashboard": {
+          "href": "/users/dashboard",
+          "method": "GET",
+          "title": "Go to Dashboard"
+        },
+        "new-transfer": {
+          "href": "/transfers/resolve",
+          "method": "POST",
+          "title": "Start a New Transfer"
+        }
+      }
+    }
+    ```
+- **Idempotency**: Re-confirming an already-completed transfer returns the completed transaction (200) without double-debiting.
+
+---
+
 > [!NOTE]
-> In the Swagger documentation, **Registration** and **Login** are now split into separate categories for better clarity. Usernames and PIN management are under the **Users** tag.
+> In the Swagger documentation, **Registration** and **Login** are now split into separate categories for better clarity. Usernames and PIN management are under the **Users** tag. **Book-to-book transfers** are under the **Transfers** tag.
