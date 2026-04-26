@@ -95,9 +95,10 @@ export class SafeHavenWebhookService {
     }
 
     // Only process fully settled credits.
-    if (data.status !== 'Completed') {
+    const normalizedStatus = data.status?.toLowerCase();
+    if (normalizedStatus !== 'completed') {
       this.logger.debug(
-        `SafeHaven webhook skipped — status=${data.status} (not Completed)`,
+        `SafeHaven webhook skipped — status=${data.status} (not completed)`,
       );
       return;
     }

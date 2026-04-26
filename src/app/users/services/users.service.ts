@@ -9,7 +9,7 @@ import { OtpService } from '../../auth/services/otp.service';
 import { AuthException } from '@common/exceptions/auth.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import { Model, FilterQuery } from 'mongoose';
 import type { PaginateModel } from 'mongoose';
 import { User, UserDocument } from '../schemas/user.schema';
 import { Wallet, WalletDocument } from '../../wallets/schemas/wallet.schema';
@@ -19,6 +19,7 @@ import {
   TransactionDocument,
 } from '../../transactions/schemas/transaction.schema';
 import { PaginationDto } from '@common/dtos/pagination.dto';
+import { TransactionFiltersDto } from '../dtos/transactions-filter.dto';
 import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
 
 @Injectable()
@@ -105,18 +106,58 @@ export class UsersService {
   }
 
   /**
-   * Fetches recent transactions with pagination.
+   * Fetches the 10 most recent transactions for the dashboard.
+   * No pagination or filtering.
    */
-  async getRecentTransactions(userId: string, pagination: PaginationDto) {
-    const { page, limit, sort } = pagination;
+  async getRecentTransactions(userId: string) {
+    return this.transactionModel
+      .find({ user_id: userId })
+      .sort({ created_at: -1 })
+      .limit(10);
+  }
+
+  /**
+   * Fetches paginated transactions with optional filters.
+   */
+  async getFilteredTransactions(
+    userId: string,
+    filters: TransactionFiltersDto,
+  ) {
+    const { page, limit, sort } = filters;
+
+    const query: FilterQuery<TransactionDocument> = { user_id: userId };
+
+    if (filters.type) {
+      query.type = filters.type;
+    }
+
+    if (filters.currency) {
+      query.currency_code = filters.currency;
+    }
+
+    if (filters.status) {
+      query.status = filters.status;
+    }
+
+    if (filters.from || filters.to) {
+      const dateFilter: { $gte?: Date; $lte?: Date } = {};
+      if (filters.from) {
+        dateFilter.$gte = new Date(filters.from);
+      }
+      if (filters.to) {
+        // Set to end of day if only date is provided
+        const toDate = new Date(filters.to);
+        toDate.setHours(23, 59, 59, 999);
+        dateFilter.$lte = toDate;
+      }
+      query.created_at = dateFilter;
+    }
 
     const options = {
       page: page || 1,
-      limit: limit || 10,
+      limit: limit || 20,
       sort: { [sort || 'created_at']: -1 },
     };
-
-    const query = { user_id: userId };
 
     const result = await this.transactionModel.paginate(query, options);
 

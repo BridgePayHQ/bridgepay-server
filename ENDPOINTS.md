@@ -26,8 +26,16 @@ Check the status of the API.
         "timestamp": "2026-04-20T11:30:00.000Z",
         "_links": {
           "self": { "href": "http://api.bridgepay.com.ng/", "method": "GET" },
-          "registration": { "href": "http://api.bridgepay.com.ng/api/v1/auth/register", "method": "POST", "title": "Initiate Registration" },
-          "login": { "href": "http://api.bridgepay.com.ng/api/v1/auth/login/check", "method": "POST", "title": "Login" }
+          "registration": {
+            "href": "http://api.bridgepay.com.ng/api/v1/auth/register",
+            "method": "POST",
+            "title": "Initiate Registration"
+          },
+          "login": {
+            "href": "http://api.bridgepay.com.ng/api/v1/auth/login/check",
+            "method": "POST",
+            "title": "Login"
+          }
         }
       }
     }
@@ -197,7 +205,10 @@ Submit the OTP received by email. On success, a `sessionToken` is returned.
       "data": {
         "sessionToken": "ey...",
         "_links": {
-          "self": { "href": "/api/v1/auth/register/verify-email", "method": "POST" },
+          "self": {
+            "href": "/api/v1/auth/register/verify-email",
+            "method": "POST"
+          },
           "next": {
             "href": "/api/v1/auth/register/identity",
             "method": "POST",
@@ -295,7 +306,10 @@ Returns the name and date of birth confirmed by SafeHaven for review.
         "dob": "1990-01-01"
       },
       "_links": {
-        "self": { "href": "/api/v1/auth/register/identity/preview", "method": "GET" }
+        "self": {
+          "href": "/api/v1/auth/register/identity/preview",
+          "method": "GET"
+        }
       }
     }
     ```
@@ -364,7 +378,7 @@ Retrieve core account metadata and Naira balance.
 
 ### Get Recent Transactions
 
-Retrieve a paginated list of the last 10 transactions.
+Retrieve exactly the 10 most recent transactions. This endpoint is optimized for the dashboard and does not support pagination or filtering.
 
 - **URL**: `/users/recent-transactions`
 - **Method**: `GET`
@@ -376,14 +390,71 @@ Retrieve a paginated list of the last 10 transactions.
     {
       "status": "success",
       "message": "Request successful",
-      "data": {
-        "docs": [ ... ],
-        "total": 10,
-        "page": 1,
-        "_links": {
-          "self": { "href": "/api/v1/users/recent-transactions", "method": "GET" },
-          "dashboard": { "href": "/api/v1/users/dashboard", "method": "GET", "title": "User Dashboard" }
+      "data": [
+        {
+          "_id": "...",
+          "amount": 500000,
+          "currency_code": "NGN",
+          "type": "bank-transfer",
+          "status": "completed",
+          "created_at": "2024-04-26T10:00:00Z"
         }
+      ],
+      "_links": {
+        "self": {
+          "href": "/api/v1/users/recent-transactions",
+          "method": "GET"
+        },
+        "dashboard": {
+          "href": "/api/v1/users/dashboard",
+          "method": "GET",
+          "title": "User Dashboard"
+        },
+        "all-transactions": {
+          "href": "/api/v1/users/transactions",
+          "method": "GET",
+          "title": "Full Transaction History"
+        }
+      }
+    }
+    ```
+
+### Get All Transactions (Filtered)
+
+Retrieve a paginated list of all transactions with support for various filters.
+
+- **URL**: `/users/transactions`
+- **Method**: `GET`
+- **Auth Required**: Yes (JWT)
+- **Query Parameters**:
+  - `page`: Page number (default: 1)
+  - `limit`: Items per page (default: 20)
+  - `type`: Filter by transaction type (`bank-transfer`, `book-transfer`, etc.)
+  - `from`: Start date (YYYY-MM-DD or ISO string)
+  - `to`: End date (YYYY-MM-DD or ISO string)
+  - `currency`: Currency code (e.g., `NGN`)
+  - `status`: Transaction status (`completed`, `pending`, `failed`)
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "Request successful",
+      "data": {
+        "transactions": [ ... ],
+        "meta": {
+          "totalDocs": 45,
+          "limit": 20,
+          "totalPages": 3,
+          "page": 1,
+          "hasNextPage": true,
+          "nextPage": 2
+        }
+      },
+      "_links": {
+        "self": { "href": "/api/v1/users/transactions", "method": "GET" },
+        "recent-transactions": { "href": "/api/v1/users/recent-transactions", "method": "GET", "title": "Recent Transactions" }
       }
     }
     ```

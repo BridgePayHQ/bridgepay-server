@@ -38,8 +38,8 @@ export class PaginationDto {
   @Max(100)
   limit?: number = 10;
 
-  @ApiPropertyOptional({ default: 'createdAt', description: 'Sort field' })
+  @ApiPropertyOptional({ default: 'created_at', description: 'Sort field' })
   @IsOptional()
   @IsString()
-  sort?: string = 'createdAt';
+  sort?: string = 'created_at';
 }

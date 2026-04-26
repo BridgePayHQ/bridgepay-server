@@ -49,6 +49,7 @@ export class SafeHavenService {
 
     this.client = axios.create({
       baseURL,
+      timeout: 60000, // 60s timeout for NIP operations
       headers: {
         'Content-Type': 'application/json',
       },
@@ -56,7 +57,7 @@ export class SafeHavenService {
 
     this.setupInterceptors();
     this.logger.log(
-      `SafeHaven client initialised (${isProd ? 'production' : 'sandbox'})`,
+      `SafeHaven client initialised (${isProd ? 'production' : 'sandbox'}) - timeout: 60s`,
     );
   }
 
@@ -85,7 +86,8 @@ export class SafeHavenService {
         const token = await this.authService.getAccessToken();
         config.headers.Authorization = `Bearer ${token}`;
 
-        const isProd = this.configService.get<string>('NODE_ENV') === 'production';
+        const isProd =
+          this.configService.get<string>('NODE_ENV') === 'production';
         const configClientId = isProd
           ? this.configService.get<string>('SAFEHAVEN_CLIENT_ID')
           : this.configService.get<string>('SAFEHAVEN_SANDBOX_CLIENT_ID');
@@ -99,22 +101,27 @@ export class SafeHavenService {
           ? this.configService.get<string>('SAFEHAVEN_IBS_CLIENT_ID')
           : this.configService.get<string>('SAFEHAVEN_SANDBOX_IBS_CLIENT_ID');
         const ibsClientId =
-          (await this.authService.getIbsClientId()) || explicitIbsClientId || configClientId;
+          (await this.authService.getIbsClientId()) ||
+          explicitIbsClientId ||
+          configClientId;
 
         if (ibsClientId) {
           config.headers['ClientID'] = ibsClientId;
 
           // Also inject into the body for POST requests if missing, as required by v2 endpoints
+          const data = config.data as Record<string, any>;
           if (
             config.method?.toLowerCase() === 'post' &&
-            config.data &&
-            typeof config.data === 'object' &&
-            !config.data.ibs_client_id
+            data &&
+            typeof data === 'object' &&
+            !data.ibs_client_id
           ) {
-            config.data.ibs_client_id = ibsClientId;
+            data.ibs_client_id = ibsClientId;
           }
         } else {
-          this.logger.warn('SafeHaven request sent WITHOUT ClientId header — ibs_client_id could not be resolved');
+          this.logger.warn(
+            'SafeHaven request sent WITHOUT ClientId header — ibs_client_id could not be resolved',
+          );
         }
 
         this.logger.debug(
@@ -145,13 +152,33 @@ export class SafeHavenService {
           typeof data?.message === 'string' &&
           data.message.toLowerCase().includes('expired token');
 
-        if (isExpiredToken && !error.config?.['_retry']) {
+        // Handle expired token
+        if (isExpiredToken && !error.config?.['_retryToken']) {
           this.logger.warn(
             `SafeHaven token expired on ${method} ${url} — refreshing and retrying`,
           );
-          error.config!['_retry'] = true;
+          error.config!['_retryToken'] = true;
           const newToken = await this.authService.forceRefreshAccessToken();
           error.config!.headers['Authorization'] = `Bearer ${newToken}`;
+          return this.client.request(error.config!);
+        }
+
+        // Handle transient upstream timeouts (504 Gateway Timeout, 408 Request Timeout, or Axios Timeout)
+        const isTimeout =
+          error.code === 'ECONNABORTED' ||
+          error.message.toLowerCase().includes('timeout');
+        const isTransientError =
+          status === HttpStatus.GATEWAY_TIMEOUT ||
+          status === HttpStatus.REQUEST_TIMEOUT ||
+          isTimeout;
+
+        if (isTransientError && !error.config?.['_retryTransient']) {
+          this.logger.warn(
+            `SafeHaven transient error [${status}/${error.code ?? 'TIMEOUT'}] on ${method} ${url} — retrying once...`,
+          );
+          error.config!['_retryTransient'] = true;
+          // Wait 1s before retrying transient errors
+          await new Promise((resolve) => setTimeout(resolve, 1000));
           return this.client.request(error.config!);
         }
 
@@ -175,6 +202,16 @@ export class SafeHavenService {
             ErrorCodes.UNAUTHORIZED,
             'safehaven',
             url,
+          );
+        }
+
+        if (status === HttpStatus.GATEWAY_TIMEOUT || isTimeout) {
+          throw new ProviderException(
+            `The payment network is currently unresponsive (${isTimeout ? 'Local Timeout' : 'Upstream Timeout'}). Please try again in a few moments.`,
+            ErrorCodes.PROVIDER_ERROR,
+            'safehaven',
+            url,
+            { originalError: error.message, details: data },
           );
         }
 

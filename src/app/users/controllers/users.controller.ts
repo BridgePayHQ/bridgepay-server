@@ -16,6 +16,7 @@ import { ResponseMessage, HateoasLinks } from '@common/decorators';
 import { UsersService } from '../services/users.service';
 import { PaginationDto } from '@common/dtos/pagination.dto';
 import { SetUsernameDto } from '../dtos/users.dto';
+import { TransactionFiltersDto } from '../dtos/transactions-filter.dto';
 import { CreatePinDto, ChangePinDto, ResetPinDto } from '../dtos/security.dto';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 
@@ -49,20 +50,44 @@ export class UsersController {
   }
 
   @Get('recent-transactions')
-  @ApiOperation({ summary: 'Get user recent transactions' })
+  @ApiOperation({ summary: 'Get user 10 most recent transactions' })
   @HateoasLinks((_, req) => ({
     dashboard: {
       href: `${req.protocol}://${req.get('host')}/api/v1/users/dashboard`,
       method: 'GET',
       title: 'User Dashboard',
     },
+    'all-transactions': {
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/transactions`,
+      method: 'GET',
+      title: 'Full Transaction History',
+    },
   }))
-  async getRecentTransactions(
+  async getRecentTransactions(@NestRequest() req: AuthenticatedRequest) {
+    const userId = req.user.id;
+    return this.usersService.getRecentTransactions(userId);
+  }
+
+  @Get('transactions')
+  @ApiOperation({ summary: 'Get filtered and paginated transactions' })
+  @HateoasLinks((_, req) => ({
+    dashboard: {
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/dashboard`,
+      method: 'GET',
+      title: 'User Dashboard',
+    },
+    'recent-transactions': {
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/recent-transactions`,
+      method: 'GET',
+      title: 'Recent Transactions',
+    },
+  }))
+  async getTransactions(
     @NestRequest() req: AuthenticatedRequest,
-    @Query() pagination: PaginationDto,
+    @Query() query: TransactionFiltersDto,
   ) {
     const userId = req.user.id;
-    return this.usersService.getRecentTransactions(userId, pagination);
+    return this.usersService.getFilteredTransactions(userId, query);
   }
 
   @Patch('username')
