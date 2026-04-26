@@ -11,21 +11,36 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 export class ResolveRecipientDto {
   @ApiProperty({
     example: 'john@example.com',
-    description: 'Email, username (with or without @), or account number',
+    description: 'Email, username (with or without @), or account number (internal)',
   })
   @IsString()
   @IsNotEmpty()
   identifier: string;
+
+  @ApiPropertyOptional({ example: '000013', description: 'Bank code for NIP transfer' })
+  @IsOptional()
+  @IsString()
+  bank_code?: string;
 }
 
 export class InitiateTransferDto {
   @ApiProperty({
     example: 'john@example.com',
-    description: 'Recipient email, username, or account number',
+    description: 'Recipient identifier (email/username for internal, account number for external)',
   })
   @IsString()
   @IsNotEmpty()
   identifier: string;
+
+  @ApiPropertyOptional({ example: '000013', description: 'Bank code for external transfer' })
+  @IsOptional()
+  @IsString()
+  bank_code?: string;
+
+  @ApiPropertyOptional({ description: 'Session ID from name enquiry (required for external)' })
+  @IsOptional()
+  @IsString()
+  session_id?: string;
 
   @ApiProperty({ example: 500, description: 'Amount in Naira' })
   @IsNumber()

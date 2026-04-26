@@ -10,6 +10,7 @@ import {
   TransactionSchema,
 } from '../transactions/schemas/transaction.schema';
 import { UsersModule } from '../users/users.module';
+import { SafeHavenModule } from '../../common/http/safehaven/safehaven.module';
 
 @Module({
   imports: [
@@ -20,6 +21,7 @@ import { UsersModule } from '../users/users.module';
       { name: Transaction.name, schema: TransactionSchema },
     ]),
     UsersModule,
+    SafeHavenModule,
   ],
   controllers: [TransfersController],
   providers: [TransfersService],

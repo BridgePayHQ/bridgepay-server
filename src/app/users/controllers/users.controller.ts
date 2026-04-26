@@ -38,7 +38,7 @@ export class UsersController {
   @ApiOperation({ summary: 'Get user dashboard data' })
   @HateoasLinks((_, req) => ({
     'recent-transactions': {
-      href: `${req.protocol}://${req.get('host')}/users/recent-transactions`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/recent-transactions`,
       method: 'GET',
       title: 'Recent Transactions',
     },
@@ -52,7 +52,7 @@ export class UsersController {
   @ApiOperation({ summary: 'Get user recent transactions' })
   @HateoasLinks((_, req) => ({
     dashboard: {
-      href: `${req.protocol}://${req.get('host')}/users/dashboard`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/dashboard`,
       method: 'GET',
       title: 'User Dashboard',
     },
@@ -69,7 +69,7 @@ export class UsersController {
   @ApiOperation({ summary: 'Set or update user username' })
   @HateoasLinks((_, req) => ({
     dashboard: {
-      href: `${req.protocol}://${req.get('host')}/users/dashboard`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/dashboard`,
       method: 'GET',
       title: 'User Dashboard',
     },
@@ -87,7 +87,7 @@ export class UsersController {
   @ApiOperation({ summary: 'Create transaction PIN' })
   @HateoasLinks((_, req) => ({
     dashboard: {
-      href: `${req.protocol}://${req.get('host')}/users/dashboard`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/dashboard`,
       method: 'GET',
       title: 'User Dashboard',
     },
@@ -105,7 +105,7 @@ export class UsersController {
   @ApiOperation({ summary: 'Change transaction PIN' })
   @HateoasLinks((_, req) => ({
     'forgot-pin': {
-      href: `${req.protocol}://${req.get('host')}/users/pin/forgot`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/pin/forgot`,
       method: 'POST',
       title: 'Reset Forgotten PIN',
     },
@@ -124,7 +124,7 @@ export class UsersController {
   @HttpCode(HttpStatus.OK)
   @HateoasLinks((_, req) => ({
     next: {
-      href: `${req.protocol}://${req.get('host')}/users/pin/reset`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/pin/reset`,
       method: 'POST',
       title: 'Complete PIN Reset',
     },
@@ -140,12 +140,12 @@ export class UsersController {
   @HttpCode(HttpStatus.OK)
   @HateoasLinks((_, req) => ({
     retry: {
-      href: `${req.protocol}://${req.get('host')}/users/pin/forgot`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/pin/forgot`,
       method: 'POST',
       title: 'Resend PIN Recovery OTP',
     },
     dashboard: {
-      href: `${req.protocol}://${req.get('host')}/users/dashboard`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/dashboard`,
       method: 'GET',
       title: 'User Dashboard',
     },

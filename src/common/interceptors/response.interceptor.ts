@@ -159,20 +159,27 @@ export class ResponseInterceptor<T>
           }
         }
 
-        // If data is paginated or has links, we can either nest them or keep them at top level.
-        // The user specifically asked for { status, message, data }.
-        // To include links without breaking the pattern, we'll nest them inside 'data' if 'data' is an object.
+        // If data is an array, we cannot merge links into it without turning it into an object.
+        // Instead, we'll keep data as an array and include links at the top level of the response.
+        const isArray = Array.isArray(data);
         
         let finalData = data;
-        if (links && typeof data === 'object' && data !== null) {
-          finalData = { ...data, _links: links };
+        let topLevelLinks: HateoasLinksMap | undefined;
+
+        if (links && data !== null && data !== undefined) {
+          if (isArray) {
+            topLevelLinks = links;
+          } else if (typeof data === 'object') {
+            finalData = { ...data, _links: links };
+          }
         }
 
         return {
           status: 'success' as const,
           message,
           data: finalData,
-        };
+          ...(topLevelLinks ? { _links: topLevelLinks } : {}),
+        } as any;
       }),
     );
   }

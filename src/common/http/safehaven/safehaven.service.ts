@@ -10,6 +10,7 @@ import { ProviderException } from '@common/exceptions/provider.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { IdentityResource } from './resources/identity/identity.resource';
 import { AccountsResource } from './resources/accounts/accounts.resource';
+import { TransfersResource } from './resources/transfers/transfers.resource';
 import { SafeHavenAuthService } from './safehaven-auth.service';
 
 /**
@@ -71,6 +72,11 @@ export class SafeHavenService {
     return new AccountsResource(this.client);
   }
 
+  /** External and Intra-bank transfers. */
+  transfers(): TransfersResource {
+    return new TransfersResource(this.client);
+  }
+
   // ─── Interceptors ─────────────────────────────────────────────────────────
 
   private setupInterceptors(): void {
@@ -96,7 +102,7 @@ export class SafeHavenService {
           (await this.authService.getIbsClientId()) || explicitIbsClientId || configClientId;
 
         if (ibsClientId) {
-          config.headers['ClientId'] = ibsClientId;
+          config.headers['ClientID'] = ibsClientId;
 
           // Also inject into the body for POST requests if missing, as required by v2 endpoints
           if (
@@ -112,7 +118,7 @@ export class SafeHavenService {
         }
 
         this.logger.debug(
-          `SafeHaven → ${config.method?.toUpperCase()} ${config.url} [ClientId: ${ibsClientId ?? 'MISSING'}]`,
+          `SafeHaven → ${config.method?.toUpperCase()} ${config.url} [ClientID: ${ibsClientId ?? 'MISSING'}]`,
         );
         return config;
       },

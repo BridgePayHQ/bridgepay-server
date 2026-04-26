@@ -18,7 +18,8 @@ import { UsersService } from '../../users/services/users.service';
 import { AuthException } from '@common/exceptions/auth.exception';
 import { CustomException } from '@common/exceptions/custom.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
-import { InitiateTransferDto, ConfirmTransferDto } from '../dtos/transfers.dto';
+import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
+import { InitiateTransferDto, ConfirmTransferDto, ResolveRecipientDto } from '../dtos/transfers.dto';
 
 @Injectable()
 export class TransfersService {
@@ -33,12 +34,37 @@ export class TransfersService {
     @InjectModel(Transaction.name)
     private readonly transactionModel: Model<TransactionDocument>,
     private readonly usersService: UsersService,
+    private readonly safeHavenService: SafeHavenService,
   ) {}
+
+  // ── Step 0: Bank List ────────────────────────────────────────────────────
+
+  async getBanks() {
+    return this.safeHavenService.transfers().getBanks();
+  }
 
   // ── Step 1: Resolve Recipient ─────────────────────────────────────────────
 
-  async resolveRecipient(identifier: string) {
-    const user = await this.usersService.findByIdentifier(identifier);
+  async resolveRecipient(dto: ResolveRecipientDto) {
+    if (dto.bank_code) {
+      // External Name Enquiry
+      const response = await this.safeHavenService.transfers().nameEnquiry({
+        bankCode: dto.bank_code,
+        accountNumber: dto.identifier,
+      });
+
+      return {
+        user_id: null,
+        name: response.accountName,
+        username: null,
+        account_number: response.accountNumber,
+        bank_name: 'External Bank', // We could map the bank code to name if we had a local map or cached the list
+        bank_code: response.bankCode,
+        session_id: response.sessionId,
+      };
+    }
+
+    const user = await this.usersService.findByIdentifier(dto.identifier);
     if (!user) {
       throw new NotFoundException('Recipient not found');
     }
@@ -54,6 +80,8 @@ export class TransfersService {
       username: user.username ? `@${user.username}` : null,
       account_number: account?.account_number ?? null,
       bank_name: account ? 'BridgePay' : null,
+      bank_code: null,
+      session_id: null,
     };
   }
 
@@ -64,19 +92,56 @@ export class TransfersService {
     dto: InitiateTransferDto,
     idempotencyKey?: string,
   ) {
-    // 1. Resolve recipient
-    const recipient = await this.usersService.findByIdentifier(dto.identifier);
-    if (!recipient) {
-      throw new NotFoundException('Recipient not found');
-    }
+    let recipient: any = null;
+    let type = TransactionType.BOOK_TRANSFER;
+    let meta: any = { amount_naira: dto.amount };
 
-    // 2. Self-transfer guard
-    if (senderId === recipient.id) {
-      throw new CustomException(
-        'You cannot transfer to yourself',
-        400,
-        ErrorCodes.SELF_TRANSFER,
-      );
+    if (dto.bank_code) {
+      // 1. External Transfer Initiation
+      if (!dto.session_id) {
+        throw new CustomException(
+          'session_id is required for external transfers',
+          400,
+          ErrorCodes.INVALID_INPUT,
+        );
+      }
+      type = TransactionType.BANK_TRANSFER;
+      meta = {
+        ...meta,
+        recipient_account_number: dto.identifier,
+        bank_code: dto.bank_code,
+        session_id: dto.session_id,
+        recipient_name: 'External Recipient', // Ideally we'd have this from the resolver
+      };
+    } else {
+      // 2. Book Transfer Initiation
+      recipient = await this.usersService.findByIdentifier(dto.identifier);
+      if (!recipient) {
+        throw new NotFoundException('Recipient not found');
+      }
+
+      if (senderId === recipient.id) {
+        throw new CustomException(
+          'You cannot transfer to yourself',
+          400,
+          ErrorCodes.SELF_TRANSFER,
+        );
+      }
+
+      const recipientAccount = await this.accountModel.findOne({
+        user_id: recipient.id,
+      });
+
+      meta = {
+        ...meta,
+        recipient_name:
+          `${recipient.firstname ?? ''} ${recipient.lastname ?? ''}`.trim() ||
+          'BridgePay User',
+        recipient_username: recipient.username
+          ? `@${recipient.username}`
+          : null,
+        recipient_account_number: recipientAccount?.account_number ?? null,
+      };
     }
 
     // 3. Balance check (amount comes in Naira, wallet stores kobo)
@@ -95,14 +160,9 @@ export class TransfersService {
       );
     }
 
-    // 4. Fetch recipient info for meta
-    const recipientAccount = await this.accountModel.findOne({
-      user_id: recipient.id,
-    });
-
     const reference = `BPT-${ulid()}`;
 
-    // 5. Create pending transaction
+    // 4. Create pending transaction
     const pendingTx = await this.transactionModel.create({
       user_id: senderId,
       amount: amountInKobo,
@@ -110,25 +170,16 @@ export class TransfersService {
       currency_code: 'NGN',
       description: dto.remark || 'BridgePay Transfer',
       reference,
-      type: TransactionType.BOOK_TRANSFER,
+      type,
       mode: TransactionMode.DEBIT,
       status: TransactionStatus.PENDING,
       idempotency_key: idempotencyKey,
-      recipient_id: String(recipient.id),
-      meta: {
-        recipient_name:
-          `${recipient.firstname ?? ''} ${recipient.lastname ?? ''}`.trim() ||
-          'BridgePay User',
-        recipient_username: recipient.username
-          ? `@${recipient.username}`
-          : null,
-        recipient_account_number: recipientAccount?.account_number ?? null,
-        amount_naira: dto.amount,
-      },
+      recipient_id: recipient ? String(recipient.id) : null,
+      meta,
     });
 
     this.logger.log(
-      `Pending transfer created: ref=${reference}, sender=${senderId}, recipient=${recipient.id}, amount=₦${dto.amount}`,
+      `Pending ${type} created: ref=${reference}, sender=${senderId}, recipient=${dto.identifier}, amount=₦${dto.amount}`,
     );
 
     return pendingTx.toObject();
@@ -145,7 +196,6 @@ export class TransfersService {
     const pendingTx = await this.transactionModel.findOne({
       _id: transactionId,
       user_id: senderId,
-      type: TransactionType.BOOK_TRANSFER,
     });
 
     if (!pendingTx) {
@@ -153,12 +203,12 @@ export class TransfersService {
     }
 
     // Idempotent: already completed
-    if (pendingTx.status === 'Completed') {
+    if (pendingTx.status === TransactionStatus.COMPLETED) {
       this.logger.log(`Transfer already completed: ref=${pendingTx.reference}`);
       return pendingTx.toObject();
     }
 
-    if (pendingTx.status !== 'Pending') {
+    if (pendingTx.status !== TransactionStatus.PENDING) {
       throw new CustomException(
         `Transfer cannot be confirmed — current status: ${pendingTx.status}`,
         400,
@@ -191,87 +241,160 @@ export class TransfersService {
       );
     }
 
-    // 3. Sequential atomic operations (no replica set required)
-    //    Each findOneAndUpdate is individually atomic.
-    //    If a later step fails, we manually reverse the earlier ones.
     const amount = pendingTx.amount;
-    const recipientId = pendingTx.recipient_id!;
 
-    // Step A: Debit sender (atomic with balance guard)
-    const debitResult = await this.walletModel.findOneAndUpdate(
-      {
-        user_id: senderId,
-        currency_code: 'NGN',
-        balance: { $gte: amount },
-      },
-      { $inc: { balance: -amount } },
-      { new: true },
-    );
+    // 3. Handle by Transfer Type
+    if (pendingTx.type === TransactionType.BANK_TRANSFER) {
+      // ─── External (NIP) Transfer ───
 
-    if (!debitResult) {
-      throw new CustomException(
-        'Insufficient funds',
-        400,
-        ErrorCodes.INSUFFICIENT_FUNDS,
+      // Step A: Debit sender (atomic)
+      const debitResult = await this.walletModel.findOneAndUpdate(
+        {
+          user_id: senderId,
+          currency_code: 'NGN',
+          balance: { $gte: amount },
+        },
+        { $inc: { balance: -amount } },
+        { new: true },
       );
-    }
 
-    // Step B: Credit recipient
-    const creditResult = await this.walletModel.findOneAndUpdate(
-      { user_id: recipientId, currency_code: 'NGN' },
-      { $inc: { balance: amount } },
-      { new: true },
-    );
+      if (!debitResult) {
+        throw new CustomException(
+          'Insufficient funds',
+          400,
+          ErrorCodes.INSUFFICIENT_FUNDS,
+        );
+      }
 
-    if (!creditResult) {
-      // Rollback: re-credit the sender since recipient wallet doesn't exist
-      await this.walletModel.findOneAndUpdate(
-        { user_id: senderId, currency_code: 'NGN' },
+      try {
+        // Step B: Call SafeHaven API
+        const safeHavenResponse = await this.safeHavenService
+          .transfers()
+          .transfer({
+            sessionId: pendingTx.meta.session_id,
+            accountNumber: pendingTx.meta.recipient_account_number,
+            accountName: pendingTx.meta.recipient_name,
+            bankCode: pendingTx.meta.bank_code,
+            amount: (pendingTx.meta.amount_naira as number),
+            narration: pendingTx.description || 'BridgePay Transfer',
+            paymentReference: pendingTx.reference,
+          });
+
+        // Step C: Update Transaction
+        pendingTx.status =
+          safeHavenResponse.status === 'Completed'
+            ? TransactionStatus.COMPLETED
+            : TransactionStatus.PENDING; // Could also be processing
+        pendingTx.balance = debitResult.balance;
+        pendingTx.meta = {
+          ...pendingTx.meta,
+          provider_reference: safeHavenResponse.reference,
+          provider_status: safeHavenResponse.status,
+          provider_message: safeHavenResponse.message,
+        };
+        await pendingTx.save();
+
+        this.logger.log(
+          `External transfer ${safeHavenResponse.status}: ref=${pendingTx.reference}, provider_ref=${safeHavenResponse.reference}`,
+        );
+
+        return pendingTx.toObject();
+      } catch (error) {
+        // Rollback: re-credit sender
+        await this.walletModel.findOneAndUpdate(
+          { user_id: senderId, currency_code: 'NGN' },
+          { $inc: { balance: amount } },
+        );
+        this.logger.error(
+          `External transfer failed, sender re-credited: ref=${pendingTx.reference}, error=${error.message}`,
+        );
+        
+        pendingTx.status = TransactionStatus.FAILED;
+        pendingTx.meta = { ...pendingTx.meta, error: error.message };
+        await pendingTx.save();
+
+        throw error;
+      }
+    } else {
+      // ─── Book (Internal) Transfer ───
+      const recipientId = pendingTx.recipient_id!;
+
+      // Step A: Debit sender (atomic)
+      const debitResult = await this.walletModel.findOneAndUpdate(
+        {
+          user_id: senderId,
+          currency_code: 'NGN',
+          balance: { $gte: amount },
+        },
+        { $inc: { balance: -amount } },
+        { new: true },
+      );
+
+      if (!debitResult) {
+        throw new CustomException(
+          'Insufficient funds',
+          400,
+          ErrorCodes.INSUFFICIENT_FUNDS,
+        );
+      }
+
+      // Step B: Credit recipient
+      const creditResult = await this.walletModel.findOneAndUpdate(
+        { user_id: recipientId, currency_code: 'NGN' },
         { $inc: { balance: amount } },
+        { new: true },
       );
-      this.logger.error(
-        `Transfer rollback: re-credited sender=${senderId}, recipient wallet not found`,
+
+      if (!creditResult) {
+        // Rollback: re-credit the sender
+        await this.walletModel.findOneAndUpdate(
+          { user_id: senderId, currency_code: 'NGN' },
+          { $inc: { balance: amount } },
+        );
+        this.logger.error(
+          `Book transfer rollback: re-credited sender=${senderId}, recipient wallet not found`,
+        );
+        throw new CustomException(
+          'Recipient wallet not found',
+          400,
+          ErrorCodes.TRANSFER_FAILED,
+        );
+      }
+
+      // Step C: Update sender's transaction to COMPLETED
+      pendingTx.status = TransactionStatus.COMPLETED;
+      pendingTx.balance = debitResult.balance;
+      await pendingTx.save();
+
+      // Step D: Create recipient's CREDIT transaction
+      await this.transactionModel.create({
+        user_id: recipientId,
+        amount,
+        fee: 0,
+        balance: creditResult.balance,
+        currency_code: 'NGN',
+        description: pendingTx.description,
+        reference: `${pendingTx.reference}-CR`,
+        type: TransactionType.BOOK_TRANSFER,
+        mode: TransactionMode.CREDIT,
+        status: TransactionStatus.COMPLETED,
+        recipient_id: senderId,
+        meta: {
+          sender_id: senderId,
+          sender_name:
+            `${sender.firstname ?? ''} ${sender.lastname ?? ''}`.trim() ||
+            'BridgePay User',
+          amount_naira: (pendingTx.meta as Record<string, unknown>)
+            ?.amount_naira as number,
+          original_reference: pendingTx.reference,
+        },
+      });
+
+      this.logger.log(
+        `Book transfer completed: ref=${pendingTx.reference}, sender=${senderId}, amount=${pendingTx.amount} kobo`,
       );
-      throw new CustomException(
-        'Recipient wallet not found',
-        400,
-        ErrorCodes.TRANSFER_FAILED,
-      );
+
+      return pendingTx.toObject();
     }
-
-    // Step C: Update sender's transaction to COMPLETED
-    pendingTx.status = TransactionStatus.COMPLETED;
-    pendingTx.balance = debitResult.balance;
-    await pendingTx.save();
-
-    // Step D: Create recipient's CREDIT transaction
-    await this.transactionModel.create({
-      user_id: recipientId,
-      amount,
-      fee: 0,
-      balance: creditResult.balance,
-      currency_code: 'NGN',
-      description: pendingTx.description,
-      reference: `${pendingTx.reference}-CR`,
-      type: TransactionType.BOOK_TRANSFER,
-      mode: TransactionMode.CREDIT,
-      status: TransactionStatus.COMPLETED,
-      recipient_id: senderId,
-      meta: {
-        sender_id: senderId,
-        sender_name:
-          `${sender.firstname ?? ''} ${sender.lastname ?? ''}`.trim() ||
-          'BridgePay User',
-        amount_naira: (pendingTx.meta as Record<string, unknown>)
-          ?.amount_naira as number,
-        original_reference: pendingTx.reference,
-      },
-    });
-
-    this.logger.log(
-      `Transfer completed: ref=${pendingTx.reference}, sender=${senderId}, amount=${pendingTx.amount} kobo`,
-    );
-
-    return pendingTx.toObject();
   }
 }

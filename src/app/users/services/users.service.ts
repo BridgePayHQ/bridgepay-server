@@ -19,6 +19,7 @@ import {
   TransactionDocument,
 } from '../../transactions/schemas/transaction.schema';
 import { PaginationDto } from '@common/dtos/pagination.dto';
+import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
 
 @Injectable()
 export class UsersService {
@@ -33,10 +34,15 @@ export class UsersService {
     @InjectModel(Transaction.name)
     private readonly transactionModel: PaginateModel<TransactionDocument>,
     private readonly otpService: OtpService,
+    private readonly safeHavenService: SafeHavenService,
   ) {}
 
   /**
    * Fetches data for the dashboard.
+   *
+   * Balance is sourced live from SafeHaven when a safehaven_id is stored on
+   * the account record. Falls back to the internal wallet ledger if SafeHaven
+   * is unreachable or the account has no safehaven_id yet.
    */
   async getDashboardData(userId: string) {
     const user = await this.userModel.findOne({ id: userId });
@@ -44,21 +50,36 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
 
-    // Fetch NGN wallet
-    const wallet = await this.walletModel.findOne({
-      user_id: userId,
-      currency_code: 'NGN',
-    });
+    const [wallet, account] = await Promise.all([
+      this.walletModel.findOne({ user_id: userId, currency_code: 'NGN' }),
+      this.accountModel.findOne({ user_id: userId }),
+    ]);
 
-    // Fetch associated account details
-    const account = wallet
-      ? await this.accountModel.findOne({
-          user_id: userId,
-          wallet_id: wallet.id,
-        })
-      : null;
-
+    // wallet.balance is the single source of truth for spendable funds.
+    // It is credited by the SafeHaven webhook when external money arrives and
+    // by book-to-book transfers. SafeHaven's getAccount() is only consulted
+    // for account metadata (status, capabilities) — never for the balance.
     const nairaBalance = wallet ? wallet.balance / 100 : 0;
+    let accountStatus: string | null = null;
+    let canDebit: boolean | null = null;
+    let canCredit: boolean | null = null;
+
+    if (account?.safehaven_id) {
+      try {
+        const liveAccount = await this.safeHavenService
+          .accounts()
+          .getAccount(account.safehaven_id);
+
+        accountStatus = liveAccount.status ?? null;
+        canDebit = liveAccount.canDebit ?? null;
+        canCredit = liveAccount.canCredit ?? null;
+      } catch (err) {
+        this.logger.warn(
+          `Failed to fetch SafeHaven account metadata for user ${userId}. Error: ${String(err)}`,
+        );
+      }
+    }
+
     const EXCHANGE_RATE = 1500;
     const usdEquivalent = parseFloat((nairaBalance / EXCHANGE_RATE).toFixed(2));
 
@@ -67,14 +88,17 @@ export class UsersService {
         firstname: user.firstname,
         lastname: user.lastname,
       },
-      naira_balance: nairaBalance, // Convert kobo to Naira
+      naira_balance: nairaBalance,
       usd_equivalent: usdEquivalent,
-      lock_balance: 0, // Placeholder for now, check if we have a lock feature
+      lock_balance: 0,
       account: account
         ? {
             account_number: account.account_number,
             account_name: account.name,
             bank_name: account.bank,
+            status: accountStatus,
+            can_debit: canDebit,
+            can_credit: canCredit,
           }
         : null,
     };

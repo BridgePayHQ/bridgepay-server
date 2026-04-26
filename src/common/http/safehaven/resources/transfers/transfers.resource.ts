@@ -1,0 +1,89 @@
+import { SafeHavenResourceAbstract } from '../resource.abstract';
+
+export interface RawBank {
+  _id: string;
+  name: string;
+  alias: string[];
+  routingKey: string;
+  logoImage: string | null;
+  bankCode: string;
+  categoryId: string;
+  nubanCode: string | null;
+}
+
+export type Bank = Omit<RawBank, 'alias' | 'routingKey' | 'logoImage' | 'categoryId' | 'nubanCode'> & {
+  code: string;
+};
+
+export interface NameEnquiryRequest {
+  bankCode: string;
+  accountNumber: string;
+}
+
+export interface NameEnquiryResponse {
+  statusCode: string;
+  accountNumber: string;
+  accountName: string;
+  bankCode: string;
+  sessionId: string;
+}
+
+export interface TransferRequest {
+  sessionId: string;
+  accountNumber: string;
+  accountName: string;
+  bankCode: string;
+  amount: number;
+  narration: string;
+  paymentReference: string;
+  ibs_client_id?: string;
+}
+
+export interface TransferResponse {
+  statusCode: string;
+  message: string;
+  reference: string;
+  status: 'Pending' | 'Completed' | 'Failed';
+}
+
+export class TransfersResource extends SafeHavenResourceAbstract {
+  /**
+   * Get list of all supported banks
+   */
+  async getBanks(): Promise<Bank[]> {
+    const response = await this.client.get('/transfers/banks');
+    const data = this.processResponse<RawBank[]>(response);
+    
+    // Map raw data to clean format (omit bulky fields)
+    return data.map(bank => ({
+      _id: bank._id,
+      name: bank.name,
+      bankCode: bank.bankCode, // Keeping both for compatibility if needed
+      code: bank.bankCode
+    }));
+  }
+
+  /**
+   * Perform name enquiry to resolve account details
+   */
+  async nameEnquiry(payload: NameEnquiryRequest): Promise<NameEnquiryResponse> {
+    const response = await this.client.post('/transfers/name-enquiry', payload);
+    return this.processResponse<NameEnquiryResponse>(response);
+  }
+
+  /**
+   * Execute a transfer (NIP or Intra-bank)
+   */
+  async transfer(payload: TransferRequest): Promise<TransferResponse> {
+    const response = await this.client.post('/transfers', payload);
+    return this.processResponse<TransferResponse>(response);
+  }
+
+  /**
+   * Query transaction status (TQS)
+   */
+  async getStatus(sessionId: string): Promise<TransferResponse> {
+    const response = await this.client.post('/transfers/tqs', { sessionId });
+    return this.processResponse<TransferResponse>(response);
+  }
+}

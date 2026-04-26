@@ -9,6 +9,7 @@ import { MailModule } from './app/modules/mail/mail.module';
 import { AuthModule } from './app/auth/auth.module';
 import { UsersModule } from './app/users/users.module';
 import { TransfersModule } from './app/transfers/transfers.module';
+import { WebhooksModule } from './app/webhooks/webhooks.module';
 import { AppController } from './app.controller';
 
 /**
@@ -56,6 +57,7 @@ import { AppController } from './app.controller';
 
     // ── Phase 3 ──────────────────────────────────────────────────────────────
     TransfersModule,
+    WebhooksModule,
   ],
   controllers: [AppController],
 })

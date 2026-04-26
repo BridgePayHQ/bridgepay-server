@@ -9,6 +9,11 @@ export interface InitiateVerificationInput {
   number: string;
   /** BridgePay's SafeHaven account number charged for the lookup. */
   debitAccountNumber: string;
+  /**
+   * Whether to process asynchronously. Must be explicitly sent as false
+   * for SafeHaven to dispatch the OTP synchronously (required field per docs).
+   */
+  async: boolean;
   /** SafeHaven IBS client ID (optional, injected by service if omitted). */
   ibs_client_id?: string;
 }
@@ -33,6 +38,16 @@ export interface ValidateVerificationInput {
 export interface IdentityVerificationRecord {
   /** SafeHaven's internal record ID. Needed for validate + createSubAccount. */
   _id: string;
+  /**
+   * Overall status of the request. "SUCCESS" means the debit was charged
+   * and the OTP was dispatched. Any other value (e.g. "FAILED") means the
+   * debit did not go through and NO OTP was sent to the user's phone.
+   */
+  status?: string;
+  /** Human-readable message from SafeHaven's debit processor. */
+  debitMessage?: string;
+  /** Numeric code from SafeHaven's debit processor (200 = OK). */
+  debitResponsCode?: number;
   firstName?: string;
   middleName?: string;
   lastName?: string;
