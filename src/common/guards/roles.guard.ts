@@ -8,6 +8,13 @@ import { Reflector } from '@nestjs/core';
 import { UserRole } from '../enums/roles.enum';
 import { Permission } from '../enums/permissions.enum';
 
+interface AuthenticatedRequest extends Request {
+  user?: {
+    roles?: UserRole[];
+    custom_permissions?: Permission[];
+  };
+}
+
 @Injectable()
 export class RolesGuard implements CanActivate {
   constructor(private readonly reflector: Reflector) {}
@@ -26,9 +33,7 @@ export class RolesGuard implements CanActivate {
       return true;
     }
 
-    const request = context.switchToHttp().getRequest<{
-      user?: { roles?: UserRole[]; custom_permissions?: Permission[] };
-    }>();
+    const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
     const user = request.user;
 
     if (!user) {

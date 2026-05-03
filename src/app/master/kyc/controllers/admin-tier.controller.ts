@@ -1,0 +1,51 @@
+import {
+  Controller,
+  Get,
+  Patch,
+  Post,
+  Body,
+  Param,
+  UseGuards,
+  ParseIntPipe,
+} from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
+import { TierService } from '../services/tier.service';
+import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '@common/guards/roles.guard';
+import { Roles, CurrentUser, ResponseMessage } from '@common/decorators';
+import { UserRole } from '@common/enums/roles.enum';
+import { TierLevel } from '../schemas/tier.schema';
+
+@ApiTags('Admin / KYC Tiers')
+@ApiBearerAuth()
+@Roles(UserRole.ADMIN)
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Controller('admin/kyc/tiers')
+export class AdminTierController {
+  constructor(private readonly tierService: TierService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'List all tiers (Admin)' })
+  @ResponseMessage('Tiers retrieved successfully')
+  async getAllTiers() {
+    return this.tierService.getAllTiers();
+  }
+
+  @Post()
+  @ApiOperation({ summary: 'Create a new tier (Admin)' })
+  @ResponseMessage('Tier created successfully')
+  async createTier(@Body() body: any) {
+    return this.tierService.createTier(body);
+  }
+
+  @Patch(':level')
+  @ApiOperation({ summary: 'Update a tier (Admin)' })
+  @ResponseMessage('Tier updated successfully')
+  async updateTier(
+    @Param('level', ParseIntPipe) level: TierLevel,
+    @Body() body: any,
+    @CurrentUser('id') adminId: string,
+  ) {
+    return this.tierService.updateTier(level, body, adminId);
+  }
+}

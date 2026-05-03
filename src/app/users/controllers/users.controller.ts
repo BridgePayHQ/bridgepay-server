@@ -16,6 +16,7 @@ import { ResponseMessage, HateoasLinks } from '@common/decorators';
 import { UsersService } from '../services/users.service';
 import { PaginationDto } from '@common/dtos/pagination.dto';
 import { SetUsernameDto } from '../dtos/users.dto';
+import { UpdateAddressDto } from '../dtos/address.dto';
 import { TransactionFiltersDto } from '../dtos/transactions-filter.dto';
 import { CreatePinDto, ChangePinDto, ResetPinDto } from '../dtos/security.dto';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
@@ -34,6 +35,25 @@ interface AuthenticatedRequest extends Request {
 @Controller('users')
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
+
+  @Get('profile')
+  @ApiOperation({ summary: 'Get full user profile data' })
+  @HateoasLinks((_, req) => ({
+    dashboard: {
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/dashboard`,
+      method: 'GET',
+      title: 'User Dashboard',
+    },
+    'recent-transactions': {
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/recent-transactions`,
+      method: 'GET',
+      title: 'Recent Transactions',
+    },
+  }))
+  async getProfile(@NestRequest() req: AuthenticatedRequest) {
+    const userId = req.user.id;
+    return this.usersService.getProfile(userId);
+  }
 
   @Get('dashboard')
   @ApiOperation({ summary: 'Get user dashboard data' })
@@ -106,6 +126,24 @@ export class UsersController {
   ) {
     const userId = req.user.id;
     return await this.usersService.setUsername(userId, dto.username);
+  }
+
+  @Patch('address')
+  @ApiOperation({ summary: 'Update user address' })
+  @HateoasLinks((_, req) => ({
+    dashboard: {
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/dashboard`,
+      method: 'GET',
+      title: 'User Dashboard',
+    },
+  }))
+  @ResponseMessage('Address updated successfully')
+  async setAddress(
+    @NestRequest() req: AuthenticatedRequest,
+    @Body() dto: UpdateAddressDto,
+  ) {
+    const userId = req.user.id;
+    return await this.usersService.updateAddress(userId, dto);
   }
 
   @Post('pin')

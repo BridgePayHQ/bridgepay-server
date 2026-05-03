@@ -20,6 +20,7 @@ import {
 } from '../../transactions/schemas/transaction.schema';
 import { PaginationDto } from '@common/dtos/pagination.dto';
 import { TransactionFiltersDto } from '../dtos/transactions-filter.dto';
+import { UpdateAddressDto } from '../dtos/address.dto';
 import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
 
 @Injectable()
@@ -353,5 +354,58 @@ export class UsersService {
     );
 
     this.logger.log(`Transaction PIN reset successful for user ${userId}`);
+  }
+
+  /**
+   * Updates the user's address.
+   */
+  async updateAddress(
+    userId: string,
+    addressDto: UpdateAddressDto,
+  ): Promise<UserDocument> {
+    const user = await this.userModel.findOneAndUpdate(
+      { id: userId },
+      { address: addressDto },
+      { new: true },
+    );
+
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    this.logger.log(`Address updated for user ${userId}`);
+    return user.toObject();
+  }
+
+  /**
+   * Fetches full user profile data for settings.
+   */
+  async getProfile(userId: string) {
+    const user = await this.userModel.findOne({ id: userId });
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    return {
+      id: user.id as string,
+      email: user.email,
+      username: user.username || null,
+      firstname: user.firstname,
+      middlename: user.middlename || null,
+      lastname: user.lastname,
+      fullname: `${user.firstname} ${user.middlename ? user.middlename + ' ' : ''}${user.lastname}`.trim().toUpperCase(),
+      phone: user.phone ? `${user.phone.phone_country_code}${user.phone.phone_number}` : null,
+      address: user.address,
+      gender: user.gender || null,
+      employment_status: user.employment_status || null,
+      tier: user.tier,
+      is_verified: user.is_verified,
+      kyc_level: user.kyc_level,
+      created_at: user.created_at,
+    };
+  }
+  async getUserTier(userId: string): Promise<number> {
+    const user = await this.userModel.findOne({ id: userId });
+    return user?.tier ?? 0;
   }
 }

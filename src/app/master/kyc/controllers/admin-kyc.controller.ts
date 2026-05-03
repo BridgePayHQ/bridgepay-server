@@ -1,0 +1,35 @@
+import { Controller, Get, Patch, Body, Param, UseGuards } from '@nestjs/common';
+import { KYCService } from '../services/kyc.service';
+import { CurrentUser, Roles, ResponseMessage } from '@common/decorators';
+import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '@common/guards/roles.guard';
+import { UserRole } from '@common/enums/roles.enum';
+import { VerificationStatus } from '../schemas/kyc-document.schema';
+import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
+
+@ApiTags('Admin')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
+@Controller('admin/kyc')
+export class AdminKYCController {
+  constructor(private readonly kycService: KYCService) {}
+
+  @Get('pending')
+  @ApiOperation({ summary: 'List all pending KYC documents' })
+  @ResponseMessage('Pending documents retrieved successfully')
+  async getPending() {
+    return this.kycService.getPendingDocuments();
+  }
+
+  @Patch('documents/:id/review')
+  @ApiOperation({ summary: 'Approve or Reject a KYC document' })
+  @ResponseMessage('Document review completed')
+  async review(
+    @Param('id') documentId: string,
+    @CurrentUser('id') adminId: string,
+    @Body() body: { status: VerificationStatus; reason?: string },
+  ) {
+    return this.kycService.reviewDocument(documentId, adminId, body.status, body.reason);
+  }
+}

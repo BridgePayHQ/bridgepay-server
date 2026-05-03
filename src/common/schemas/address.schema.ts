@@ -10,6 +10,9 @@ export class Address {
   city: string;
 
   @Prop({ required: false, default: '' })
+  lga: string;
+
+  @Prop({ required: false, default: '' })
   state: string;
 
   @Prop({ required: false, default: 'NG' })

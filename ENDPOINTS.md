@@ -348,7 +348,40 @@ Set a password to finalise account creation.
 
 ---
 
-## 📊 User Dashboard
+## 📊 User Dashboard & Profile
+
+### Get Full Profile
+Retrieve all personal and account information for the settings page.
+
+- **URL**: `/users/profile`
+- **Method**: `GET`
+- **Auth Required**: Yes (JWT)
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "Request successful",
+      "data": {
+        "id": "ULID",
+        "email": "user@example.com",
+        "username": "mralabi",
+        "firstname": "Abdulhafeez",
+        "middlename": "Opeyemi",
+        "lastname": "Alabi",
+        "fullname": "ABDULHAFEEZ OPEYEMI ALABI",
+        "phone": "+2348063461111",
+        "address": { ... },
+        "gender": "MALE",
+        "employment_status": "EMPLOYED",
+        "tier": 1,
+        "is_verified": true,
+        "kyc_level": "1",
+        "created_at": "..."
+      }
+    }
+    ```
 
 ### Get Dashboard Data
 
@@ -365,9 +398,21 @@ Retrieve core account metadata and Naira balance.
       "status": "success",
       "message": "Request successful",
       "data": {
-        "user": { ... },
-        "wallet": { ... },
-        "balance": "NGN 5000.00",
+        "user": {
+          "firstname": "John",
+          "lastname": "Doe"
+        },
+        "naira_balance": 5000.50,
+        "usd_equivalent": 3.33,
+        "lock_balance": 0,
+        "account": {
+          "account_number": "0123456789",
+          "account_name": "JOHN DOE",
+          "bank_name": "SafeHaven",
+          "status": "Active",
+          "can_debit": true,
+          "can_credit": true
+        },
         "_links": {
           "self": { "href": "/api/v1/users/dashboard", "method": "GET" },
           "recent-transactions": { "href": "/api/v1/users/recent-transactions", "method": "GET", "title": "Recent Transactions" }
@@ -486,9 +531,36 @@ Set a unique username for identifying your account in the system (e.g., for tran
       "data": {
         "id": "ULID",
         "email": "user@example.com",
-        "username": "olatilewa123",
-        ...
+        "username": "olatilewa123"
       }
+    }
+    ```
+
+### Set/Update Address
+Update your residential address details. This is required for upgrading to KYC Tier 2.
+
+- **URL**: `/users/address`
+- **Method**: `PATCH`
+- **Auth Required**: Yes (JWT)
+- **Request Body**:
+  ```json
+  {
+    "street": "9, Gafaru Banire street",
+    "city": "Egbeda",
+    "lga": "Alimosho",
+    "state": "Lagos",
+    "country": "Nigeria",
+    "postal_code": "100001"
+  }
+  ```
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "Address updated successfully",
+      "data": { ... }
     }
     ```
 
@@ -879,6 +951,199 @@ Finalize the transfer with your transaction PIN.
     }
     ```
 - **Idempotency**: Re-confirming an already-completed transfer returns the completed transaction (200) without double-debiting.
+
+---
+
+## 🛡️ KYC & Compliance
+
+### Get Account Tiers
+Retrieve all available account tiers and their respective limits.
+
+- **URL**: `/kyc/tiers`
+- **Method**: `GET`
+- **Auth Required**: Yes (JWT)
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "Account tiers retrieved successfully",
+      "data": [
+        {
+          "level": 1,
+          "name": "Tier 1",
+          "limits": { "daily_limit": 50000000, "max_balance": 50000000 }
+        },
+        ...
+      ]
+    }
+    ```
+
+### Get KYC Status
+Retrieve current user's KYC status and history of submitted documents.
+
+- **URL**: `/kyc/status`
+- **Method**: `GET`
+- **Auth Required**: Yes (JWT)
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "KYC status retrieved successfully",
+      "data": {
+        "documents": [
+           { "type": "ID_CARD", "status": "APPROVED", "verified_at": "..." }
+        ]
+      }
+    }
+    ```
+
+### Get Tiers & Limits
+Retrieve all available account tiers and their associated limits. Returns the authenticated user's current tier for context.
+
+- **URL**: `/kyc/tiers`
+- **Method**: `GET`
+- **Auth Required**: Yes (JWT)
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "Tiers retrieved successfully",
+      "data": {
+        "tiers": [
+          {
+            "level": 1,
+            "name": "Tier 1",
+            "limits": {
+              "daily_limit": 5000000,
+              "max_balance": 30000000,
+              "card_single_limit_usd": 10000,
+              "card_balance_limit_usd": 100000
+            },
+            "required_documents": ["BVN", "PHONE_NUMBER", "DOB", "HOME_ADDRESS"]
+          }
+        ],
+        "current_tier": 1
+      }
+    }
+    ```
+
+### Submit Document
+Submit a document for KYC verification.
+
+- **URL**: `/kyc/documents`
+- **Method**: `POST`
+- **Auth Required**: Yes (JWT)
+- **Request Body**:
+  ```json
+  {
+    "type": "ID_CARD",
+    "document_number": "A12345678",
+    "file_url": "https://s3.aws.com/bucket/doc.jpg"
+  }
+  ```
+- **Success Response**:
+  - **Code**: 201 Created
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "Document submitted successfully",
+      "data": { ... }
+    }
+    ```
+
+---
+
+## 🛠️ Admin KYC
+
+### List Pending Documents
+Retrieve all documents awaiting admin review.
+
+- **URL**: `/admin/kyc/pending`
+- **Method**: `GET`
+- **Auth Required**: Yes (JWT + ADMIN Role)
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "Pending documents retrieved successfully",
+      "data": [ ... ]
+    }
+    ```
+
+### Review Document
+Approve or reject a submitted document.
+
+- **URL**: `/admin/kyc/documents/:id/review`
+- **Method**: `PATCH`
+- **Auth Required**: Yes (JWT + ADMIN Role)
+- **Request Body**:
+  ```json
+  {
+    "status": "APPROVED",
+    "admin_notes": "Valid international passport"
+  }
+  ```
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "Document review processed successfully",
+      "data": { ... }
+    }
+    ```
+
+---
+
+## 🛠️ Admin Tier Management
+
+### List All Tiers
+Retrieve full configurations for all tiers.
+
+- **URL**: `/admin/kyc/tiers`
+- **Method**: `GET`
+- **Auth Required**: Yes (JWT + ADMIN Role)
+
+### Update Tier
+Update the limits or requirements for a specific tier.
+
+- **URL**: `/admin/kyc/tiers/:level`
+- **Method**: `PATCH`
+- **Auth Required**: Yes (JWT + ADMIN Role)
+- **Request Body**:
+  ```json
+  {
+    "limits": {
+      "daily_limit": 6000000,
+      "max_balance": 40000000
+    }
+  }
+  ```
+
+---
+
+## 🪝 Webhooks
+
+### SafeHaven Webhook
+Receive events from SafeHaven regarding account credits, debits, and virtual account transfers. This endpoint is public but protected by provider-specific validation in the service layer.
+
+- **URL**: `/webhooks/safehaven`
+- **Method**: `POST`
+- **Auth Required**: No (Public)
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**: `null`
+- **Description**: Handles `account.credit`, `account.debit`, and `virtualAccount.transfer` events. Credits/debits the internal wallet ledger and updates transaction records.
 
 ---
 

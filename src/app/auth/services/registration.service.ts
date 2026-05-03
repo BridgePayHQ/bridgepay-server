@@ -388,9 +388,9 @@ export class RegistrationService {
         : idSafehavenId,
       safehaven_identity_id: idSafehavenId,
       roles: [UserRole.USER],
-      tier: 0,
-      kyc_level: '0',
-      is_verified: bypassEnabled, // Mark verified if bypassed
+      tier: 1, // Start at Tier 1 since registration requires BVN/NIN verification
+      kyc_level: '1',
+      is_verified: true, // They've passed SafeHaven identity verification
       is_email_verified: true,
       last_login: new Date(),
       total_cards_count: 0,
