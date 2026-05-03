@@ -45,7 +45,7 @@ export class AuthController {
   })
   @HateoasLinks((_, req) => ({
     next: {
-      href: `${req.protocol}://${req.get('host')}/auth/login/authenticate`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/auth/login/authenticate`,
       method: 'POST',
       title: 'Authenticate (Password)',
     },
@@ -64,7 +64,7 @@ export class AuthController {
   })
   @HateoasLinks((_, req) => ({
     next: {
-      href: `${req.protocol}://${req.get('host')}/auth/login/otp-verify`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/auth/login/otp-verify`,
       method: 'POST',
       title: 'Verify OTP',
     },
@@ -85,7 +85,7 @@ export class AuthController {
   })
   @HateoasLinks((_, req) => ({
     dashboard: {
-      href: `${req.protocol}://${req.get('host')}/users/dashboard`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/dashboard`,
       method: 'GET',
       title: 'User Dashboard',
     },
@@ -100,7 +100,7 @@ export class AuthController {
   @ApiOperation({ summary: 'Initiate password reset' })
   @HateoasLinks((_, req) => ({
     next: {
-      href: `${req.protocol}://${req.get('host')}/auth/password/reset`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/auth/password/reset`,
       method: 'POST',
       title: 'Complete Password Reset',
     },
@@ -116,12 +116,12 @@ export class AuthController {
   @ApiOperation({ summary: 'Reset password with OTP' })
   @HateoasLinks((_, req) => ({
     retry: {
-      href: `${req.protocol}://${req.get('host')}/auth/password/forgot`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/auth/password/forgot`,
       method: 'POST',
       title: 'Resend OTP',
     },
     login: {
-      href: `${req.protocol}://${req.get('host')}/auth/login/check`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/auth/login/check`,
       method: 'POST',
       title: 'Login',
     },
@@ -138,7 +138,7 @@ export class AuthController {
   @ApiOperation({ summary: 'Change password (authenticated)' })
   @HateoasLinks((_, req) => ({
     profile: {
-      href: `${req.protocol}://${req.get('host')}/users/dashboard`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/dashboard`,
       method: 'GET',
       title: 'User Dashboard',
     },

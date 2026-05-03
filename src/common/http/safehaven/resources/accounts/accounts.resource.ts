@@ -3,31 +3,78 @@ import { SafeHavenResourceAbstract } from '../resource.abstract';
 // ─── Request shapes ───────────────────────────────────────────────────────────
 
 export interface CreateSubAccountInput {
-  /** Full phone number including country code, e.g. +2348012345678. */
+  /** Full phone number in E.164 format, e.g. +2348012345678. */
   phoneNumber: string;
   emailAddress: string;
   /** Unique reference from your system (used for idempotency). */
   externalReference: string;
   identityType: 'BVN' | 'NIN' | 'vNIN' | 'BVNUSSD' | 'vID';
-  /** Required for BVN, NIN, BVNUSSD. */
+  /** Required for BVN, NIN, and BVNUSSD. */
   identityNumber?: string;
-  /** Required for BVN/NIN — the `_id` from identity verification. */
+  /** Required for BVN, NIN, or vID — the `_id` from identity verification. */
   identityId?: string;
+  /** OTP sent during identity initiation. Only needed when not using the separate validate step. */
+  otp?: string;
   /** Webhook URL. Defaults to dashboard webhook if omitted. */
   callbackUrl?: string;
+  /** Whether to auto-sweep incoming funds. Defaults to false. */
   autoSweep?: boolean;
+  /** Required when autoSweep is true. */
+  autoSweepDetails?: {
+    schedule: 'Instant';
+    /** Destination account to sweep funds into. */
+    accountNumber?: string;
+  };
   /** SafeHaven IBS client ID (optional, injected by service if omitted). */
   ibs_client_id?: string;
 }
 
-// ─── Response shape ───────────────────────────────────────────────────────────
+// ─── Response shapes ──────────────────────────────────────────────────────────
 
+/** Response returned by POST /accounts/v2/subaccount. */
 export interface SubAccountResponse {
   _id?: string;
   accountNumber: string;
   accountName: string;
-  bankCode?: string;
-  bankName?: string;
+  accountType?: string;
+  currencyCode?: string;
+  bvn?: string;
+  identityId?: string;
+  accountBalance?: number;
+  bookBalance?: number;
+  isSubAccount?: boolean;
+  externalReference?: string;
+  callbackUrl?: string;
+  subAccountDetails?: {
+    _id?: string;
+    firstName?: string;
+    lastName?: string;
+    emailAddress?: string;
+    bvn?: string;
+  };
+  [key: string]: unknown;
+}
+
+/** Response returned by GET /accounts/{id}. */
+export interface AccountRecord {
+  _id: string;
+  accountNumber: string;
+  accountName: string;
+  accountType?: string;
+  currencyCode?: string;
+  bvn?: string;
+  accountBalance?: number;
+  bookBalance?: number;
+  status?: string;
+  isSubAccount?: boolean;
+  isDefault?: boolean;
+  isDeleted?: boolean;
+  canDebit?: boolean;
+  canCredit?: boolean;
+  client?: string;
+  externalReference?: string;
+  createdAt?: string;
+  updatedAt?: string;
   [key: string]: unknown;
 }
 
@@ -36,8 +83,9 @@ export interface SubAccountResponse {
 /**
  * SafeHaven Accounts resource.
  *
- * Relevant endpoint for registration:
- *  POST /accounts/v2/subaccount — create individual virtual account
+ * Endpoints:
+ *  POST /accounts/v2/subaccount  — create individual virtual account
+ *  GET  /accounts/{id}           — fetch a single account by SafeHaven _id
  */
 export class AccountsResource extends SafeHavenResourceAbstract {
   /**
@@ -48,8 +96,25 @@ export class AccountsResource extends SafeHavenResourceAbstract {
     data: CreateSubAccountInput,
   ): Promise<SubAccountResponse> {
     try {
-      const response = await this.client.post<{ data?: SubAccountResponse } | SubAccountResponse>('/accounts/v2/subaccount', data);
+      const response = await this.client.post<
+        { data?: SubAccountResponse } | SubAccountResponse
+      >('/accounts/v2/subaccount', data);
       return this.processResponse<SubAccountResponse>(response);
+    } catch (error) {
+      return this.handleError(error);
+    }
+  }
+
+  /**
+   * Fetch a SafeHaven account by its internal `_id`.
+   * Use this to retrieve account balance, status, and details.
+   */
+  async getAccount(accountId: string): Promise<AccountRecord> {
+    try {
+      const response = await this.client.get<
+        { data?: AccountRecord } | AccountRecord
+      >(`/accounts/${accountId}`);
+      return this.processResponse<AccountRecord>(response);
     } catch (error) {
       return this.handleError(error);
     }

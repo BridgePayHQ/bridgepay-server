@@ -1,0 +1,58 @@
+import { Controller, Get, Post, Body, UseGuards } from '@nestjs/common';
+import { KYCService } from '../services/kyc.service';
+import { TierService } from '../services/tier.service';
+import { CurrentUser, ResponseMessage } from '@common/decorators';
+import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
+import { KYCDocumentType } from '../schemas/kyc-document.schema';
+import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
+
+import { UsersService } from '../../../users/services/users.service';
+
+@ApiTags('KYC')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard)
+@Controller('kyc')
+export class KYCController {
+  constructor(
+    private readonly kycService: KYCService,
+    private readonly tierService: TierService,
+    private readonly usersService: UsersService,
+  ) {}
+
+  @Get('tiers')
+  @ApiOperation({ summary: 'Get all available tiers and their limits' })
+  @ResponseMessage('Tiers retrieved successfully')
+  async getTiers(@CurrentUser('id') userId: string) {
+    const [user, documents] = await Promise.all([
+      this.usersService.findByIdentifier(userId),
+      this.kycService.getUserDocuments(userId),
+    ]);
+
+    const tiers = await this.tierService.getAllTiersForUser(user, documents);
+
+    return {
+      tiers,
+      current_tier: user?.tier ?? 0,
+    };
+  }
+
+  @Get('status')
+  @ApiOperation({ summary: 'Get current user KYC status and documents' })
+  @ResponseMessage('KYC status retrieved successfully')
+  async getStatus(@CurrentUser('id') userId: string) {
+    const documents = await this.kycService.getUserDocuments(userId);
+    return {
+      documents,
+    };
+  }
+
+  @Post('documents')
+  @ApiOperation({ summary: 'Upload/Submit a KYC document' })
+  @ResponseMessage('Document submitted successfully')
+  async submitDocument(
+    @CurrentUser('id') userId: string,
+    @Body() body: { type: KYCDocumentType; document_number: string; file_url: string },
+  ) {
+    return this.kycService.submitDocument(userId, body.type, body.document_number, body.file_url);
+  }
+}

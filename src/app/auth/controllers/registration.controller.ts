@@ -59,7 +59,7 @@ export class RegistrationController {
   @ResponseMessage('Registration initiated. OTP sent to your email address.')
   @HateoasLinks((_, req) => ({
     next: {
-      href: `${req.protocol}://${req.get('host')}/auth/register/verify-email`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/auth/register/verify-email`,
       method: 'POST',
       title: 'Verify Email OTP',
     },
@@ -89,7 +89,7 @@ export class RegistrationController {
   )
   @HateoasLinks((_, req) => ({
     next: {
-      href: `${req.protocol}://${req.get('host')}/auth/register/identity`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/auth/register/identity`,
       method: 'POST',
       title: 'Submit Identity (BVN/NIN)',
     },
@@ -117,7 +117,7 @@ export class RegistrationController {
   )
   @HateoasLinks((_, req) => ({
     next: {
-      href: `${req.protocol}://${req.get('host')}/auth/register/identity/verify`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/auth/register/identity/verify`,
       method: 'POST',
       title: 'Verify Identity OTP',
     },
@@ -151,7 +151,7 @@ export class RegistrationController {
   @ResponseMessage('Identity verified successfully')
   @HateoasLinks((_, req) => ({
     next: {
-      href: `${req.protocol}://${req.get('host')}/auth/register/identity/preview`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/auth/register/identity/preview`,
       method: 'GET',
       title: 'Preview Confirmed Identity',
     },
@@ -182,7 +182,7 @@ export class RegistrationController {
   @ResponseMessage('Confirmed identity data retrieved successfully')
   @HateoasLinks((_, req) => ({
     next: {
-      href: `${req.protocol}://${req.get('host')}/auth/register/complete`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/auth/register/complete`,
       method: 'POST',
       title: 'Complete Registration',
     },
@@ -206,7 +206,7 @@ export class RegistrationController {
   @ResponseMessage('Account created successfully. Welcome to BridgePay!')
   @HateoasLinks((_, req) => ({
     dashboard: {
-      href: `${req.protocol}://${req.get('host')}/users/dashboard`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/dashboard`,
       method: 'GET',
       title: 'User Dashboard',
     },

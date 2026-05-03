@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Get,
   HttpCode,
   HttpStatus,
   Post,
@@ -41,19 +42,27 @@ interface AuthenticatedRequest extends Request {
 export class TransfersController {
   constructor(private readonly transfersService: TransfersService) {}
 
+  @Get('banks')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Get list of supported banks' })
+  @ResponseMessage('Banks retrieved successfully')
+  async getBanks() {
+    return this.transfersService.getBanks();
+  }
+
   @Post('resolve')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Resolve a transfer recipient by identifier' })
   @ResponseMessage('Recipient resolved successfully')
   @HateoasLinks((_, req) => ({
     initiate: {
-      href: `${req.protocol}://${req.get('host')}/transfers/initiate`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/transfers/initiate`,
       method: 'POST',
       title: 'Initiate a Book Transfer',
     },
   }))
   async resolveRecipient(@Body() dto: ResolveRecipientDto) {
-    return this.transfersService.resolveRecipient(dto.identifier);
+    return this.transfersService.resolveRecipient(dto);
   }
 
   @Post('initiate')
@@ -69,12 +78,12 @@ export class TransfersController {
   @ResponseMessage('Transfer initiated successfully')
   @HateoasLinks((data: { _id: string }, req) => ({
     confirm: {
-      href: `${req.protocol}://${req.get('host')}/transfers/confirm?transaction_id=${data._id}`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/transfers/confirm?transaction_id=${data._id}`,
       method: 'POST',
       title: 'Confirm Transfer with PIN',
     },
     resolve: {
-      href: `${req.protocol}://${req.get('host')}/transfers/resolve`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/transfers/resolve`,
       method: 'POST',
       title: 'Resolve Another Recipient',
     },
@@ -97,17 +106,17 @@ export class TransfersController {
   @ResponseMessage('Transfer completed successfully')
   @HateoasLinks((_, req) => ({
     'recent-transactions': {
-      href: `${req.protocol}://${req.get('host')}/users/recent-transactions`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/recent-transactions`,
       method: 'GET',
       title: 'View Recent Transactions',
     },
     dashboard: {
-      href: `${req.protocol}://${req.get('host')}/users/dashboard`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/dashboard`,
       method: 'GET',
       title: 'Go to Dashboard',
     },
     'new-transfer': {
-      href: `${req.protocol}://${req.get('host')}/transfers/resolve`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/transfers/resolve`,
       method: 'POST',
       title: 'Start a New Transfer',
     },

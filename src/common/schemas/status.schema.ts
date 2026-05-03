@@ -57,11 +57,11 @@ export enum UserStatus {
 }
 
 export enum TransactionStatus {
-  PENDING = 'Pending',
-  COMPLETED = 'Completed',
-  FAILED = 'Failed',
-  REVERSED = 'Reversed',
-  PROCESSING = 'Processing',
+  PENDING = 'pending',
+  COMPLETED = 'completed',
+  FAILED = 'failed',
+  REVERSED = 'reversed',
+  PROCESSING = 'processing',
 }
 
 export enum CardStatus {

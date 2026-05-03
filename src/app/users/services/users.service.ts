@@ -9,7 +9,7 @@ import { OtpService } from '../../auth/services/otp.service';
 import { AuthException } from '@common/exceptions/auth.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import { Model, FilterQuery } from 'mongoose';
 import type { PaginateModel } from 'mongoose';
 import { User, UserDocument } from '../schemas/user.schema';
 import { Wallet, WalletDocument } from '../../wallets/schemas/wallet.schema';
@@ -19,6 +19,9 @@ import {
   TransactionDocument,
 } from '../../transactions/schemas/transaction.schema';
 import { PaginationDto } from '@common/dtos/pagination.dto';
+import { TransactionFiltersDto } from '../dtos/transactions-filter.dto';
+import { UpdateAddressDto } from '../dtos/address.dto';
+import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
 
 @Injectable()
 export class UsersService {
@@ -33,10 +36,15 @@ export class UsersService {
     @InjectModel(Transaction.name)
     private readonly transactionModel: PaginateModel<TransactionDocument>,
     private readonly otpService: OtpService,
+    private readonly safeHavenService: SafeHavenService,
   ) {}
 
   /**
    * Fetches data for the dashboard.
+   *
+   * Balance is sourced live from SafeHaven when a safehaven_id is stored on
+   * the account record. Falls back to the internal wallet ledger if SafeHaven
+   * is unreachable or the account has no safehaven_id yet.
    */
   async getDashboardData(userId: string) {
     const user = await this.userModel.findOne({ id: userId });
@@ -44,21 +52,36 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
 
-    // Fetch NGN wallet
-    const wallet = await this.walletModel.findOne({
-      user_id: userId,
-      currency_code: 'NGN',
-    });
+    const [wallet, account] = await Promise.all([
+      this.walletModel.findOne({ user_id: userId, currency_code: 'NGN' }),
+      this.accountModel.findOne({ user_id: userId }),
+    ]);
 
-    // Fetch associated account details
-    const account = wallet
-      ? await this.accountModel.findOne({
-          user_id: userId,
-          wallet_id: wallet.id,
-        })
-      : null;
-
+    // wallet.balance is the single source of truth for spendable funds.
+    // It is credited by the SafeHaven webhook when external money arrives and
+    // by book-to-book transfers. SafeHaven's getAccount() is only consulted
+    // for account metadata (status, capabilities) — never for the balance.
     const nairaBalance = wallet ? wallet.balance / 100 : 0;
+    let accountStatus: string | null = null;
+    let canDebit: boolean | null = null;
+    let canCredit: boolean | null = null;
+
+    if (account?.safehaven_id) {
+      try {
+        const liveAccount = await this.safeHavenService
+          .accounts()
+          .getAccount(account.safehaven_id);
+
+        accountStatus = liveAccount.status ?? null;
+        canDebit = liveAccount.canDebit ?? null;
+        canCredit = liveAccount.canCredit ?? null;
+      } catch (err) {
+        this.logger.warn(
+          `Failed to fetch SafeHaven account metadata for user ${userId}. Error: ${String(err)}`,
+        );
+      }
+    }
+
     const EXCHANGE_RATE = 1500;
     const usdEquivalent = parseFloat((nairaBalance / EXCHANGE_RATE).toFixed(2));
 
@@ -67,32 +90,75 @@ export class UsersService {
         firstname: user.firstname,
         lastname: user.lastname,
       },
-      naira_balance: nairaBalance, // Convert kobo to Naira
+      naira_balance: nairaBalance,
       usd_equivalent: usdEquivalent,
-      lock_balance: 0, // Placeholder for now, check if we have a lock feature
+      lock_balance: 0,
       account: account
         ? {
             account_number: account.account_number,
             account_name: account.name,
             bank_name: account.bank,
+            status: accountStatus,
+            can_debit: canDebit,
+            can_credit: canCredit,
           }
         : null,
     };
   }
 
   /**
-   * Fetches recent transactions with pagination.
+   * Fetches the 10 most recent transactions for the dashboard.
+   * No pagination or filtering.
    */
-  async getRecentTransactions(userId: string, pagination: PaginationDto) {
-    const { page, limit, sort } = pagination;
+  async getRecentTransactions(userId: string) {
+    return this.transactionModel
+      .find({ user_id: userId })
+      .sort({ created_at: -1 })
+      .limit(10);
+  }
+
+  /**
+   * Fetches paginated transactions with optional filters.
+   */
+  async getFilteredTransactions(
+    userId: string,
+    filters: TransactionFiltersDto,
+  ) {
+    const { page, limit, sort } = filters;
+
+    const query: FilterQuery<TransactionDocument> = { user_id: userId };
+
+    if (filters.type) {
+      query.type = filters.type;
+    }
+
+    if (filters.currency) {
+      query.currency_code = filters.currency;
+    }
+
+    if (filters.status) {
+      query.status = filters.status;
+    }
+
+    if (filters.from || filters.to) {
+      const dateFilter: { $gte?: Date; $lte?: Date } = {};
+      if (filters.from) {
+        dateFilter.$gte = new Date(filters.from);
+      }
+      if (filters.to) {
+        // Set to end of day if only date is provided
+        const toDate = new Date(filters.to);
+        toDate.setHours(23, 59, 59, 999);
+        dateFilter.$lte = toDate;
+      }
+      query.created_at = dateFilter;
+    }
 
     const options = {
       page: page || 1,
-      limit: limit || 10,
+      limit: limit || 20,
       sort: { [sort || 'created_at']: -1 },
     };
-
-    const query = { user_id: userId };
 
     const result = await this.transactionModel.paginate(query, options);
 
@@ -288,5 +354,58 @@ export class UsersService {
     );
 
     this.logger.log(`Transaction PIN reset successful for user ${userId}`);
+  }
+
+  /**
+   * Updates the user's address.
+   */
+  async updateAddress(
+    userId: string,
+    addressDto: UpdateAddressDto,
+  ): Promise<UserDocument> {
+    const user = await this.userModel.findOneAndUpdate(
+      { id: userId },
+      { address: addressDto },
+      { new: true },
+    );
+
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    this.logger.log(`Address updated for user ${userId}`);
+    return user.toObject();
+  }
+
+  /**
+   * Fetches full user profile data for settings.
+   */
+  async getProfile(userId: string) {
+    const user = await this.userModel.findOne({ id: userId });
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    return {
+      id: user.id as string,
+      email: user.email,
+      username: user.username || null,
+      firstname: user.firstname,
+      middlename: user.middlename || null,
+      lastname: user.lastname,
+      fullname: `${user.firstname} ${user.middlename ? user.middlename + ' ' : ''}${user.lastname}`.trim().toUpperCase(),
+      phone: user.phone ? `${user.phone.phone_country_code}${user.phone.phone_number}` : null,
+      address: user.address,
+      gender: user.gender || null,
+      employment_status: user.employment_status || null,
+      tier: user.tier,
+      is_verified: user.is_verified,
+      kyc_level: user.kyc_level,
+      created_at: user.created_at,
+    };
+  }
+  async getUserTier(userId: string): Promise<number> {
+    const user = await this.userModel.findOne({ id: userId });
+    return user?.tier ?? 0;
   }
 }

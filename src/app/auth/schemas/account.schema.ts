@@ -32,11 +32,19 @@ export class Account {
   @Prop({ required: true, unique: true })
   account_number: string;
 
+  /** Legacy field to satisfy unique index 'number_1' in existing databases. */
+  @Prop({ required: false, unique: true, sparse: true })
+  number?: string;
+
   @Prop({ required: true })
   name: string;
 
   @Prop({ required: true })
   bank: string;
+
+  /** SafeHaven's internal `_id` for this sub-account. Stored so we can call GET /accounts/{id} later (balance, status). */
+  @Prop({ type: String, default: null })
+  safehaven_id: string | null;
 }
 
 export const AccountSchema = SchemaFactory.createForClass(Account);

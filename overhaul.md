@@ -9,9 +9,9 @@ Modules are ranked by **porting priority** — dependencies-first, then core fea
 
 - ⚪ **Phase 0 — Coding Standards & Foundations** ✅ (style guide + reusable utilities)
 - 🔴 **Phase 1 — Foundation** ✅ (must port first, everything depends on these)
-- 🟠 **Phase 2 — Core Business** (primary user-facing features)
-- 🟡 **Phase 3 — Financial Operations** (money movement, cards, payments)
-- 🟢 **Phase 4 — Admin & Compliance** (admin tools, KYC, audit)
+- 🟠 **Phase 2 — Core Business** ✅ (Auth, Users, Wallets internal)
+- 🟡 **Phase 3 — Financial Operations** ✅ (Transfers, Webhooks, Transactions history)
+- 🟢 **Phase 4 — Admin & Compliance** 🟠 (admin tools, KYC, audit)
 - 🔵 **Phase 5 — Auxiliary** (analytics, assistants, nice-to-haves)
 
 ---
@@ -34,8 +34,9 @@ Established before any module porting begins. All code must follow [NEST_CODING_
 | `exceptions/error-response.interface.ts` | Typed error response payload                                          |
 | `exceptions/base.exception.ts`           | Base exception with `errorCode` + `details`                           |
 | `exceptions/app.exception-filter.ts`     | Global `@Catch()` filter → consistent JSON errors                     |
-| `interceptors/response.interceptor.ts`   | Wraps returns into `{ status, message, data, _links }` (HATEOAS) + `@ResponseMessage()` + `@HateoasLinks()`. Auto-generates pagination links (`first/prev/self/next/last`) for `mongoose-paginate-v2` results. |
-| `decorators/index.ts`                    | `@CurrentUser`, `@Public`, `@Roles`, `@RequirePermissions`, `@ResponseMessage`, `@HateoasLinks` |
+| `interceptors/response.interceptor.ts`   | Wraps returns into `{ status, message, data, _links }` (HATEOAS) + `@ResponseMessage()` + `@HateoasLinks()`. Auto-generates pagination links for `mongoose-paginate-v2` results. |
+| `interceptors/idempotency.interceptor.ts`| Redis-backed exactly-once processing for financial requests.          |
+| `decorators/index.ts`                    | `@CurrentUser`, `@Public`, `@Roles`, `@ResponseMessage`, `@HateoasLinks`, `@Idempotent` |
 | `dtos/pagination.dto.ts`                 | Shared `PaginationDto` for `mongoose-paginate-v2`                     |
 | `enums/roles.enum.ts`                    | `UserRole` constants                                                  |
 | `enums/permissions.enum.ts`              | `Permission` constants                                                |
@@ -48,6 +49,13 @@ Established before any module porting begins. All code must follow [NEST_CODING_
 - **Synergy**: Controllers receive `PaginationDto`, validate it, and pass its values (page, limit, sort) directly to the plugin methods.
 - **Result**: Plugins return the standardized envelope `{ docs, totalDocs, limit, page, totalPages, ... }`.
 - **Constraint**: **No manual pagination utils** — always return the plugin result directly.
+
+### 0.4 Idempotency Strategy ✅
+
+- **`IdempotencyInterceptor`**: Intercepts requests with `@Idempotent()` decorator.
+- **`X-Idempotency-Key`**: Required header for critical POST/PATCH operations (e.g., initiating transfers).
+- **Redis Cache**: Stores response payloads for 24 hours keyed by `user_id:idempotency_key`.
+- **Exactly-Once**: Prevents duplicate processing of financial transactions by returning cached responses for repeated keys.
 
 ---
 
@@ -70,8 +78,9 @@ These have **zero** API endpoints but are imported everywhere. Port these first.
 | `constants/`    | ✅         | `ROLE_PERMISSIONS` map                                                                                                                     |
 | `schemas/`      | ✅         | `Address`, `Country`, `State`, `LGA`, `Status` (+ all status enums), `Guarantor`, `NextOfKin`, `UserAuditLog`, `Dispute`                   |
 | `utils/`        | ✅         | `hashPassword`, `comparePassword`, `compareTransactionPin`                                                                                 |
-| `http/`         | ⏳ Phase 4 | Maplerad, SafeHaven, TheSafeHaven HTTP clients                                                                                             |
-| `sudo/`         | ⏳ Phase 4 | Sudo API integration client                                                                                                                |
+| `http/`         | 🟠 Phase 4 | SafeHaven client ✅ (Maplerad/Sudo pending)                                                                |
+| `redis/`        | ✅         | Redis module and service for caching (used by Idempotency)                                                 |
+| `sudo/`         | ⏳ Phase 4 | Sudo API integration client                                                                                 |
 | `test-data/`    | ⏳ Phase 5 | Test fixtures                                                                                                                              |
 
 ---
@@ -162,21 +171,23 @@ All templates copied into `src/templates/email/`. Three payment templates (`paym
 
 ---
 
-## 🟠 Phase 2 — Core Business (Auth, Users, Wallets) ✅ (Auth in progress)
+## 🟠 Phase 2 — Core Business (Auth, Users, Wallets) ✅
 
 ### 2.1 Auth Module (~11 endpoints) ✅
 
 > **Source:** `src/app/auth/` (15 files)
 
-| Method | Route                                | Handler                                            | Description                                |
-| ------ | ------------------------------------ | -------------------------------------------------- | ------------------------------------------ |
-| `POST` | `/auth/login`                        | `AuthController.login`                            | User login (JWT)                           |
-| `POST` | `/auth/register`                     | `RegistrationController.initiateEmailVerification` | Step 1 — Initiate registration (Email OTP) |
-| `POST` | `/auth/register/verify-email`        | `RegistrationController.verifyEmail`               | Step 2 — Verify email OTP                  |
-| `POST` | `/auth/register/identity`            | `RegistrationController.submitIdentity`            | Step 3 — Submit BVN/NIN                    |
-| `POST` | `/auth/register/identity/verify`     | `RegistrationController.verifyIdentityOtp`         | Step 4 — Verify identity OTP               |
-| `GET`  | `/auth/register/identity/preview`    | `RegistrationController.getIdentityPreview`        | Step 5 — Preview confirmed identity        |
-| `POST` | `/auth/register/complete`            | `RegistrationController.completeRegistration`      | Step 6 — Set password & complete           |
+| Method | Route                             | Handler                                            | Description                                |
+| ------ | --------------------------------- | -------------------------------------------------- | ------------------------------------------ |
+| `POST` | `/auth/login/check`               | `AuthController.check`                             | Login Step 1 — Check Identity              |
+| `POST` | `/auth/login/authenticate`        | `AuthController.authenticate`                      | Login Step 2 — Verify Password -> OTP      |
+| `POST` | `/auth/login/otp-verify`          | `AuthController.otpVerify`                         | Login Step 3 — Verify OTP -> JWT           |
+| `POST` | `/auth/register`                  | `RegistrationController.initiateEmailVerification` | Reg Step 1 — Initiate (Email OTP)          |
+| `POST` | `/auth/register/verify-email`     | `RegistrationController.verifyEmail`               | Reg Step 2 — Verify Email -> sessionToken  |
+| `POST` | `/auth/register/identity`         | `RegistrationController.submitIdentity`            | Reg Step 3 — Submit BVN/NIN -> SafeHaven OTP|
+| `POST` | `/auth/register/identity/verify`  | `RegistrationController.verifyIdentityOtp`         | Reg Step 4 — Verify Identity OTP           |
+| `GET`  | `/auth/register/identity/preview` | `RegistrationController.getIdentityPreview`        | Reg Step 5 — Preview Identity              |
+| `POST` | `/auth/register/complete`         | `RegistrationController.completeRegistration`      | Reg Step 6 — Set Password & Complete       |
 
 **Controller files:**
 
@@ -191,81 +202,71 @@ All templates copied into `src/templates/email/`. Three payment templates (`paym
 
 ---
 
-### 2.2 Users Module (~11 endpoints)
+### 2.2 Users Module (~11 endpoints) ✅
 
 > **Source:** `src/app/users/` (8 files)
 
-| Method   | Route                    | Handler                                | Description                          |
-| -------- | ------------------------ | -------------------------------------- | ------------------------------------ |
-| `GET`    | `/users/profile`         | `UsersController.getProfile`           | Get current user profile             |
-| `POST`   | `/users/bvn/send-otp`    | `UsersController.sendBvnValidationOtp` | Send BVN validation OTP              |
-| `POST`   | `/users/bvn/verify`      | `UsersController.verifyBvn`            | Verify BVN                           |
-| `GET`    | `/users`                 | `UsersController.getAllUsers`          | List all users (admin)               |
-| `GET`    | `/users/:id`             | `UsersController.getUser`              | Get user by ID                       |
-| `PUT`    | `/users/:id`             | `UsersController.updateUser`           | Update user                          |
-| `DELETE` | `/users/:id`             | `UsersController.deleteUser`           | Delete user                          |
-| `GET`    | `/users/:id/wallets`     | `UsersController.getUserWallets`       | Get user wallets                     |
-| `GET`    | `/users/:id/accounts`    | `UsersController.getUserAccounts`      | Get user accounts (with auto-create) |
-| `POST`   | `/users/transaction-pin` | `UsersController.createTransactionPin` | Create transaction PIN               |
-| `PATCH`  | `/users/transaction-pin` | `UsersController.updateTransactionPin` | Update transaction PIN               |
+| Method  | Route                    | Handler                                | Description                          |
+| ------- | ------------------------ | -------------------------------------- | ------------------------------------ |
+| `GET`   | `/users/dashboard`       | `UsersController.getDashboard`         | User dashboard data (Naira/USD)      |
+| `GET`   | `/users/recent-transactions`| `UsersController.getRecentTransactions`| 10 most recent transactions          |
+| `GET`   | `/users/transactions`    | `UsersController.getTransactions`      | Paginated/Filtered transaction history|
+| `PATCH` | `/users/username`        | `UsersController.setUsername`          | Set unique @username                 |
+| `POST`  | `/users/pin`             | `UsersController.createPin`            | Create transaction PIN               |
+| `PATCH` | `/users/pin/change`      | `UsersController.changePin`            | Update transaction PIN               |
+| `POST`  | `/users/pin/forgot`      | `UsersController.forgotPin`            | Initiate PIN reset (Email OTP)       |
+| `POST`  | `/users/pin/reset`       | `UsersController.resetPin`             | Complete PIN reset                   |
 
-**Controller:** [users.controller.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-backend/src/app/users/controllers/users.controller.ts)
-**Service:** [users.service.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-backend/src/app/users/services/users.service.ts)
+**Controller:** [users.controller.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-server/src/app/users/controllers/users.controller.ts)
+**Service:** [users.service.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-server/src/app/users/services/users.service.ts)
 
 ---
 
-### 2.3 Wallets Module (no API controller — internal service)
+### 2.3 Wallets Module ✅ (Internal Implementation)
 
-> **Source:** `src/app/wallets/` (4 files)
+> **Source:** `src/app/wallets/` (schemas only)
 
-No dedicated controller — used internally by other modules.
+No dedicated service or controller. Wallet operations (credit/debit, balance checks) are performed directly using Mongoose model injection in `TransfersService` and `UsersService` to ensure maximum performance and atomic transactions.
 
-**Service:** [wallet.service.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-backend/src/app/wallets/services/wallet.service.ts)
-
-- `getWalletByUserId()` — Get wallet by user
-- `checkWalletBalance()` — Balance check
-- `processWalletTransaction()` — Credit/debit with MongoDB transactions
-- `creditWallet()` / `debitWallet()` — Convenience methods
+- `schemas/wallet.schema.ts` — Wallet storage (kobo precision)
+- Internal ledger logic embedded in [transfers.service.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-server/src/app/transfers/services/transfers.service.ts)
+- Balance retrieval in [users.service.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-server/src/app/users/services/users.service.ts)
 
 ---
 
-## 🟡 Phase 3 — Financial Operations
+## 🟡 Phase 3 — Financial Operations 🟠
 
-### 3.1 Transactions Module (~8 endpoints)
+### 3.1 Transactions Module ✅ (User History)
 
-> **Source:** `src/app/transactions/` (16 files)
+> **Source:** `src/app/transactions/` (schemas only)
 
-| Method | Route                                 | Handler                                      | Description                |
-| ------ | ------------------------------------- | -------------------------------------------- | -------------------------- |
-| `GET`  | `/transactions`                       | `TransactionsController.getTransactions`     | List user transactions     |
-| `GET`  | `/transactions/:transactionId`        | `TransactionsController.getTransaction`      | Get transaction details    |
-| `GET`  | `/transactions/:transactionId/verify` | `TransactionsController.verifyTransaction`   | Verify transaction (admin) |
-| `GET`  | `/transactions/banks`                 | `TransactionsController.getBanks`            | List banks                 |
-| `POST` | `/transactions/verify-account`        | `TransactionsController.verifyAccount`       | Bank account name enquiry  |
-| `POST` | `/transactions/transfer`              | `TransactionsController.transferFunds`       | Initiate bank transfer     |
-| `GET`  | `/transactions/:transactionId/status` | `TransactionsController.checkTransferStatus` | Check transfer status      |
-| `GET`  | `/transactions/transfer-history`      | `TransactionsController.getTransferHistory`  | Transfer history           |
+User-facing transaction history is implemented within the `UsersController` to maintain a unified user experience.
 
-**Controller:** [transactions.controller.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-backend/src/app/transactions/controllers/transactions.controller.ts)
-**Services:**
+| Method | Route                      | Handler                                | Description                  |
+| ------ | -------------------------- | -------------------------------------- | ---------------------------- |
+| `GET`  | `/users/recent-transactions`| `UsersController.getRecentTransactions`| 10 most recent (dashboard)   |
+| `GET`  | `/users/transactions`      | `UsersController.getTransactions`      | Full history (paginated)     |
 
-- [transactions.service.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-backend/src/app/transactions/services/transactions.service.ts)
-- [safehaven-transfer.service.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-backend/src/app/transactions/services/transfers/safehaven-transfer.service.ts)
+- `schemas/transaction.schema.ts` — Transaction ledger with `mongoose-paginate-v2` support.
+
+**Logic implemented in:** [users.service.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-server/src/app/users/services/users.service.ts)
+
 
 ---
 
-### 3.2 Transfer Module (~3 endpoints)
+### 3.2 Transfer Module ✅
 
-> **Source:** `src/app/transfer/` (13 files)
+> **Source:** `src/app/transfers/` (5 files)
 
-| Method | Route                | Handler                          | Description       |
-| ------ | -------------------- | -------------------------------- | ----------------- |
-| `POST` | `/transfers`         | `TransferController.transfer`    | Initiate transfer |
-| `GET`  | `/transfers/banks`   | `TransferController.banks`       | List banks        |
-| `POST` | `/transfers/enquiry` | `TransferController.nameEnquiry` | Name enquiry      |
+| Method | Route                 | Handler                               | Description                |
+| ------ | --------------------- | ------------------------------------- | -------------------------- |
+| `GET`  | `/transfers/banks`    | `TransfersController.getBanks`        | Get list of supported banks|
+| `POST` | `/transfers/resolve`  | `TransfersController.resolveRecipient`| Resolve recipient info     |
+| `POST` | `/transfers/initiate` | `TransfersController.initiateTransfer`| Initiate a pending transfer|
+| `POST` | `/transfers/confirm`  | `TransfersController.confirmTransfer` | Confirm transfer with PIN  |
 
-**Controller:** [transfer.controller.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-backend/src/app/transfer/controllers/transfer.controller.ts)
-**Service:** [transfer.service.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-backend/src/app/transfer/services/transfer.service.ts)
+**Controller:** [transfers.controller.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-server/src/app/transfers/controllers/transfers.controller.ts)
+**Service:** [transfers.service.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-server/src/app/transfers/services/transfers.service.ts)
 
 ---
 
@@ -360,22 +361,32 @@ No dedicated controller — used internally by other modules.
 
 ---
 
-### 3.8 Webhook Module (~1 endpoint)
+### 3.8 Webhook Module ✅
 
-> **Source:** `src/app/webhook/` (8 files)
+> **Source:** `src/app/webhooks/` (2 files)
 
-| Method | Route              | Handler                            | Description              |
-| ------ | ------------------ | ---------------------------------- | ------------------------ |
-| `POST` | `/webhook/:driver` | `WebhookController.processWebhook` | Process provider webhook |
+| Method | Route                  | Handler                                     | Description              |
+| ------ | ---------------------- | ------------------------------------------- | ------------------------ |
+| `POST` | `/webhooks/safehaven`  | `SafeHavenWebhookController.handleSafeHaven`| Process SafeHaven webhook|
 
-**Controller:** [webhook.controller.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-backend/src/app/webhook/controllers/webhook.controller.ts)
-**Service:** [webhook.service.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-backend/src/app/webhook/services/webhook.service.ts)
+**Controller:** [safehaven-webhook.controller.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-server/src/app/webhooks/safehaven-webhook.controller.ts)
+**Service:** [safehaven-webhook.service.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-server/src/app/webhooks/safehaven-webhook.service.ts)
+
+---
+
+### 3.9 Tier Module ✅ (Internal Seeding)
+
+> **Source:** `src/app/master/kyc/services/tier.service.ts`
+
+- `schemas/tier.schema.ts` — Tier limits (kobo precision)
+- Automated seeding of default tiers (0-2) on app startup.
+- `TierService` provides limit checking and retrieval.
 
 ---
 
 ## 🟢 Phase 4 — Admin, KYC & Provider Management
 
-### 4.1 KYC Module (~18 endpoints)
+### 4.1 KYC Module ✅
 
 > **Source:** `src/app/master/kyc/` (inside master module)
 
@@ -400,13 +411,9 @@ No dedicated controller — used internally by other modules.
 | `POST`   | `/kyc/upgrade/tier1`          | `KYCController.upgradeToTier1`        | Upgrade to Tier 1         |
 | `POST`   | `/kyc/upgrade/tier2`          | `KYCController.upgradeToTier2`        | Upgrade to Tier 2         |
 
-**Controller:** [kyc.controller.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-backend/src/app/master/kyc/controllers/kyc.controller.ts)
-**Services:**
-
-- [kyc.service.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-backend/src/app/master/kyc/services/kyc.service.ts)
-- [kyc-tier.service.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-backend/src/app/master/kyc/services/kyc-tier.service.ts)
-- [file-upload.service.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-backend/src/app/master/kyc/services/file-upload.service.ts)
-- [tier.service.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-backend/src/app/master/kyc/services/tier.service.ts)
+**Controller:** [kyc.controller.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-server/src/app/master/kyc/controllers/kyc.controller.ts)
+**Admin Controller:** [admin-kyc.controller.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-server/src/app/master/kyc/controllers/admin-kyc.controller.ts)
+**Service:** [kyc.service.ts](file:///c:/Users/OLATILEWA/Documents/dev/bridgepay/bridgepay-server/src/app/master/kyc/services/kyc.service.ts)
 
 ---
 
@@ -621,8 +628,8 @@ No dedicated controller — used internally by other modules.
 | ---------- | ------------------------------------------------------------------------------------ | ------------------ | ----------- |
 | ⚪ Phase 0 | Coding standards, utility foundations, pagination strategy                           | —                  | ✅ **DONE** |
 | 🔴 Phase 1 | Foundation (common, config, database, templates, modules)                            | 0 (internal)       | ✅ **DONE** |
-| 🟠 Phase 2 | Auth, Users, Wallets                                                                 | ~22                | **HIGH**    |
-| 🟡 Phase 3 | Transactions, Transfer, Cards, Exchange, Fees, Currencies, Payment Requests, Webhook | ~43                | **HIGH**    |
-| 🟢 Phase 4 | KYC, Tiers, SafeHaven, Config, Storage, Health, Providers                            | ~46                | **MEDIUM**  |
+| 🟠 Phase 2 | Auth, Users, Wallets                                                                 | ~22                | ✅ **DONE** |
+| 🟡 Phase 3 | Transactions, Transfer, Webhooks, Tiers (Internal)                                   | ~15                | ✅ **DONE** |
+| 🟢 Phase 4 | KYC, Admin KYC, SafeHaven, Config, Storage, Health, Providers                        | ~46                | **IN PROGRESS** |
 | 🔵 Phase 5 | Audit, Activity, Analytics, Payment Assistants                                       | ~23                | **LOW**     |
 | **Total**  | **25 controllers, 40 services**                                                      | **~134 endpoints** |             |

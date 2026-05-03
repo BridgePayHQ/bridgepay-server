@@ -16,6 +16,8 @@ import { ResponseMessage, HateoasLinks } from '@common/decorators';
 import { UsersService } from '../services/users.service';
 import { PaginationDto } from '@common/dtos/pagination.dto';
 import { SetUsernameDto } from '../dtos/users.dto';
+import { UpdateAddressDto } from '../dtos/address.dto';
+import { TransactionFiltersDto } from '../dtos/transactions-filter.dto';
 import { CreatePinDto, ChangePinDto, ResetPinDto } from '../dtos/security.dto';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 
@@ -34,11 +36,30 @@ interface AuthenticatedRequest extends Request {
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 
+  @Get('profile')
+  @ApiOperation({ summary: 'Get full user profile data' })
+  @HateoasLinks((_, req) => ({
+    dashboard: {
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/dashboard`,
+      method: 'GET',
+      title: 'User Dashboard',
+    },
+    'recent-transactions': {
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/recent-transactions`,
+      method: 'GET',
+      title: 'Recent Transactions',
+    },
+  }))
+  async getProfile(@NestRequest() req: AuthenticatedRequest) {
+    const userId = req.user.id;
+    return this.usersService.getProfile(userId);
+  }
+
   @Get('dashboard')
   @ApiOperation({ summary: 'Get user dashboard data' })
   @HateoasLinks((_, req) => ({
     'recent-transactions': {
-      href: `${req.protocol}://${req.get('host')}/users/recent-transactions`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/recent-transactions`,
       method: 'GET',
       title: 'Recent Transactions',
     },
@@ -49,27 +70,51 @@ export class UsersController {
   }
 
   @Get('recent-transactions')
-  @ApiOperation({ summary: 'Get user recent transactions' })
+  @ApiOperation({ summary: 'Get user 10 most recent transactions' })
   @HateoasLinks((_, req) => ({
     dashboard: {
-      href: `${req.protocol}://${req.get('host')}/users/dashboard`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/dashboard`,
       method: 'GET',
       title: 'User Dashboard',
     },
+    'all-transactions': {
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/transactions`,
+      method: 'GET',
+      title: 'Full Transaction History',
+    },
   }))
-  async getRecentTransactions(
+  async getRecentTransactions(@NestRequest() req: AuthenticatedRequest) {
+    const userId = req.user.id;
+    return this.usersService.getRecentTransactions(userId);
+  }
+
+  @Get('transactions')
+  @ApiOperation({ summary: 'Get filtered and paginated transactions' })
+  @HateoasLinks((_, req) => ({
+    dashboard: {
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/dashboard`,
+      method: 'GET',
+      title: 'User Dashboard',
+    },
+    'recent-transactions': {
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/recent-transactions`,
+      method: 'GET',
+      title: 'Recent Transactions',
+    },
+  }))
+  async getTransactions(
     @NestRequest() req: AuthenticatedRequest,
-    @Query() pagination: PaginationDto,
+    @Query() query: TransactionFiltersDto,
   ) {
     const userId = req.user.id;
-    return this.usersService.getRecentTransactions(userId, pagination);
+    return this.usersService.getFilteredTransactions(userId, query);
   }
 
   @Patch('username')
   @ApiOperation({ summary: 'Set or update user username' })
   @HateoasLinks((_, req) => ({
     dashboard: {
-      href: `${req.protocol}://${req.get('host')}/users/dashboard`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/dashboard`,
       method: 'GET',
       title: 'User Dashboard',
     },
@@ -83,11 +128,29 @@ export class UsersController {
     return await this.usersService.setUsername(userId, dto.username);
   }
 
+  @Patch('address')
+  @ApiOperation({ summary: 'Update user address' })
+  @HateoasLinks((_, req) => ({
+    dashboard: {
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/dashboard`,
+      method: 'GET',
+      title: 'User Dashboard',
+    },
+  }))
+  @ResponseMessage('Address updated successfully')
+  async setAddress(
+    @NestRequest() req: AuthenticatedRequest,
+    @Body() dto: UpdateAddressDto,
+  ) {
+    const userId = req.user.id;
+    return await this.usersService.updateAddress(userId, dto);
+  }
+
   @Post('pin')
   @ApiOperation({ summary: 'Create transaction PIN' })
   @HateoasLinks((_, req) => ({
     dashboard: {
-      href: `${req.protocol}://${req.get('host')}/users/dashboard`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/dashboard`,
       method: 'GET',
       title: 'User Dashboard',
     },
@@ -105,7 +168,7 @@ export class UsersController {
   @ApiOperation({ summary: 'Change transaction PIN' })
   @HateoasLinks((_, req) => ({
     'forgot-pin': {
-      href: `${req.protocol}://${req.get('host')}/users/pin/forgot`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/pin/forgot`,
       method: 'POST',
       title: 'Reset Forgotten PIN',
     },
@@ -124,7 +187,7 @@ export class UsersController {
   @HttpCode(HttpStatus.OK)
   @HateoasLinks((_, req) => ({
     next: {
-      href: `${req.protocol}://${req.get('host')}/users/pin/reset`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/pin/reset`,
       method: 'POST',
       title: 'Complete PIN Reset',
     },
@@ -140,12 +203,12 @@ export class UsersController {
   @HttpCode(HttpStatus.OK)
   @HateoasLinks((_, req) => ({
     retry: {
-      href: `${req.protocol}://${req.get('host')}/users/pin/forgot`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/pin/forgot`,
       method: 'POST',
       title: 'Resend PIN Recovery OTP',
     },
     dashboard: {
-      href: `${req.protocol}://${req.get('host')}/users/dashboard`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/dashboard`,
       method: 'GET',
       title: 'User Dashboard',
     },

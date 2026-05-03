@@ -170,7 +170,25 @@ export class RegistrationService {
           type: identityType,
           number: identityNumber,
           debitAccountNumber: debitAccount,
+          async: false,
         });
+
+        // SafeHaven charges a debit per check. If the debit fails (wrong
+        // account, insufficient balance) it returns HTTP 200 but sets
+        // status to "FAILED" and never dispatches the OTP SMS.
+        if (record.status && record.status !== 'SUCCESS') {
+          this.logger.error(
+            `SafeHaven identity initiation debit failed for ${session.email}: ` +
+              `${record.debitMessage ?? 'no message'} (code: ${record.debitResponsCode ?? 'N/A'})`,
+          );
+          throw new ProviderException(
+            `Identity verification debit failed: ${record.debitMessage ?? 'please check your SafeHaven debit account balance and configuration'}`,
+            ErrorCodes.PROVIDER_ERROR,
+            'safehaven',
+            'identity.initiate',
+          );
+        }
+
         identityId = record._id;
       }
     } catch (error) {
@@ -370,9 +388,9 @@ export class RegistrationService {
         : idSafehavenId,
       safehaven_identity_id: idSafehavenId,
       roles: [UserRole.USER],
-      tier: 0,
-      kyc_level: '0',
-      is_verified: bypassEnabled, // Mark verified if bypassed
+      tier: 1, // Start at Tier 1 since registration requires BVN/NIN verification
+      kyc_level: '1',
+      is_verified: true, // They've passed SafeHaven identity verification
       is_email_verified: true,
       last_login: new Date(),
       total_cards_count: 0,
@@ -497,6 +515,19 @@ export class RegistrationService {
   }
 
   /**
+   * Normalise a Nigerian phone number to E.164 format (+234XXXXXXXXXX).
+   * SafeHaven's sub-account creation endpoint requires E.164.
+   * Handles: "0812345678", "8012345678", "2348012345678", "+2348012345678".
+   */
+  private toE164(phone: string): string {
+    if (!phone) return phone;
+    if (phone.startsWith('+')) return phone;          // already E.164
+    if (phone.startsWith('234')) return '+' + phone;  // missing leading +
+    if (phone.startsWith('0')) return '+234' + phone.substring(1); // local 0XX
+    return '+234' + phone;                            // bare digits
+  }
+
+  /**
    * Parse a Nigerian phone number into its country-code and local parts.
    * Assumes +234 prefix if the number doesn't start with '+'.
    */
@@ -540,7 +571,7 @@ export class RegistrationService {
     } = params;
 
     const response = await this.safeHavenService.accounts().createSubAccount({
-      phoneNumber: phone,
+      phoneNumber: this.toE164(phone),
       emailAddress: email,
       externalReference: reference,
       identityId,
@@ -564,8 +595,10 @@ export class RegistrationService {
       reference,
       provider: 'safeheaven',
       account_number: response.accountNumber,
+      number: response.accountNumber, // Populate legacy field for index compatibility
       name: response.accountName ?? '',
-      bank: 'Safeheaven MFB',
+      bank: 'Safe Haven MFB',
+      safehaven_id: response._id ?? null,
     });
 
     this.logger.log(`SafeHaven sub-account created for user ${userId}`);

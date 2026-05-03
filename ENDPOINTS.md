@@ -19,8 +19,25 @@ Check the status of the API.
     ```json
     {
       "status": "success",
-      "message": "BridgePay API is running",
-      "timestamp": "2026-04-20T11:30:00.000Z"
+      "message": "BridgePay API Service is healthy",
+      "data": {
+        "status": "success",
+        "message": "BridgePay API is running",
+        "timestamp": "2026-04-20T11:30:00.000Z",
+        "_links": {
+          "self": { "href": "http://api.bridgepay.com.ng/", "method": "GET" },
+          "registration": {
+            "href": "http://api.bridgepay.com.ng/api/v1/auth/register",
+            "method": "POST",
+            "title": "Initiate Registration"
+          },
+          "login": {
+            "href": "http://api.bridgepay.com.ng/api/v1/auth/login/check",
+            "method": "POST",
+            "title": "Login"
+          }
+        }
+      }
     }
     ```
 
@@ -51,9 +68,9 @@ Check if an email or mobile number exists in the database.
       "data": {
         "exists": true,
         "_links": {
-          "self": { "href": "/auth/login/check", "method": "POST" },
+          "self": { "href": "/api/v1/auth/login/check", "method": "POST" },
           "next": {
-            "href": "/auth/login/authenticate",
+            "href": "/api/v1/auth/login/authenticate",
             "method": "POST",
             "title": "Authenticate (Password)"
           }
@@ -85,9 +102,9 @@ Verify password and trigger an OTP send to the registered email.
       "message": "Account authenticated — Verification code sent to your email",
       "data": null,
       "_links": {
-        "self": { "href": "/auth/login/authenticate", "method": "POST" },
+        "self": { "href": "/api/v1/auth/login/authenticate", "method": "POST" },
         "next": {
-          "href": "/auth/login/otp-verify",
+          "href": "/api/v1/auth/login/otp-verify",
           "method": "POST",
           "title": "Verify OTP"
         }
@@ -120,8 +137,8 @@ Submit the 6-digit OTP to complete login and receive a JWT.
         "accessToken": "ey...",
         "user": { ... },
         "_links": {
-          "self": { "href": "/auth/login/otp-verify", "method": "POST" },
-          "dashboard": { "href": "/users/dashboard", "method": "GET", "title": "User Dashboard" }
+          "self": { "href": "/api/v1/auth/login/otp-verify", "method": "POST" },
+          "dashboard": { "href": "/api/v1/users/dashboard", "method": "GET", "title": "User Dashboard" }
         }
       }
     }
@@ -154,9 +171,9 @@ Submit an email address to start registration. A 6-digit OTP is sent to that add
       "message": "Registration initiated. OTP sent to your email address.",
       "data": null,
       "_links": {
-        "self": { "href": "/auth/register", "method": "POST" },
+        "self": { "href": "/api/v1/auth/register", "method": "POST" },
         "next": {
-          "href": "/auth/register/verify-email",
+          "href": "/api/v1/auth/register/verify-email",
           "method": "POST",
           "title": "Verify Email OTP"
         }
@@ -188,9 +205,12 @@ Submit the OTP received by email. On success, a `sessionToken` is returned.
       "data": {
         "sessionToken": "ey...",
         "_links": {
-          "self": { "href": "/auth/register/verify-email", "method": "POST" },
+          "self": {
+            "href": "/api/v1/auth/register/verify-email",
+            "method": "POST"
+          },
           "next": {
-            "href": "/auth/register/identity",
+            "href": "/api/v1/auth/register/identity",
             "method": "POST",
             "title": "Submit Identity (BVN/NIN)"
           }
@@ -286,7 +306,10 @@ Returns the name and date of birth confirmed by SafeHaven for review.
         "dob": "1990-01-01"
       },
       "_links": {
-        "self": { "href": "/auth/register/identity/preview", "method": "GET" }
+        "self": {
+          "href": "/api/v1/auth/register/identity/preview",
+          "method": "GET"
+        }
       }
     }
     ```
@@ -316,7 +339,7 @@ Set a password to finalise account creation.
         "user": { ... },
         "account": { ... },
         "_links": {
-          "self": { "href": "/auth/register/complete", "method": "POST" },
+          "self": { "href": "/api/v1/auth/register/complete", "method": "POST" },
           "dashboard": { "href": "/users/dashboard", "method": "GET", "title": "User Dashboard" }
         }
       }
@@ -325,7 +348,40 @@ Set a password to finalise account creation.
 
 ---
 
-## 📊 User Dashboard
+## 📊 User Dashboard & Profile
+
+### Get Full Profile
+Retrieve all personal and account information for the settings page.
+
+- **URL**: `/users/profile`
+- **Method**: `GET`
+- **Auth Required**: Yes (JWT)
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "Request successful",
+      "data": {
+        "id": "ULID",
+        "email": "user@example.com",
+        "username": "mralabi",
+        "firstname": "Abdulhafeez",
+        "middlename": "Opeyemi",
+        "lastname": "Alabi",
+        "fullname": "ABDULHAFEEZ OPEYEMI ALABI",
+        "phone": "+2348063461111",
+        "address": { ... },
+        "gender": "MALE",
+        "employment_status": "EMPLOYED",
+        "tier": 1,
+        "is_verified": true,
+        "kyc_level": "1",
+        "created_at": "..."
+      }
+    }
+    ```
 
 ### Get Dashboard Data
 
@@ -342,12 +398,24 @@ Retrieve core account metadata and Naira balance.
       "status": "success",
       "message": "Request successful",
       "data": {
-        "user": { ... },
-        "wallet": { ... },
-        "balance": "NGN 5000.00",
+        "user": {
+          "firstname": "John",
+          "lastname": "Doe"
+        },
+        "naira_balance": 5000.50,
+        "usd_equivalent": 3.33,
+        "lock_balance": 0,
+        "account": {
+          "account_number": "0123456789",
+          "account_name": "JOHN DOE",
+          "bank_name": "SafeHaven",
+          "status": "Active",
+          "can_debit": true,
+          "can_credit": true
+        },
         "_links": {
-          "self": { "href": "/users/dashboard", "method": "GET" },
-          "recent-transactions": { "href": "/users/recent-transactions", "method": "GET", "title": "Recent Transactions" }
+          "self": { "href": "/api/v1/users/dashboard", "method": "GET" },
+          "recent-transactions": { "href": "/api/v1/users/recent-transactions", "method": "GET", "title": "Recent Transactions" }
         }
       }
     }
@@ -355,7 +423,7 @@ Retrieve core account metadata and Naira balance.
 
 ### Get Recent Transactions
 
-Retrieve a paginated list of the last 10 transactions.
+Retrieve exactly the 10 most recent transactions. This endpoint is optimized for the dashboard and does not support pagination or filtering.
 
 - **URL**: `/users/recent-transactions`
 - **Method**: `GET`
@@ -367,14 +435,71 @@ Retrieve a paginated list of the last 10 transactions.
     {
       "status": "success",
       "message": "Request successful",
-      "data": {
-        "docs": [ ... ],
-        "total": 10,
-        "page": 1,
-        "_links": {
-          "self": { "href": "/users/recent-transactions", "method": "GET" },
-          "dashboard": { "href": "/users/dashboard", "method": "GET", "title": "User Dashboard" }
+      "data": [
+        {
+          "_id": "...",
+          "amount": 500000,
+          "currency_code": "NGN",
+          "type": "bank-transfer",
+          "status": "completed",
+          "created_at": "2024-04-26T10:00:00Z"
         }
+      ],
+      "_links": {
+        "self": {
+          "href": "/api/v1/users/recent-transactions",
+          "method": "GET"
+        },
+        "dashboard": {
+          "href": "/api/v1/users/dashboard",
+          "method": "GET",
+          "title": "User Dashboard"
+        },
+        "all-transactions": {
+          "href": "/api/v1/users/transactions",
+          "method": "GET",
+          "title": "Full Transaction History"
+        }
+      }
+    }
+    ```
+
+### Get All Transactions (Filtered)
+
+Retrieve a paginated list of all transactions with support for various filters.
+
+- **URL**: `/users/transactions`
+- **Method**: `GET`
+- **Auth Required**: Yes (JWT)
+- **Query Parameters**:
+  - `page`: Page number (default: 1)
+  - `limit`: Items per page (default: 20)
+  - `type`: Filter by transaction type (`bank-transfer`, `book-transfer`, etc.)
+  - `from`: Start date (YYYY-MM-DD or ISO string)
+  - `to`: End date (YYYY-MM-DD or ISO string)
+  - `currency`: Currency code (e.g., `NGN`)
+  - `status`: Transaction status (`completed`, `pending`, `failed`)
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "Request successful",
+      "data": {
+        "transactions": [ ... ],
+        "meta": {
+          "totalDocs": 45,
+          "limit": 20,
+          "totalPages": 3,
+          "page": 1,
+          "hasNextPage": true,
+          "nextPage": 2
+        }
+      },
+      "_links": {
+        "self": { "href": "/api/v1/users/transactions", "method": "GET" },
+        "recent-transactions": { "href": "/api/v1/users/recent-transactions", "method": "GET", "title": "Recent Transactions" }
       }
     }
     ```
@@ -406,9 +531,36 @@ Set a unique username for identifying your account in the system (e.g., for tran
       "data": {
         "id": "ULID",
         "email": "user@example.com",
-        "username": "olatilewa123",
-        ...
+        "username": "olatilewa123"
       }
+    }
+    ```
+
+### Set/Update Address
+Update your residential address details. This is required for upgrading to KYC Tier 2.
+
+- **URL**: `/users/address`
+- **Method**: `PATCH`
+- **Auth Required**: Yes (JWT)
+- **Request Body**:
+  ```json
+  {
+    "street": "9, Gafaru Banire street",
+    "city": "Egbeda",
+    "lga": "Alimosho",
+    "state": "Lagos",
+    "country": "Nigeria",
+    "postal_code": "100001"
+  }
+  ```
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "Address updated successfully",
+      "data": { ... }
     }
     ```
 
@@ -473,14 +625,14 @@ Reset your password using the OTP received via email.
       "message": "Password has been reset successfully",
       "data": {
         "_links": {
-          "self": { "href": "/auth/password/reset", "method": "POST" },
+          "self": { "href": "/api/v1/auth/password/reset", "method": "POST" },
           "retry": {
-            "href": "/auth/password/forgot",
+            "href": "/api/v1/auth/password/forgot",
             "method": "POST",
             "title": "Resend OTP"
           },
           "login": {
-            "href": "/auth/login/check",
+            "href": "/api/v1/auth/login/check",
             "method": "POST",
             "title": "Login"
           }
@@ -512,9 +664,9 @@ Change your password while logged in by providing the old password.
       "message": "Password changed successfully",
       "data": {
         "_links": {
-          "self": { "href": "/auth/password/change", "method": "PATCH" },
+          "self": { "href": "/api/v1/auth/password/change", "method": "PATCH" },
           "profile": {
-            "href": "/users/dashboard",
+            "href": "/api/v1/users/dashboard",
             "method": "GET",
             "title": "User Dashboard"
           }
@@ -549,9 +701,9 @@ Set a 4-digit transaction PIN for securing transfers and other actions.
       "message": "Transaction PIN created successfully",
       "data": {
         "_links": {
-          "self": { "href": "/users/pin", "method": "POST" },
+          "self": { "href": "/api/v1/users/pin", "method": "POST" },
           "dashboard": {
-            "href": "/users/dashboard",
+            "href": "/api/v1/users/dashboard",
             "method": "GET",
             "title": "User Dashboard"
           }
@@ -583,9 +735,9 @@ Update your 4-digit transaction PIN by providing the old one.
       "message": "Transaction PIN updated successfully",
       "data": {
         "_links": {
-          "self": { "href": "/users/pin/change", "method": "PATCH" },
+          "self": { "href": "/api/v1/users/pin/change", "method": "PATCH" },
           "forgot-pin": {
-            "href": "/users/pin/forgot",
+            "href": "/api/v1/users/pin/forgot",
             "method": "POST",
             "title": "Reset Forgotten PIN"
           }
@@ -610,9 +762,9 @@ Request a recovery OTP sent to your registered email for PIN reset.
       "message": "A recovery OTP has been sent to your email for PIN reset",
       "data": {
         "_links": {
-          "self": { "href": "/users/pin/forgot", "method": "POST" },
+          "self": { "href": "/api/v1/users/pin/forgot", "method": "POST" },
           "next": {
-            "href": "/users/pin/reset",
+            "href": "/api/v1/users/pin/reset",
             "method": "POST",
             "title": "Complete PIN Reset"
           }
@@ -644,14 +796,14 @@ Reset your transaction PIN using the recovery OTP received via email.
       "message": "Transaction PIN has been reset successfully",
       "data": {
         "_links": {
-          "self": { "href": "/users/pin/reset", "method": "POST" },
+          "self": { "href": "/api/v1/users/pin/reset", "method": "POST" },
           "retry": {
-            "href": "/users/pin/forgot",
+            "href": "/api/v1/users/pin/forgot",
             "method": "POST",
             "title": "Resend PIN Recovery OTP"
           },
           "dashboard": {
-            "href": "/users/dashboard",
+            "href": "/api/v1/users/dashboard",
             "method": "GET",
             "title": "User Dashboard"
           }
@@ -662,13 +814,37 @@ Reset your transaction PIN using the recovery OTP received via email.
 
 ---
 
-## 💸 Transfers (Book-to-Book)
+## 💸 Transfers (Internal & External)
 
-Internal wallet-to-wallet transfers between BridgePay users. Uses a 3-step flow with idempotency.
+BridgePay supports both internal wallet-to-wallet transfers and external banking transfers (NIP).
+
+### Step 0: Get Banks
+
+Retrieve a list of supported Nigerian banks for external transfers.
+
+- **URL**: `/transfers/banks`
+- **Method**: `GET`
+- **Auth Required**: Yes (JWT)
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "Banks retrieved successfully",
+      "data": [
+        { "code": "000013", "name": "Access Bank", "bankCode": "000013" },
+        { "code": "000014", "name": "GTBank", "bankCode": "000014" }
+      ],
+      "_links": {
+        "self": { "href": "/api/v1/transfers/banks", "method": "GET" }
+      }
+    }
+    ```
 
 ### Step 1: Resolve Recipient
 
-Look up a user by email, username, or account number to confirm their identity before sending money.
+Look up a recipient. For internal transfers, use use email/username. For external transfers, provide a `bank_code`.
 
 - **URL**: `/transfers/resolve`
 - **Method**: `POST`
@@ -676,10 +852,11 @@ Look up a user by email, username, or account number to confirm their identity b
 - **Request Body**:
   ```json
   {
-    "identifier": "john@example.com"
+    "identifier": "0123456789",
+    "bank_code": "000013"
   }
   ```
-  > `identifier` can be an email, username (with or without `@`), or 10-digit account number.
+  > Omit `bank_code` for internal (BridgePay) transfers.
 - **Success Response**:
   - **Code**: 200 OK
   - **Content**:
@@ -688,17 +865,18 @@ Look up a user by email, username, or account number to confirm their identity b
       "status": "success",
       "message": "Recipient resolved successfully",
       "data": {
-        "user_id": "01HXYZ...",
-        "name": "John Doe",
-        "username": "@johndoe",
-        "account_number": "1234567890",
-        "bank_name": "BridgePay"
+        "user_id": null,
+        "name": "JOHN DOE",
+        "account_number": "0123456789",
+        "bank_name": "External Bank",
+        "bank_code": "000013",
+        "session_id": "ABC-123-XYZ"
       },
       "_links": {
         "initiate": {
-          "href": "/transfers/initiate",
+          "href": "/api/v1/transfers/initiate",
           "method": "POST",
-          "title": "Initiate a Book Transfer"
+          "title": "Initiate Transfer"
         }
       }
     }
@@ -706,7 +884,7 @@ Look up a user by email, username, or account number to confirm their identity b
 
 ### Step 2: Initiate Transfer
 
-Create a pending transfer. Validates balance and blocks self-transfers. The client must provide an `idempotency_key` to enable safe retries.
+Create a pending transfer. For external transfers, include the `bank_code` and `session_id` returned from Step 1.
 
 - **URL**: `/transfers/initiate`
 - **Method**: `POST`
@@ -715,13 +893,13 @@ Create a pending transfer. Validates balance and blocks self-transfers. The clie
 - **Request Body**:
   ```json
   {
-    "identifier": "john@example.com",
+    "identifier": "0123456789",
+    "bank_code": "000013",
+    "session_id": "ABC-123-XYZ",
     "amount": 500,
-    "remark": "Lunch money"
+    "remark": "Support"
   }
   ```
-  > `amount` is in **Naira** (converted to kobo internally). `remark` is optional.
-  > `X-Idempotency-Key` header is **mandatory** for this endpoint.
 - **Success Response**:
   - **Code**: 201 Created
   - **Content**:
@@ -730,38 +908,26 @@ Create a pending transfer. Validates balance and blocks self-transfers. The clie
       "status": "success",
       "message": "Transfer initiated successfully",
       "data": {
-        "_id": "6626f1c1e4b0a1234abcd567",
-        "user_id": "01HABC...",
-        "amount": 50000,
-        "currency_code": "NGN",
+        "_id": "6626f1c1e4...",
         "reference": "BPT-01HXYZ...",
-        "type": "book-transfer",
-        "mode": "DEBIT",
+        "type": "bank-transfer",
         "status": "Pending",
-        "idempotency_key": "62d342d1-f859-4e6b-863b-b2d63b50a178",
-        "recipient_id": "01HXYZ...",
-        "meta": {
-          "recipient_name": "John Doe",
-          "recipient_username": "@johndoe",
-          "amount_naira": 500
-        }
-      },
-      "_links": {
-        "confirm": {
-          "href": "/transfers/confirm?transaction_id=6626f1c1e4b0a1234abcd567",
-          "method": "POST",
-          "title": "Confirm Transfer with PIN"
+        "_links": {
+          "confirm": {
+            "href": "/api/v1/transfers/confirm?transaction_id=6626f1c1e4...",
+            "method": "POST",
+            "title": "Confirm Transfer with PIN"
+          }
         }
       }
     }
     ```
-- **Idempotency**: Repeating with the same `X-Idempotency-Key` header returns the existing transaction (200) without creating a duplicate. Retrying with the same key but different body data returns a `400 Bad Request`.
 
 ### Step 3: Confirm Transfer
 
-Authorize a pending transfer with your transaction PIN. Performs an atomic balance swap.
+Finalize the transfer with your transaction PIN.
 
-- **URL**: `/transfers/confirm?transaction_id=6626f1c1e4b0a1234abcd567`
+- **URL**: `/transfers/confirm?transaction_id=6626f1c1e4...`
 - **Method**: `POST`
 - **Auth Required**: Yes (JWT)
 - **Request Body**:
@@ -770,7 +936,6 @@ Authorize a pending transfer with your transaction PIN. Performs an atomic balan
     "pin": "1234"
   }
   ```
-  > `transaction_id` must be passed as a **query parameter**.
 - **Success Response**:
   - **Code**: 200 OK
   - **Content**:
@@ -779,31 +944,206 @@ Authorize a pending transfer with your transaction PIN. Performs an atomic balan
       "status": "success",
       "message": "Transfer completed successfully",
       "data": {
-        "_id": "6626f1c1e4b0a1234abcd567",
+        "_id": "6626f1c1e4...",
         "status": "Completed",
-        "balance": 450000,
-        "...": "..."
-      },
-      "_links": {
-        "recent-transactions": {
-          "href": "/users/recent-transactions",
-          "method": "GET",
-          "title": "View Recent Transactions"
-        },
-        "dashboard": {
-          "href": "/users/dashboard",
-          "method": "GET",
-          "title": "Go to Dashboard"
-        },
-        "new-transfer": {
-          "href": "/transfers/resolve",
-          "method": "POST",
-          "title": "Start a New Transfer"
-        }
+        "balance": 450000
       }
     }
     ```
 - **Idempotency**: Re-confirming an already-completed transfer returns the completed transaction (200) without double-debiting.
+
+---
+
+## 🛡️ KYC & Compliance
+
+### Get Account Tiers
+Retrieve all available account tiers and their respective limits.
+
+- **URL**: `/kyc/tiers`
+- **Method**: `GET`
+- **Auth Required**: Yes (JWT)
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "Account tiers retrieved successfully",
+      "data": [
+        {
+          "level": 1,
+          "name": "Tier 1",
+          "limits": { "daily_limit": 50000000, "max_balance": 50000000 }
+        },
+        ...
+      ]
+    }
+    ```
+
+### Get KYC Status
+Retrieve current user's KYC status and history of submitted documents.
+
+- **URL**: `/kyc/status`
+- **Method**: `GET`
+- **Auth Required**: Yes (JWT)
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "KYC status retrieved successfully",
+      "data": {
+        "documents": [
+           { "type": "ID_CARD", "status": "APPROVED", "verified_at": "..." }
+        ]
+      }
+    }
+    ```
+
+### Get Tiers & Limits
+Retrieve all available account tiers and their associated limits. Returns the authenticated user's current tier for context.
+
+- **URL**: `/kyc/tiers`
+- **Method**: `GET`
+- **Auth Required**: Yes (JWT)
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "Tiers retrieved successfully",
+      "data": {
+        "tiers": [
+          {
+            "level": 1,
+            "name": "Tier 1",
+            "limits": {
+              "daily_limit": 5000000,
+              "max_balance": 30000000,
+              "card_single_limit_usd": 10000,
+              "card_balance_limit_usd": 100000
+            },
+            "required_documents": ["BVN", "PHONE_NUMBER", "DOB", "HOME_ADDRESS"]
+          }
+        ],
+        "current_tier": 1
+      }
+    }
+    ```
+
+### Submit Document
+Submit a document for KYC verification.
+
+- **URL**: `/kyc/documents`
+- **Method**: `POST`
+- **Auth Required**: Yes (JWT)
+- **Request Body**:
+  ```json
+  {
+    "type": "ID_CARD",
+    "document_number": "A12345678",
+    "file_url": "https://s3.aws.com/bucket/doc.jpg"
+  }
+  ```
+- **Success Response**:
+  - **Code**: 201 Created
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "Document submitted successfully",
+      "data": { ... }
+    }
+    ```
+
+---
+
+## 🛠️ Admin KYC
+
+### List Pending Documents
+Retrieve all documents awaiting admin review.
+
+- **URL**: `/admin/kyc/pending`
+- **Method**: `GET`
+- **Auth Required**: Yes (JWT + ADMIN Role)
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "Pending documents retrieved successfully",
+      "data": [ ... ]
+    }
+    ```
+
+### Review Document
+Approve or reject a submitted document.
+
+- **URL**: `/admin/kyc/documents/:id/review`
+- **Method**: `PATCH`
+- **Auth Required**: Yes (JWT + ADMIN Role)
+- **Request Body**:
+  ```json
+  {
+    "status": "APPROVED",
+    "admin_notes": "Valid international passport"
+  }
+  ```
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "Document review processed successfully",
+      "data": { ... }
+    }
+    ```
+
+---
+
+## 🛠️ Admin Tier Management
+
+### List All Tiers
+Retrieve full configurations for all tiers.
+
+- **URL**: `/admin/kyc/tiers`
+- **Method**: `GET`
+- **Auth Required**: Yes (JWT + ADMIN Role)
+
+### Update Tier
+Update the limits or requirements for a specific tier.
+
+- **URL**: `/admin/kyc/tiers/:level`
+- **Method**: `PATCH`
+- **Auth Required**: Yes (JWT + ADMIN Role)
+- **Request Body**:
+  ```json
+  {
+    "limits": {
+      "daily_limit": 6000000,
+      "max_balance": 40000000
+    }
+  }
+  ```
+
+---
+
+## 🪝 Webhooks
+
+### SafeHaven Webhook
+Receive events from SafeHaven regarding account credits, debits, and virtual account transfers. This endpoint is public but protected by provider-specific validation in the service layer.
+
+- **URL**: `/webhooks/safehaven`
+- **Method**: `POST`
+- **Auth Required**: No (Public)
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**: `null`
+- **Description**: Handles `account.credit`, `account.debit`, and `virtualAccount.transfer` events. Credits/debits the internal wallet ledger and updates transaction records.
 
 ---
 
