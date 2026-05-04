@@ -4,6 +4,8 @@ import { Model } from 'mongoose';
 import { KYCDocument, VerificationStatus, KYCDocumentType } from '../schemas/kyc-document.schema';
 import { User, UserDocument } from '../../../users/schemas/user.schema';
 import { TierLevel } from '../schemas/tier.schema';
+import { NotificationService } from '../../../notifications/notification.service';
+import { NotificationActivityType } from '../../../notifications/schemas/notification.schema';
 
 @Injectable()
 export class KYCService {
@@ -12,6 +14,7 @@ export class KYCService {
   constructor(
     @InjectModel(KYCDocument.name) private readonly documentModel: Model<KYCDocument>,
     @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
+    private readonly notificationService: NotificationService,
   ) {}
 
   async submitDocument(
@@ -88,6 +91,8 @@ export class KYCService {
 
     // Address verification (prerequisite for Tier 2)
     const user = await this.userModel.findOne({ id: userId });
+    const oldTier = user?.tier;
+
     const hasPopulatedAddress = 
       user?.address?.street && 
       user?.address?.city && 
@@ -98,19 +103,43 @@ export class KYCService {
       newTier = TierLevel.TIER_2;
     }
 
-    await this.userModel.findOneAndUpdate(
-      { id: userId },
-      { tier: newTier, kyc_level: String(newTier) }
-    );
+    if (oldTier !== newTier) {
+      await this.userModel.findOneAndUpdate(
+        { id: userId },
+        { tier: newTier, kyc_level: String(newTier) }
+      );
 
-    this.logger.log(`User ${userId} tier evaluated to Level ${newTier}`);
+      await this.notificationService.enqueueNotification({
+        receiver_id: userId,
+        activity_type: NotificationActivityType.KYC,
+        title: 'KYC Tier Upgraded',
+        message: `Congratulations! Your account has been upgraded to Tier ${newTier}. You now have higher transaction limits.`,
+        metadata: { oldTier, newTier },
+      });
+
+      this.logger.log(`User ${userId} tier upgraded from ${oldTier} to Level ${newTier}`);
+    } else {
+      this.logger.log(`User ${userId} tier remains at Level ${newTier}`);
+    }
   }
 
   async setTier(userId: string, level: TierLevel) {
-    return this.userModel.findOneAndUpdate(
+    const user = await this.userModel.findOneAndUpdate(
       { id: userId },
       { tier: level, kyc_level: String(level) },
       { new: true }
     );
+
+    if (user) {
+      await this.notificationService.enqueueNotification({
+        receiver_id: userId,
+        activity_type: NotificationActivityType.KYC,
+        title: 'KYC Tier Updated',
+        message: `Your account KYC tier has been manually updated to Tier ${level}.`,
+        metadata: { newTier: level },
+      });
+    }
+
+    return user;
   }
 }

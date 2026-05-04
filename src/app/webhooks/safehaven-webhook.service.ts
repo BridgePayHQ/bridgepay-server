@@ -11,6 +11,8 @@ import {
   TransactionMode,
 } from '../transactions/schemas/transaction.schema';
 import { TransactionStatus } from '@common/schemas/status.schema';
+import { NotificationService } from '../notifications/notification.service';
+import { NotificationActivityType } from '../notifications/schemas/notification.schema';
 
 // ─── Payload types (mirrors the actual SafeHaven webhook schema) ──────────────
 
@@ -70,6 +72,7 @@ export class SafeHavenWebhookService {
     private readonly walletModel: Model<WalletDocument>,
     @InjectModel(Transaction.name)
     private readonly transactionModel: Model<TransactionDocument>,
+    private readonly notificationService: NotificationService,
   ) {}
 
   async handleWebhook(payload: SafeHavenWebhookPayload): Promise<void> {
@@ -193,7 +196,7 @@ export class SafeHavenWebhookService {
     // ── Record the inbound transaction ────────────────────────────────────────
     const txReference = data.paymentReference ?? data.sessionId ?? `SH-${ulid()}`;
 
-    await this.transactionModel.create({
+    const tx = await this.transactionModel.create({
       user_id: account.user_id,
       amount: amountInKobo,
       fee: Math.round((data.fees ?? 0) * 100),
@@ -216,6 +219,15 @@ export class SafeHavenWebhookService {
         fees_naira: data.fees ?? 0,
         event_type: eventType ?? type ?? null,
       },
+    });
+
+    await this.notificationService.enqueueNotification({
+      receiver_id: String(account.user_id),
+      activity_type: NotificationActivityType.ACCOUNT,
+      title: 'Wallet Credited',
+      message: `Your wallet has been credited with ₦${data.amount} via inbound transfer.`,
+      reference_id: tx._id.toString(),
+      reference_type: 'transaction',
     });
 
     this.logger.log(

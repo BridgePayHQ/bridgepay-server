@@ -10,6 +10,7 @@ import { AdminTierController } from './controllers/admin-tier.controller';
 import { User, UserSchema } from '../../users/schemas/user.schema';
 
 import { UsersModule } from '../../users/users.module';
+import { NotificationsModule } from '../../notifications/notifications.module';
 
 @Module({
   imports: [
@@ -19,6 +20,7 @@ import { UsersModule } from '../../users/users.module';
       { name: User.name, schema: UserSchema },
     ]),
     UsersModule,
+    NotificationsModule,
   ],
   controllers: [KYCController, AdminKYCController, AdminTierController],
   providers: [TierService, KYCService],

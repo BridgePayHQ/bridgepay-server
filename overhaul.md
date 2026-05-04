@@ -154,10 +154,27 @@ All templates copied into `src/templates/email/`. Three payment templates (`paym
 | `mail/listeners/mail.listener.ts`       | ✅     | `MailEventListener` — `@OnEvent` handlers for single and bulk sends; bulk uses batching + `Promise.allSettled`                                                |
 | `mail/mail.service.ts`                  | ✅     | Uses `ResendMailProvider` directly (no primary/fallback switching); `sendMail` (awaitable), `emitMail` + `emitBulkMail` (fire-and-forget via `EventEmitter2`) |
 | `mail/mail.module.ts`                   | ✅     | `@Global()` module — registers `MailService` + `MailEventListener`; `MailService` available everywhere without re-importing                                   |
+| `notifications/notification.service.ts`| ✅     | `@Global()` module — BullMQ + Socket.io based reliable notification system.                                                                                   |
 
 ---
 
-### 1.7 `main.ts` & `app.module.ts` — App Bootstrap ✅
+### 1.7 `notifications/` — Real-time Notifications ✅
+
+> **Source:** New module (BullMQ + Socket.io)
+
+Reliable background processing of user notifications with real-time delivery via WebSockets.
+
+| File                       | Status | Notes                                                                                       |
+| -------------------------- | ------ | ------------------------------------------------------------------------------------------- |
+| `notification.schema.ts`   | ✅     | MongoDB storage for notification history and metadata.                                      |
+| `notification.service.ts`  | ✅     | High-level API for enqueuing notifications to the BullMQ queue.                             |
+| `notification.processor.ts`| ✅     | BullMQ worker that persists notifications and triggers real-time delivery.                  |
+| `notification.gateway.ts`  | ✅     | Socket.io gateway for real-time delivery to authenticated user rooms (`user:userId`).       |
+| `notification.controller.ts`| ✅    | REST API for retrieving historical notifications.                                           |
+
+---
+
+### 1.8 `main.ts` & `app.module.ts` — App Bootstrap ✅
 
 > **Source:** `src/main.ts`, `src/app/app.module.ts`, `src/app/app.controller.ts`, `src/cli.ts`
 
@@ -627,9 +644,9 @@ User-facing transaction history is implemented within the `UsersController` to m
 | Phase      | Modules                                                                              | Endpoints          | Priority    |
 | ---------- | ------------------------------------------------------------------------------------ | ------------------ | ----------- |
 | ⚪ Phase 0 | Coding standards, utility foundations, pagination strategy                           | —                  | ✅ **DONE** |
-| 🔴 Phase 1 | Foundation (common, config, database, templates, modules)                            | 0 (internal)       | ✅ **DONE** |
+| 🔴 Phase 1 | Foundation (common, config, database, templates, notifications, modules)             | 1 (notifications)  | ✅ **DONE** |
 | 🟠 Phase 2 | Auth, Users, Wallets                                                                 | ~22                | ✅ **DONE** |
 | 🟡 Phase 3 | Transactions, Transfer, Webhooks, Tiers (Internal)                                   | ~15                | ✅ **DONE** |
 | 🟢 Phase 4 | KYC, Admin KYC, SafeHaven, Config, Storage, Health, Providers                        | ~46                | **IN PROGRESS** |
 | 🔵 Phase 5 | Audit, Activity, Analytics, Payment Assistants                                       | ~23                | **LOW**     |
-| **Total**  | **25 controllers, 40 services**                                                      | **~134 endpoints** |             |
+| **Total**  | **26 controllers, 41 services**                                                      | **~135 endpoints** |             |

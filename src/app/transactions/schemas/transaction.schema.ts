@@ -1,6 +1,7 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document } from 'mongoose';
 import mongoosePaginate from 'mongoose-paginate-v2';
+import { TransactionStatus } from '@common/schemas/status.schema';
 
 export enum TransactionType {
   CHARGE = 'charge',
@@ -41,13 +42,13 @@ export class Transaction {
   reference: string;
 
   @Prop({ required: true, type: String, enum: TransactionType })
-  type: string;
+  type: TransactionType;
 
   @Prop({ required: true, type: String, enum: TransactionMode })
-  mode: string;
+  mode: TransactionMode;
 
-  @Prop({ required: true, type: String })
-  status: string;
+  @Prop({ required: true, type: String, enum: TransactionStatus })
+  status: TransactionStatus;
 
   @Prop({ required: false, type: String })
   transaction_status?: string;

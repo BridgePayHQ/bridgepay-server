@@ -11,6 +11,7 @@ import {
 } from '../transactions/schemas/transaction.schema';
 import { UsersModule } from '../users/users.module';
 import { SafeHavenModule } from '../../common/http/safehaven/safehaven.module';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
   imports: [
@@ -22,6 +23,7 @@ import { SafeHavenModule } from '../../common/http/safehaven/safehaven.module';
     ]),
     UsersModule,
     SafeHavenModule,
+    NotificationsModule,
   ],
   controllers: [TransfersController],
   providers: [TransfersService],

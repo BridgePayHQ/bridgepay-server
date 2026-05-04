@@ -1147,5 +1147,82 @@ Receive events from SafeHaven regarding account credits, debits, and virtual acc
 
 ---
 
+---
+
+## 🔔 Notifications
+
+### Get Notification History
+
+Retrieve a paginated list of all notifications for the authenticated user.
+
+- **URL**: `/notifications`
+- **Method**: `GET`
+- **Auth Required**: Yes (JWT)
+- **Query Parameters**:
+  - `page`: Page number (default: 1)
+  - `limit`: Items per page (default: 20)
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "Notifications retrieved successfully",
+      "data": {
+        "docs": [
+          {
+            "_id": "6634a...",
+            "receiver_id": "...",
+            "activity_type": "transfer_success",
+            "title": "Transfer Successful",
+            "message": "Your transfer of 5000.00 NGN was successful.",
+            "is_read": false,
+            "createdAt": "2024-05-03T10:00:00.000Z",
+            "metadata": {
+              "amount": 5000,
+              "currency": "NGN",
+              "reference": "BP-..."
+            }
+          }
+        ],
+        "totalDocs": 1,
+        "limit": 20,
+        "totalPages": 1,
+        "page": 1,
+        "hasNextPage": false,
+        "prevPage": null,
+        "nextPage": null
+      },
+      "_links": {
+        "self": { "href": "/api/v1/notifications?page=1&limit=20", "method": "GET" }
+      }
+    }
+    ```
+
+### WebSocket: Real-time Notifications
+
+The server emits real-time notifications to connected clients via the `/notifications` namespace.
+
+- **Event Name**: `notification`
+- **Room**: `user:{userId}` (Automatically joined upon connection)
+- **Payload**:
+  ```json
+  {
+    "id": "6634a...",
+    "activity_type": "transfer_success",
+    "title": "Transfer Successful",
+    "message": "Your transfer of 5000.00 NGN was successful.",
+    "createdAt": "2024-05-03T10:00:00.000Z",
+    "is_read": false,
+    "metadata": {
+      "amount": 5000,
+      "currency": "NGN",
+      "reference": "BP-..."
+    }
+  }
+  ```
+
+---
+
 > [!NOTE]
 > In the Swagger documentation, **Registration** and **Login** are now split into separate categories for better clarity. Usernames and PIN management are under the **Users** tag. **Book-to-book transfers** are under the **Transfers** tag.
