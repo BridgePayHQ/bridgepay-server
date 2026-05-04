@@ -8,6 +8,7 @@ import { RedisModule } from './common/redis/redis.module';
 import { MailModule } from './app/modules/mail/mail.module';
 import { AuthModule } from './app/auth/auth.module';
 import { UsersModule } from './app/users/users.module';
+import { AdminModule } from './app/admin/admin.module';
 import { TransfersModule } from './app/transfers/transfers.module';
 import { WebhooksModule } from './app/webhooks/webhooks.module';
 import { KYCModule } from './app/master/kyc/kyc.module';
@@ -87,6 +88,7 @@ import { AppController } from './app.controller';
     // ── Phase 2 ──────────────────────────────────────────────────────────────
     AuthModule,
     UsersModule,
+    AdminModule,
 
     // ── Phase 3 ──────────────────────────────────────────────────────────────
     TransfersModule,

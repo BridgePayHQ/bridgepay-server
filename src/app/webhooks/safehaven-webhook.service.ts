@@ -223,7 +223,7 @@ export class SafeHavenWebhookService {
 
     await this.notificationService.enqueueNotification({
       receiver_id: String(account.user_id),
-      activity_type: NotificationActivityType.ACCOUNT,
+      activity_type: NotificationActivityType.CREDIT,
       title: 'Wallet Credited',
       message: `Your wallet has been credited with ₦${data.amount} via inbound transfer.`,
       reference_id: tx._id.toString(),

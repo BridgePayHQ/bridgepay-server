@@ -1,5 +1,6 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
+import { ConfigService } from '@nestjs/config';
 import { Model } from 'mongoose';
 import * as bcrypt from 'bcrypt';
 import { ulid } from 'ulid';
@@ -38,6 +39,7 @@ export class TransfersService {
     private readonly usersService: UsersService,
     private readonly safeHavenService: SafeHavenService,
     private readonly notificationService: NotificationService,
+    private readonly configService: ConfigService,
   ) {}
 
   // ── Step 0: Bank List ────────────────────────────────────────────────────
@@ -50,18 +52,55 @@ export class TransfersService {
 
   async resolveRecipient(dto: ResolveRecipientDto) {
     if (dto.bank_code) {
-      // External Name Enquiry
-      const response = await this.safeHavenService.transfers().nameEnquiry({
-        bankCode: dto.bank_code,
-        accountNumber: dto.identifier,
-      });
+      // Dev-only: route NIP to internal BridgePay accounts as book transfers
+      // (sandbox SafeHaven cannot fire webhooks to localhost, so credits never arrive)
+      const isDev = this.configService.get<string>('NODE_ENV') === 'development';
+      if (isDev) {
+        const internalAccount = await this.accountModel.findOne({
+          account_number: dto.identifier,
+        });
+
+        if (internalAccount) {
+          const internalUser = await this.userModel.findOne({
+            id: internalAccount.user_id,
+          });
+
+          if (internalUser) {
+            return {
+              user_id: String(internalAccount.user_id),
+              name:
+                `${internalUser.firstname ?? ''} ${internalUser.lastname ?? ''}`.trim() ||
+                'BridgePay User',
+              username: internalUser.username
+                ? `@${internalUser.username}`
+                : null,
+              account_number: internalAccount.account_number,
+              bank_name: 'BridgePay',
+              bank_code: null,
+              session_id: null,
+            };
+          }
+        }
+      }
+
+      const [response, banks] = await Promise.all([
+        this.safeHavenService.transfers().nameEnquiry({
+          bankCode: dto.bank_code,
+          accountNumber: dto.identifier,
+        }),
+        this.safeHavenService.transfers().getBanks(),
+      ]);
+
+      const bank = banks.find(
+        (b) => b.bankCode === dto.bank_code || b.code === dto.bank_code,
+      );
 
       return {
         user_id: null,
         name: response.accountName,
         username: null,
         account_number: response.accountNumber,
-        bank_name: 'External Bank', // We could map the bank code to name if we had a local map or cached the list
+        bank_name: bank?.name ?? 'External Bank',
         bank_code: response.bankCode,
         session_id: response.sessionId,
       };
@@ -100,22 +139,70 @@ export class TransfersService {
     let meta: Record<string, unknown> = { amount_naira: dto.amount };
 
     if (dto.bank_code) {
-      // 1. External Transfer Initiation
-      if (!dto.session_id) {
-        throw new CustomException(
-          'session_id is required for external transfers',
-          400,
-          ErrorCodes.INVALID_INPUT,
-        );
+      // Dev-only: route NIP to internal BridgePay accounts as book transfers
+      const isDev = this.configService.get<string>('NODE_ENV') === 'development';
+      const internalAccount = isDev
+        ? await this.accountModel.findOne({ account_number: dto.identifier })
+        : null;
+
+      if (internalAccount) {
+        recipient = await this.userModel.findOne({ id: internalAccount.user_id });
+        if (!recipient) {
+          throw new NotFoundException('Recipient not found');
+        }
+
+        const recipientUlid = recipient.get('id');
+        if (senderId === recipientUlid) {
+          throw new CustomException(
+            'You cannot transfer to yourself',
+            400,
+            ErrorCodes.SELF_TRANSFER,
+          );
+        }
+
+        const recipientAccount = await this.accountModel.findOne({
+          user_id: recipientUlid,
+        });
+
+        meta = {
+          ...meta,
+          recipient_name:
+            `${recipient.firstname ?? ''} ${recipient.lastname ?? ''}`.trim() ||
+            'BridgePay User',
+          recipient_username: recipient.username
+            ? `@${recipient.username}`
+            : null,
+          recipient_account_number: recipientAccount?.account_number ?? null,
+        };
+        // type stays BOOK_TRANSFER — falls through to the else branch's pending tx creation
+      } else {
+        // 1. External Transfer Initiation
+        if (!dto.session_id) {
+          throw new CustomException(
+            'session_id is required for external transfers',
+            400,
+            ErrorCodes.INVALID_INPUT,
+          );
+        }
+        type = TransactionType.BANK_TRANSFER;
+
+        let recipientName = dto.recipient_name;
+        if (!recipientName) {
+          const enquiry = await this.safeHavenService.transfers().nameEnquiry({
+            bankCode: dto.bank_code,
+            accountNumber: dto.identifier,
+          });
+          recipientName = enquiry.accountName;
+        }
+
+        meta = {
+          ...meta,
+          recipient_account_number: dto.identifier,
+          bank_code: dto.bank_code,
+          session_id: dto.session_id,
+          recipient_name: recipientName,
+        };
       }
-      type = TransactionType.BANK_TRANSFER;
-      meta = {
-        ...meta,
-        recipient_account_number: dto.identifier,
-        bank_code: dto.bank_code,
-        session_id: dto.session_id,
-        recipient_name: 'External Recipient', // Ideally we'd have this from the resolver
-      };
     } else {
       // 2. Book Transfer Initiation
       recipient = await this.usersService.findByIdentifier(dto.identifier);
@@ -123,7 +210,11 @@ export class TransfersService {
         throw new NotFoundException('Recipient not found');
       }
 
-      if (senderId === recipient.id) {
+      // Use .get('id') to read the ULID schema path directly, bypassing
+      // Mongoose's virtual id getter which returns _id.toString() instead.
+      const recipientUlid = recipient.get('id');
+
+      if (senderId === recipientUlid) {
         throw new CustomException(
           'You cannot transfer to yourself',
           400,
@@ -132,7 +223,7 @@ export class TransfersService {
       }
 
       const recipientAccount = await this.accountModel.findOne({
-        user_id: recipient.id,
+        user_id: recipientUlid,
       });
 
       meta = {
@@ -177,7 +268,7 @@ export class TransfersService {
       mode: TransactionMode.DEBIT,
       status: TransactionStatus.PENDING,
       idempotency_key: idempotencyKey,
-      recipient_id: recipient ? String(recipient.id) : null,
+      recipient_id: recipient ? (recipient.get('id')) : null,
       meta,
     });
 
@@ -271,23 +362,42 @@ export class TransfersService {
 
       try {
         // Step B: Call SafeHaven API
+        const debitAccountNumber = this.configService.get<string>('SAFEHAVEN_DEBIT_ACCOUNT');
+        if (!debitAccountNumber) {
+          throw new CustomException(
+            'Pooled debit account not configured',
+            500,
+            ErrorCodes.PROVIDER_ERROR,
+          );
+        }
+
         const safeHavenResponse = await this.safeHavenService
           .transfers()
           .transfer({
-            sessionId: pendingTx.meta.session_id as string,
-            accountNumber: pendingTx.meta.recipient_account_number as string,
-            accountName: pendingTx.meta.recipient_name as string,
-            bankCode: pendingTx.meta.bank_code as string,
+            nameEnquiryReference: pendingTx.meta.session_id as string,
+            debitAccountNumber,
+            beneficiaryAccountNumber: pendingTx.meta.recipient_account_number as string,
+            beneficiaryAccountName: pendingTx.meta.recipient_name as string,
+            beneficiaryBankCode: pendingTx.meta.bank_code as string,
             amount: pendingTx.meta.amount_naira as number,
             narration: pendingTx.description || 'BridgePay Transfer',
             paymentReference: pendingTx.reference,
+            saveBeneficiary: false,
           });
 
         // Step C: Update Transaction
+        if (safeHavenResponse.status === 'Failed') {
+          throw new CustomException(
+            safeHavenResponse.message || 'Transfer rejected by provider',
+            400,
+            ErrorCodes.PROVIDER_ERROR,
+          );
+        }
+
         pendingTx.status =
           safeHavenResponse.status === 'Completed'
             ? TransactionStatus.COMPLETED
-            : TransactionStatus.PENDING; // Could also be processing
+            : TransactionStatus.PENDING;
         pendingTx.balance = debitResult.balance;
         pendingTx.meta = {
           ...pendingTx.meta,
@@ -304,7 +414,7 @@ export class TransfersService {
         if (pendingTx.status === TransactionStatus.COMPLETED) {
           await this.notificationService.enqueueNotification({
             receiver_id: senderId,
-            activity_type: NotificationActivityType.ORDER,
+            activity_type: NotificationActivityType.TRANSFER,
             title: 'Transfer Successful',
             message: `Your transfer of ₦${pendingTx.meta.amount_naira} to ${pendingTx.meta.recipient_name} was successful.`,
             reference_id: pendingTx._id.toString(),
@@ -332,7 +442,7 @@ export class TransfersService {
 
         await this.notificationService.enqueueNotification({
           receiver_id: senderId,
-          activity_type: NotificationActivityType.ORDER,
+          activity_type: NotificationActivityType.TRANSFER,
           title: 'Transfer Failed',
           message: `Your transfer of ₦${pendingTx.meta.amount_naira} to ${pendingTx.meta.recipient_name} failed. Your wallet has been re-credited.`,
           reference_id: pendingTx._id.toString(),
@@ -343,7 +453,18 @@ export class TransfersService {
       }
     } else {
       // ─── Book (Internal) Transfer ───
-      const recipientId = pendingTx.recipient_id!;
+      const recipientId = pendingTx.recipient_id;
+
+      if (!recipientId) {
+        this.logger.error(
+          `Book transfer has no recipient_id: ref=${pendingTx.reference}`,
+        );
+        throw new CustomException(
+          'Transfer recipient is missing — cannot process book transfer',
+          400,
+          ErrorCodes.INVALID_TRANSACTION,
+        );
+      }
 
       // Step A: Debit sender (atomic)
       const debitResult = await this.walletModel.findOneAndUpdate(
@@ -378,7 +499,7 @@ export class TransfersService {
           { $inc: { balance: amount } },
         );
         this.logger.error(
-          `Book transfer rollback: re-credited sender=${senderId}, recipient wallet not found`,
+          `Book transfer rollback: re-credited sender=${senderId}, no NGN wallet found for recipient_id=${recipientId}`,
         );
         throw new CustomException(
           'Recipient wallet not found',
@@ -423,7 +544,7 @@ export class TransfersService {
       // Notify Sender
       await this.notificationService.enqueueNotification({
         receiver_id: senderId,
-        activity_type: NotificationActivityType.ORDER,
+        activity_type: NotificationActivityType.TRANSFER,
         title: 'Transfer Successful',
         message: `Your transfer of ₦${pendingTx.meta.amount_naira} to ${pendingTx.meta.recipient_name} was successful.`,
         reference_id: pendingTx._id.toString(),
@@ -433,7 +554,7 @@ export class TransfersService {
       // Notify Recipient
       await this.notificationService.enqueueNotification({
         receiver_id: recipientId,
-        activity_type: NotificationActivityType.ORDER,
+        activity_type: NotificationActivityType.CREDIT,
         title: 'Funds Received',
         message: `You have received ₦${pendingTx.meta.amount_naira} from ${sender.firstname} ${sender.lastname}.`,
         reference_id: pendingTx._id.toString(),

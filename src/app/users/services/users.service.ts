@@ -22,6 +22,8 @@ import { PaginationDto } from '@common/dtos/pagination.dto';
 import { TransactionFiltersDto } from '../dtos/transactions-filter.dto';
 import { UpdateAddressDto } from '../dtos/address.dto';
 import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
+import { NotificationService } from '../../notifications/notification.service';
+import { NotificationActivityType } from '../../notifications/schemas/notification.schema';
 
 @Injectable()
 export class UsersService {
@@ -37,6 +39,7 @@ export class UsersService {
     private readonly transactionModel: PaginateModel<TransactionDocument>,
     private readonly otpService: OtpService,
     private readonly safeHavenService: SafeHavenService,
+    private readonly notificationService: NotificationService,
   ) {}
 
   /**
@@ -206,6 +209,14 @@ export class UsersService {
     }
 
     this.logger.log(`Username updated for user ${userId} to ${cleanUsername}`);
+
+    await this.notificationService.enqueueNotification({
+      receiver_id: userId,
+      activity_type: NotificationActivityType.ACCOUNT,
+      title: 'Username Updated',
+      message: `Your username has been set to @${cleanUsername}.`,
+    });
+
     return user.toObject();
   }
 
@@ -261,6 +272,13 @@ export class UsersService {
     );
 
     this.logger.log(`Transaction PIN created for user ${userId}`);
+
+    await this.notificationService.enqueueNotification({
+      receiver_id: userId,
+      activity_type: NotificationActivityType.SECURITY,
+      title: 'Transaction PIN Created',
+      message: 'Your transaction PIN has been set successfully. Use it to authorize transfers.',
+    });
   }
 
   /**
@@ -298,6 +316,13 @@ export class UsersService {
     );
 
     this.logger.log(`Transaction PIN changed for user ${userId}`);
+
+    await this.notificationService.enqueueNotification({
+      receiver_id: userId,
+      activity_type: NotificationActivityType.SECURITY,
+      title: 'Transaction PIN Changed',
+      message: 'Your transaction PIN has been successfully changed. If you did not make this change, contact support immediately.',
+    });
   }
 
   /**
@@ -354,6 +379,13 @@ export class UsersService {
     );
 
     this.logger.log(`Transaction PIN reset successful for user ${userId}`);
+
+    await this.notificationService.enqueueNotification({
+      receiver_id: userId,
+      activity_type: NotificationActivityType.SECURITY,
+      title: 'Transaction PIN Reset',
+      message: 'Your transaction PIN has been successfully reset.',
+    });
   }
 
   /**
@@ -374,6 +406,14 @@ export class UsersService {
     }
 
     this.logger.log(`Address updated for user ${userId}`);
+
+    await this.notificationService.enqueueNotification({
+      receiver_id: userId,
+      activity_type: NotificationActivityType.ACCOUNT,
+      title: 'Address Updated',
+      message: 'Your address has been successfully updated.',
+    });
+
     return user.toObject();
   }
 

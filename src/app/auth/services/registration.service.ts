@@ -12,6 +12,8 @@ import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { UserRole } from '@common/enums/roles.enum';
 import { SafeHavenService } from '../../../common/http/safehaven/safehaven.service';
 import { OtpService } from './otp.service';
+import { NotificationService } from '../../notifications/notification.service';
+import { NotificationActivityType } from '../../notifications/schemas/notification.schema';
 import {
   RegistrationSession,
   RegistrationSessionDocument,
@@ -41,6 +43,7 @@ export class RegistrationService {
     private readonly safeHavenService: SafeHavenService,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
+    private readonly notificationService: NotificationService,
   ) {}
 
   // ─── Step 1: Initiate email verification ──────────────────────────────────
@@ -450,6 +453,15 @@ export class RegistrationService {
     this.logger.log(
       `Registration complete for ${email} (user: ${String(userProfile.id)})`,
     );
+
+    await this.notificationService.enqueueNotification({
+      receiver_id: userId,
+      activity_type: NotificationActivityType.ACCOUNT,
+      title: 'Welcome to BridgePay!',
+      message: account
+        ? `Your account is ready. Your virtual account number is ${account.account_number} (Safe Haven MFB). You can start sending and receiving money.`
+        : 'Your BridgePay account has been created successfully.',
+    });
 
     return {
       accessToken,

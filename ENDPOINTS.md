@@ -867,6 +867,7 @@ Look up a recipient. For internal transfers, use use email/username. For externa
       "data": {
         "user_id": null,
         "name": "JOHN DOE",
+        "username": null,
         "account_number": "0123456789",
         "bank_name": "External Bank",
         "bank_code": "000013",
@@ -881,6 +882,7 @@ Look up a recipient. For internal transfers, use use email/username. For externa
       }
     }
     ```
+  > For internal (BridgePay) recipients, `session_id` and `bank_code` will be `null`, and `username` will be set (e.g. `"@johndoe"`). The `session_id` returned here must be passed as-is to the initiate step.
 
 ### Step 2: Initiate Transfer
 
@@ -908,10 +910,28 @@ Create a pending transfer. For external transfers, include the `bank_code` and `
       "status": "success",
       "message": "Transfer initiated successfully",
       "data": {
-        "_id": "6626f1c1e4...",
+        "user_id": "01KQ2DZ...",
+        "amount": 500000,
+        "fee": 0,
+        "balance": null,
+        "currency_code": "NGN",
+        "description": "Support",
         "reference": "BPT-01HXYZ...",
         "type": "bank-transfer",
-        "status": "Pending",
+        "mode": "DEBIT",
+        "status": "pending",
+        "meta": {
+          "amount_naira": 500,
+          "recipient_account_number": "0123456789",
+          "bank_code": "000013",
+          "session_id": "ABC-123-XYZ",
+          "recipient_name": "External Recipient"
+        },
+        "idempotency_key": "uuid-v4-...",
+        "recipient_id": null,
+        "_id": "6626f1c1e4...",
+        "created_at": "...",
+        "updated_at": "...",
         "_links": {
           "confirm": {
             "href": "/api/v1/transfers/confirm?transaction_id=6626f1c1e4...",
@@ -922,6 +942,7 @@ Create a pending transfer. For external transfers, include the `bank_code` and `
       }
     }
     ```
+  > `balance` is always `null` at this stage — no funds have moved yet. It is populated with the sender's post-debit balance after the confirm step completes.
 
 ### Step 3: Confirm Transfer
 

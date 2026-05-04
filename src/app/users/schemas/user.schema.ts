@@ -1,6 +1,7 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument } from 'mongoose';
 import { UserRole } from '@common/enums/roles.enum';
+import { UserStatus } from '@common/enums/status.enum';
 
 import { Address, AddressSchema } from '@common/schemas/address.schema';
 
@@ -127,6 +128,13 @@ export class User {
     default: [UserRole.USER],
   })
   roles: UserRole[];
+
+  @Prop({
+    type: String,
+    enum: Object.values(UserStatus),
+    default: UserStatus.ACTIVE,
+  })
+  status: UserStatus;
 
   /** KYC tier level (0 = unverified, increases with KYC completion). */
   @Prop({ default: 0 })
