@@ -3,18 +3,18 @@ import { Document, Types } from 'mongoose';
 import mongoosePaginate from 'mongoose-paginate-v2';
 
 export enum NotificationActivityType {
-  ORDER = 'order',
-  PAYOUT = 'payout',
-  ACCOUNT = 'account',
-  DOCUMENT = 'document',
-  SYSTEM = 'system',
-  KYC = 'kyc',
+  TRANSFER = 'transfer',  // money sent by user
+  CREDIT = 'credit',      // money received / wallet credited
+  SECURITY = 'security',  // login, password, PIN events
+  ACCOUNT = 'account',    // profile, registration, username, address
+  KYC = 'kyc',           // identity verification, tier, document events
+  SYSTEM = 'system',      // system-wide / fallback
 }
 
 @Schema({ collection: 'notifications', timestamps: true })
 export class Notification {
-  @Prop({ type: Types.ObjectId, required: true, index: true })
-  receiver_id: Types.ObjectId;
+  @Prop({ type: String, required: true, index: true })
+  receiver_id: string;
 
   @Prop({
     required: true,

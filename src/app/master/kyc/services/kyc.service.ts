@@ -32,6 +32,16 @@ export class KYCService {
     });
 
     this.logger.log(`Document ${type} submitted by user ${userId}`);
+
+    await this.notificationService.enqueueNotification({
+      receiver_id: userId,
+      activity_type: NotificationActivityType.KYC,
+      title: 'Document Submitted',
+      message: `Your ${type} document has been submitted and is under review. We'll notify you once it has been verified.`,
+      reference_id: doc._id.toString(),
+      reference_type: 'kyc_document',
+    });
+
     return doc;
   }
 
@@ -55,6 +65,26 @@ export class KYCService {
 
     if (status === VerificationStatus.APPROVED) {
       await this.evaluateUserTier(doc.user_id);
+
+      await this.notificationService.enqueueNotification({
+        receiver_id: doc.user_id,
+        activity_type: NotificationActivityType.KYC,
+        title: 'Document Approved',
+        message: `Your ${doc.type} document has been approved.`,
+        reference_id: doc._id.toString(),
+        reference_type: 'kyc_document',
+      });
+    } else if (status === VerificationStatus.REJECTED) {
+      await this.notificationService.enqueueNotification({
+        receiver_id: doc.user_id,
+        activity_type: NotificationActivityType.KYC,
+        title: 'Document Rejected',
+        message: reason
+          ? `Your ${doc.type} document was rejected. Reason: ${reason}`
+          : `Your ${doc.type} document was rejected. Please resubmit with a clearer document.`,
+        reference_id: doc._id.toString(),
+        reference_type: 'kyc_document',
+      });
     }
 
     this.logger.log(`Document ${doc.type} (${documentId}) reviewed by ${adminId}: ${status}`);

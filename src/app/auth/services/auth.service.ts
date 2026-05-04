@@ -13,6 +13,8 @@ import { ValidationException } from '@common/exceptions/validation.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { User, UserDocument } from '../../users/schemas/user.schema';
 import { OtpService } from './otp.service';
+import { NotificationService } from '../../notifications/notification.service';
+import { NotificationActivityType } from '../../notifications/schemas/notification.schema';
 
 /**
  * Handles multi-step authentication for existing accounts.
@@ -26,6 +28,7 @@ export class AuthService {
     private readonly userModel: Model<UserDocument>,
     private readonly jwtService: JwtService,
     private readonly otpService: OtpService,
+    private readonly notificationService: NotificationService,
   ) {}
 
   /**
@@ -120,6 +123,13 @@ export class AuthService {
     });
 
     this.logger.log(`User logged in via 3-step auth: ${user.email}`);
+
+    await this.notificationService.enqueueNotification({
+      receiver_id: user.id as string,
+      activity_type: NotificationActivityType.SECURITY,
+      title: 'New Login Detected',
+      message: 'A new login to your BridgePay account was detected. If this wasn\'t you, change your password immediately.',
+    });
 
     return {
       accessToken,
@@ -291,6 +301,13 @@ export class AuthService {
     );
 
     this.logger.log(`Password reset successful for ${user.email}`);
+
+    await this.notificationService.enqueueNotification({
+      receiver_id: user.id as string,
+      activity_type: NotificationActivityType.SECURITY,
+      title: 'Password Reset Successful',
+      message: 'Your password has been reset successfully. If you did not request this, contact support immediately.',
+    });
   }
 
   /**
@@ -325,5 +342,12 @@ export class AuthService {
     );
 
     this.logger.log(`Password changed for user ${userId}`);
+
+    await this.notificationService.enqueueNotification({
+      receiver_id: userId,
+      activity_type: NotificationActivityType.SECURITY,
+      title: 'Password Changed',
+      message: 'Your account password has been successfully changed. If you did not make this change, contact support immediately.',
+    });
   }
 }

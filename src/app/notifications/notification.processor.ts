@@ -36,7 +36,6 @@ export class NotificationProcessor extends WorkerHost {
       // 1. Save to MongoDB
       const notification = await this.notificationModel.create({
         ...data,
-        receiver_id: new Types.ObjectId(data.receiver_id),
         reference_id: data.reference_id ? new Types.ObjectId(data.reference_id) : undefined,
       });
 

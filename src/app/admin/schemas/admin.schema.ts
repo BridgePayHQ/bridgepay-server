@@ -1,0 +1,67 @@
+import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
+import { HydratedDocument } from 'mongoose';
+import { UserRole } from '@common/enums/roles.enum';
+import { UserStatus } from '@common/enums/status.enum';
+
+export type AdminDocument = HydratedDocument<Admin> & { id: string };
+
+@Schema({
+  timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' },
+  collection: 'admins',
+})
+export class Admin {
+  /** Application-level unique ID (ULID). Separate from MongoDB's `_id`. */
+  @Prop({ required: true, unique: true, index: true })
+  id: string;
+
+  @Prop({ required: true, unique: true, index: true, lowercase: true })
+  email: string;
+
+  /** Excluded from query results by default — use `.select('+password')` when needed. */
+  @Prop({ required: true, select: false })
+  password: string;
+
+  @Prop({ required: true })
+  firstname: string;
+
+  @Prop({ required: true })
+  lastname: string;
+
+  @Prop({
+    type: String,
+    enum: Object.values(UserRole),
+    default: UserRole.ADMIN,
+  })
+  role: UserRole;
+
+  @Prop({
+    type: String,
+    enum: Object.values(UserStatus),
+    default: UserStatus.INVITED,
+  })
+  status: UserStatus;
+
+  @Prop({ select: false })
+  login_otp?: string;
+
+  @Prop({ select: false })
+  login_otp_expires_at?: Date;
+
+  @Prop({ select: false })
+  security_otp?: string;
+
+  @Prop({ select: false })
+  security_otp_expires_at?: Date;
+
+  @Prop()
+  last_login?: Date;
+
+  @Prop({ type: String })
+  profile_picture?: string;
+
+  /** Managed automatically by Mongoose timestamps option. */
+  created_at: Date;
+  updated_at: Date;
+}
+
+export const AdminSchema = SchemaFactory.createForClass(Admin);

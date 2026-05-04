@@ -29,13 +29,15 @@ export interface NameEnquiryResponse {
 }
 
 export interface TransferRequest {
-  sessionId: string;
-  accountNumber: string;
-  accountName: string;
-  bankCode: string;
+  nameEnquiryReference: string;
+  debitAccountNumber: string;
+  beneficiaryBankCode: string;
+  beneficiaryAccountNumber: string;
+  beneficiaryAccountName: string;
   amount: number;
   narration: string;
   paymentReference: string;
+  saveBeneficiary: boolean;
   ibs_client_id?: string;
 }
 

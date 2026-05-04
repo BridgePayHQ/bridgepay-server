@@ -51,6 +51,11 @@ export class InitiateTransferDto {
   @IsOptional()
   @IsString()
   remark?: string;
+
+  @ApiPropertyOptional({ example: 'JOHN DOE', description: 'Recipient name from resolve step (external transfers)' })
+  @IsOptional()
+  @IsString()
+  recipient_name?: string;
 }
 
 export class ConfirmTransferDto {
