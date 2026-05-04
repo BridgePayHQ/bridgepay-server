@@ -11,6 +11,8 @@ import { UsersModule } from './app/users/users.module';
 import { TransfersModule } from './app/transfers/transfers.module';
 import { WebhooksModule } from './app/webhooks/webhooks.module';
 import { KYCModule } from './app/master/kyc/kyc.module';
+import { BullModule } from '@nestjs/bullmq';
+import { NotificationsModule } from './app/notifications/notifications.module';
 import { AppController } from './app.controller';
 
 /**
@@ -38,6 +40,35 @@ import { AppController } from './app.controller';
       }),
     }),
 
+    BullModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => {
+        const url = config.get<string>('REDIS_URL');
+        if (url) {
+          // BullMQ connection can't directly take a URL string in the connection object
+          // but ioredis (which BullMQ uses) can be configured with a URL.
+          // However, BullMQ expects connection options.
+          // We can use a small hack to parse the URL if needed, or just use host/port.
+          const redisUrl = new URL(url.startsWith('redis') ? url : `redis://${url}`);
+          return {
+            connection: {
+              host: redisUrl.hostname,
+              port: parseInt(redisUrl.port) || 6379,
+              username: redisUrl.username || undefined,
+              password: redisUrl.password || undefined,
+            },
+          };
+        }
+        return {
+          connection: {
+            host: config.get<string>('REDIS_HOST', 'localhost'),
+            port: config.get<number>('REDIS_PORT', 6379),
+            password: config.get<string>('REDIS_PASSWORD'),
+          },
+        };
+      },
+    }),
+
     JwtModule.registerAsync({
       global: true,
       inject: [ConfigService],
@@ -51,6 +82,7 @@ import { AppController } from './app.controller';
 
     MailModule,
     RedisModule,
+    NotificationsModule,
 
     // ── Phase 2 ──────────────────────────────────────────────────────────────
     AuthModule,

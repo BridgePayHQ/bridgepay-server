@@ -175,11 +175,11 @@ export class ResponseInterceptor<T>
         }
 
         return {
-          status: 'success' as const,
+          status: 'success',
           message,
           data: finalData,
           ...(topLevelLinks ? { _links: topLevelLinks } : {}),
-        } as any;
+        } as unknown as ApiResponse<T>;
       }),
     );
   }

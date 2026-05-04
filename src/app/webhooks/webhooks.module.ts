@@ -8,6 +8,7 @@ import {
 } from '../transactions/schemas/transaction.schema';
 import { SafeHavenWebhookController } from './safehaven-webhook.controller';
 import { SafeHavenWebhookService } from './safehaven-webhook.service';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
   imports: [
@@ -16,6 +17,7 @@ import { SafeHavenWebhookService } from './safehaven-webhook.service';
       { name: Wallet.name, schema: WalletSchema },
       { name: Transaction.name, schema: TransactionSchema },
     ]),
+    NotificationsModule,
   ],
   controllers: [SafeHavenWebhookController],
   providers: [SafeHavenWebhookService],

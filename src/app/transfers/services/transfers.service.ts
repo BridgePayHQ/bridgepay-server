@@ -20,6 +20,8 @@ import { CustomException } from '@common/exceptions/custom.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
 import { InitiateTransferDto, ConfirmTransferDto, ResolveRecipientDto } from '../dtos/transfers.dto';
+import { NotificationService } from '../../notifications/notification.service';
+import { NotificationActivityType } from '../../notifications/schemas/notification.schema';
 
 @Injectable()
 export class TransfersService {
@@ -35,6 +37,7 @@ export class TransfersService {
     private readonly transactionModel: Model<TransactionDocument>,
     private readonly usersService: UsersService,
     private readonly safeHavenService: SafeHavenService,
+    private readonly notificationService: NotificationService,
   ) {}
 
   // ── Step 0: Bank List ────────────────────────────────────────────────────
@@ -92,9 +95,9 @@ export class TransfersService {
     dto: InitiateTransferDto,
     idempotencyKey?: string,
   ) {
-    let recipient: any = null;
+    let recipient: UserDocument | null = null;
     let type = TransactionType.BOOK_TRANSFER;
-    let meta: any = { amount_naira: dto.amount };
+    let meta: Record<string, unknown> = { amount_naira: dto.amount };
 
     if (dto.bank_code) {
       // 1. External Transfer Initiation
@@ -271,11 +274,11 @@ export class TransfersService {
         const safeHavenResponse = await this.safeHavenService
           .transfers()
           .transfer({
-            sessionId: pendingTx.meta.session_id,
-            accountNumber: pendingTx.meta.recipient_account_number,
-            accountName: pendingTx.meta.recipient_name,
-            bankCode: pendingTx.meta.bank_code,
-            amount: (pendingTx.meta.amount_naira as number),
+            sessionId: pendingTx.meta.session_id as string,
+            accountNumber: pendingTx.meta.recipient_account_number as string,
+            accountName: pendingTx.meta.recipient_name as string,
+            bankCode: pendingTx.meta.bank_code as string,
+            amount: pendingTx.meta.amount_naira as number,
             narration: pendingTx.description || 'BridgePay Transfer',
             paymentReference: pendingTx.reference,
           });
@@ -298,6 +301,17 @@ export class TransfersService {
           `External transfer ${safeHavenResponse.status}: ref=${pendingTx.reference}, provider_ref=${safeHavenResponse.reference}`,
         );
 
+        if (pendingTx.status === TransactionStatus.COMPLETED) {
+          await this.notificationService.enqueueNotification({
+            receiver_id: senderId,
+            activity_type: NotificationActivityType.ORDER,
+            title: 'Transfer Successful',
+            message: `Your transfer of ₦${pendingTx.meta.amount_naira} to ${pendingTx.meta.recipient_name} was successful.`,
+            reference_id: pendingTx._id.toString(),
+            reference_type: 'transaction',
+          });
+        }
+
         return pendingTx.toObject();
       } catch (error) {
         // Rollback: re-credit sender
@@ -306,12 +320,24 @@ export class TransfersService {
           { $inc: { balance: amount } },
         );
         this.logger.error(
-          `External transfer failed, sender re-credited: ref=${pendingTx.reference}, error=${error.message}`,
+          `External transfer failed, sender re-credited: ref=${pendingTx.reference}, error=${error instanceof Error ? error.message : String(error)}`,
         );
-        
+
         pendingTx.status = TransactionStatus.FAILED;
-        pendingTx.meta = { ...pendingTx.meta, error: error.message };
+        pendingTx.meta = {
+          ...pendingTx.meta,
+          error: error instanceof Error ? error.message : String(error),
+        };
         await pendingTx.save();
+
+        await this.notificationService.enqueueNotification({
+          receiver_id: senderId,
+          activity_type: NotificationActivityType.ORDER,
+          title: 'Transfer Failed',
+          message: `Your transfer of ₦${pendingTx.meta.amount_naira} to ${pendingTx.meta.recipient_name} failed. Your wallet has been re-credited.`,
+          reference_id: pendingTx._id.toString(),
+          reference_type: 'transaction',
+        });
 
         throw error;
       }
@@ -393,6 +419,26 @@ export class TransfersService {
       this.logger.log(
         `Book transfer completed: ref=${pendingTx.reference}, sender=${senderId}, amount=${pendingTx.amount} kobo`,
       );
+
+      // Notify Sender
+      await this.notificationService.enqueueNotification({
+        receiver_id: senderId,
+        activity_type: NotificationActivityType.ORDER,
+        title: 'Transfer Successful',
+        message: `Your transfer of ₦${pendingTx.meta.amount_naira} to ${pendingTx.meta.recipient_name} was successful.`,
+        reference_id: pendingTx._id.toString(),
+        reference_type: 'transaction',
+      });
+
+      // Notify Recipient
+      await this.notificationService.enqueueNotification({
+        receiver_id: recipientId,
+        activity_type: NotificationActivityType.ORDER,
+        title: 'Funds Received',
+        message: `You have received ₦${pendingTx.meta.amount_naira} from ${sender.firstname} ${sender.lastname}.`,
+        reference_id: pendingTx._id.toString(),
+        reference_type: 'transaction',
+      });
 
       return pendingTx.toObject();
     }

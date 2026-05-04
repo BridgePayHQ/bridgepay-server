@@ -1,0 +1,64 @@
+import { Processor, WorkerHost } from '@nestjs/bullmq';
+import { Job } from 'bullmq';
+import { Logger } from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model, Types } from 'mongoose';
+import { Notification, NotificationDocument } from './schemas/notification.schema';
+import { NotificationGateway } from './notification.gateway';
+import { NotificationPayload } from './notification.service';
+
+@Processor('notifications')
+export class NotificationProcessor extends WorkerHost {
+  private readonly logger = new Logger(NotificationProcessor.name);
+
+  constructor(
+    @InjectModel(Notification.name)
+    private readonly notificationModel: Model<NotificationDocument>,
+    private readonly notificationGateway: NotificationGateway,
+  ) {
+    super();
+  }
+
+  async process(job: Job<NotificationPayload, any, string>): Promise<any> {
+    const { name, data } = job;
+
+    if (name === 'send-notification') {
+      return this.handleSendNotification(data);
+    }
+
+    this.logger.warn(`Unknown job name: ${name}`);
+  }
+
+  private async handleSendNotification(data: NotificationPayload) {
+    try {
+      this.logger.log(`Processing notification for user: ${data.receiver_id}`);
+
+      // 1. Save to MongoDB
+      const notification = await this.notificationModel.create({
+        ...data,
+        receiver_id: new Types.ObjectId(data.receiver_id),
+        reference_id: data.reference_id ? new Types.ObjectId(data.reference_id) : undefined,
+      });
+
+      // 2. Emit via Socket.io
+      const notificationObj = notification.toObject() as unknown as Record<string, unknown> & { createdAt: Date };
+      this.notificationGateway.sendToUser(data.receiver_id, 'notification', {
+        id: notification._id,
+        activity_type: notification.activity_type,
+        title: notification.title,
+        message: notification.message,
+        createdAt: notificationObj.createdAt,
+        is_read: notification.is_read,
+        metadata: notification.metadata,
+      });
+
+      this.logger.log(`Notification processed and sent to user: ${data.receiver_id}`);
+      return { success: true, notificationId: notification._id };
+    } catch (error: unknown) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorStack = error instanceof Error ? error.stack : '';
+      this.logger.error(`Error processing notification: ${errorMessage}`, errorStack);
+      throw error; // Let BullMQ handle the retry
+    }
+  }
+}
