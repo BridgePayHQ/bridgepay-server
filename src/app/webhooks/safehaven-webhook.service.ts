@@ -152,8 +152,21 @@ export class SafeHavenWebhookService {
       return;
     }
 
-    const idempotencyKey = data.paymentReference ?? data.sessionId ?? data._id;
-    const txReference = data.paymentReference ?? data.sessionId ?? `SH-${ulid()}`;
+    // Derive a credit-side reference that never collides with the outbound debit
+    // (reference has a unique constraint on the Transaction schema).
+    // New format:  BPT-DR-<ulid>  →  BPT-CR-<ulid>
+    // Legacy fallback for any BPT-<ulid> references already in the wild.
+    const toCreditRef = (ref: string) =>
+      ref.startsWith('BPT-DR-')
+        ? ref.replace('BPT-DR-', 'BPT-CR-')
+        : `${ref}-CREDIT`;
+
+    const idempotencyKey = data.paymentReference
+      ? toCreditRef(data.paymentReference)
+      : data.sessionId ?? data._id;
+    const txReference = data.paymentReference
+      ? toCreditRef(data.paymentReference)
+      : data.sessionId ?? `SH-${ulid()}`;
 
     // ── Find the BridgePay account ────────────────────────────────────────────
     // account.credit        → data.account = SafeHaven account _id → match safehaven_id
