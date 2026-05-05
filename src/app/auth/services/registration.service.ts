@@ -582,6 +582,10 @@ export class RegistrationService {
       reference,
     } = params;
 
+    this.logger.log(
+      `SafeHaven createSubAccount → identityType=${identityType}, identityId=${identityId}, identityNumber=${identityNumber?.slice(0, 4)}****, phone=${this.toE164(phone)}, ref=${reference}`,
+    );
+
     const response = await this.safeHavenService.accounts().createSubAccount({
       phoneNumber: this.toE164(phone),
       emailAddress: email,
@@ -590,6 +594,10 @@ export class RegistrationService {
       identityType,
       identityNumber,
     });
+
+    this.logger.log(
+      `SafeHaven createSubAccount ← accountNumber=${response.accountNumber ?? 'MISSING'}, accountName=${response.accountName ?? 'MISSING'}, _id=${response._id ?? 'MISSING'}`,
+    );
 
     if (!response.accountNumber) {
       throw new ProviderException(
