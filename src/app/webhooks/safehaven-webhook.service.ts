@@ -1,3 +1,4 @@
+import { IsObject, IsOptional, IsString } from 'class-validator';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
@@ -70,14 +71,19 @@ export class SafeHavenWebhookPayload {
    * Present on account-level events: "account.credit" | "account.debit".
    * Absent on "virtualAccount.transfer" events.
    */
+  @IsOptional()
+  @IsString()
   eventType?: string;
   /**
    * "transfer" for account.credit/debit events.
    * "virtualAccount.transfer" for virtual sub-account credits.
    */
+  @IsOptional()
+  @IsString()
   type?: string;
+  @IsOptional()
+  @IsObject()
   data?: SafeHavenWebhookData;
-  [key: string]: unknown;
 }
 
 // ─── Service ──────────────────────────────────────────────────────────────────
@@ -217,8 +223,8 @@ export class SafeHavenWebhookService {
           event_type: eventType ?? type ?? null,
         },
       });
-    } catch (err: any) {
-      if (err?.code === 11000) {
+    } catch (err) {
+      if (err && typeof err === 'object' && 'code' in err && (err as { code: number }).code === 11000) {
         this.logger.log(
           `SafeHaven webhook already processed (reference=${txReference}) — skipping`,
         );
