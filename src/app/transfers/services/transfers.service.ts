@@ -187,13 +187,30 @@ export class TransfersService {
         }
         type = TransactionType.BANK_TRANSFER;
 
-        let recipientName = dto.recipient_name;
-        if (!recipientName) {
+        let recipientName = dto.recipient_name ?? null;
+        let bankName = dto.bank_name ?? null;
+
+        if (!recipientName && !bankName) {
+          const [enquiry, banks] = await Promise.all([
+            this.safeHavenService.transfers().nameEnquiry({
+              bankCode: dto.bank_code,
+              accountNumber: dto.identifier,
+            }),
+            this.safeHavenService.transfers().getBanks(),
+          ]);
+          recipientName = enquiry.accountName;
+          const matched = banks.find(b => b.bankCode === dto.bank_code || b.code === dto.bank_code);
+          bankName = matched?.name ?? null;
+        } else if (!recipientName) {
           const enquiry = await this.safeHavenService.transfers().nameEnquiry({
             bankCode: dto.bank_code,
             accountNumber: dto.identifier,
           });
           recipientName = enquiry.accountName;
+        } else if (!bankName) {
+          const banks = await this.safeHavenService.transfers().getBanks();
+          const matched = banks.find(b => b.bankCode === dto.bank_code || b.code === dto.bank_code);
+          bankName = matched?.name ?? null;
         }
 
         meta = {
@@ -201,7 +218,7 @@ export class TransfersService {
           recipient_account_number: dto.identifier,
           recipient_name: recipientName,
           bank_code: dto.bank_code,
-          bank_name: dto.bank_name ?? null,
+          bank_name: bankName,
           session_id: dto.session_id,
         };
       }
