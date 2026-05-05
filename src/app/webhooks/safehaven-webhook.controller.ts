@@ -1,11 +1,16 @@
 import {
   Body,
   Controller,
+  Headers,
   HttpCode,
   HttpStatus,
   Logger,
   Post,
+  UnauthorizedException,
+  UsePipes,
+  ValidationPipe,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import {
   SafeHavenWebhookService,
@@ -21,6 +26,7 @@ export class SafeHavenWebhookController {
 
   constructor(
     private readonly webhookService: SafeHavenWebhookService,
+    private readonly configService: ConfigService,
   ) {}
 
   /**
@@ -34,8 +40,28 @@ export class SafeHavenWebhookController {
    */
   @Post('safehaven')
   @HttpCode(HttpStatus.OK)
+  @UsePipes(new ValidationPipe({ transform: true }))
   @ApiOperation({ summary: 'Receive SafeHaven webhook events' })
-  async handleSafeHaven(@Body() payload: SafeHavenWebhookPayload) {
+  async handleSafeHaven(
+    @Headers() headers: Record<string, string>,
+    @Body() payload: SafeHavenWebhookPayload,
+  ) {
+    // Verify the shared secret SafeHaven sends with every webhook call.
+    // Set SAFEHAVEN_WEBHOOK_SECRET in your environment to the value shown in
+    // the SafeHaven dashboard (Settings → Notifications → Webhook).
+    // The header name below ('x-ibs-signature') should be confirmed against
+    // what SafeHaven actually sends — update if their header differs.
+    const expectedSecret = this.configService.get<string>('SAFEHAVEN_WEBHOOK_SECRET');
+    if (expectedSecret) {
+      const receivedSecret = headers['x-ibs-signature'];
+      if (!receivedSecret || receivedSecret !== expectedSecret) {
+        this.logger.warn(
+          `SafeHaven webhook rejected — invalid or missing x-ibs-signature`,
+        );
+        throw new UnauthorizedException('Invalid webhook signature');
+      }
+    }
+
     try {
       await this.webhookService.handleWebhook(payload);
     } catch (err) {
