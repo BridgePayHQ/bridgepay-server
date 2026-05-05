@@ -134,8 +134,8 @@ export class SafeHavenService {
 
     this.client.interceptors.response.use(
       (response) => {
-        this.logger.debug(
-          `SafeHaven ← ${response.status} ${response.config.url}`,
+        this.logger.log(
+          `SafeHaven ← ${response.status} ${response.config.method?.toUpperCase()} ${response.config.url} — RAW: ${JSON.stringify(response.data)}`,
         );
         return response;
       },
@@ -144,6 +144,10 @@ export class SafeHavenService {
         const data = error.response?.data;
         const url = error.config?.url ?? 'unknown';
         const method = error.config?.method?.toUpperCase() ?? 'UNKNOWN';
+
+        this.logger.error(
+          `SafeHaven ← ${status} ${method} ${url} — RAW: ${JSON.stringify(data ?? error.message)}`,
+        );
 
         // SafeHaven returns 403 "Expired token" instead of 401 for expired tokens.
         // Force-refresh and retry the request exactly once.
