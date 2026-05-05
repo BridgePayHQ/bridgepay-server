@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ConfigService } from '@nestjs/config';
@@ -198,9 +199,10 @@ export class TransfersService {
         meta = {
           ...meta,
           recipient_account_number: dto.identifier,
-          bank_code: dto.bank_code,
-          session_id: dto.session_id,
           recipient_name: recipientName,
+          bank_code: dto.bank_code,
+          bank_name: dto.bank_name ?? null,
+          session_id: dto.session_id,
         };
       }
     } else {
@@ -255,6 +257,9 @@ export class TransfersService {
     }
 
     const reference = `BPT-DR-${ulid()}`;
+    const hashedIdempotencyKey = idempotencyKey
+      ? createHash('sha256').update(idempotencyKey).digest('hex')
+      : undefined;
 
     // 4. Create pending transaction
     const pendingTx = await this.transactionModel.create({
@@ -267,7 +272,7 @@ export class TransfersService {
       type,
       mode: TransactionMode.DEBIT,
       status: TransactionStatus.PENDING,
-      idempotency_key: idempotencyKey,
+      idempotency_key: hashedIdempotencyKey,
       recipient_id: recipient ? (recipient.get('id')) : null,
       meta,
     });

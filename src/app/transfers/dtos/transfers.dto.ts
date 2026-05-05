@@ -56,6 +56,11 @@ export class InitiateTransferDto {
   @IsOptional()
   @IsString()
   recipient_name?: string;
+
+  @ApiPropertyOptional({ example: 'Safe Haven MFB', description: 'Human-readable bank name from resolve step (external transfers)' })
+  @IsOptional()
+  @IsString()
+  bank_name?: string;
 }
 
 export class ConfirmTransferDto {
