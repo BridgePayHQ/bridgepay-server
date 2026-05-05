@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { IsObject, IsOptional, IsString } from 'class-validator';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
@@ -161,9 +162,12 @@ export class SafeHavenWebhookService {
         ? ref.replace('BPT-DR-', 'BPT-CR-')
         : `${ref}-CREDIT`;
 
-    const idempotencyKey = data.paymentReference
+    const rawIdempotencyKey = data.paymentReference
       ? toCreditRef(data.paymentReference)
       : data.sessionId ?? data._id;
+    const hashedIdempotencyKey = rawIdempotencyKey
+      ? createHash('sha256').update(rawIdempotencyKey).digest('hex')
+      : undefined;
     const txReference = data.paymentReference
       ? toCreditRef(data.paymentReference)
       : data.sessionId ?? `SH-${ulid()}`;
@@ -203,6 +207,26 @@ export class SafeHavenWebhookService {
       return;
     }
 
+    // ── Resolve actual BridgePay sender (replaces SafeHaven intermediary details) ─
+    let senderName: string | null = data.debitAccountName ?? null;
+    let senderAccountNumber: string | null = data.debitAccountNumber ?? null;
+
+    if (data.paymentReference) {
+      const senderTx = await this.transactionModel.findOne({
+        reference: data.paymentReference,
+        mode: TransactionMode.DEBIT,
+      });
+      if (senderTx) {
+        const senderAccount = await this.accountModel.findOne({
+          user_id: senderTx.user_id,
+        });
+        if (senderAccount) {
+          senderName = senderAccount.name ?? senderName;
+          senderAccountNumber = senderAccount.account_number ?? senderAccountNumber;
+        }
+      }
+    }
+
     const amountInKobo = Math.round(data.amount * 100);
 
     // ── Claim idempotency slot before touching the wallet ─────────────────────
@@ -223,13 +247,13 @@ export class SafeHavenWebhookService {
         type: TransactionType.BANK_TRANSFER,
         mode: TransactionMode.CREDIT,
         status: TransactionStatus.PENDING,
-        idempotency_key: idempotencyKey,
+        idempotency_key: hashedIdempotencyKey,
         meta: {
           provider: 'safehaven',
           safehaven_tx_id: data._id ?? null,
           credit_account_number: data.creditAccountNumber ?? null,
-          debit_account_name: data.debitAccountName ?? null,
-          debit_account_number: data.debitAccountNumber ?? null,
+          sender_name: senderName,
+          sender_account_number: senderAccountNumber,
           session_id: data.sessionId ?? null,
           amount_naira: data.amount,
           fees_naira: data.fees ?? 0,
