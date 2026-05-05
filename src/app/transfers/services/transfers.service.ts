@@ -254,7 +254,7 @@ export class TransfersService {
       );
     }
 
-    const reference = `BPT-${ulid()}`;
+    const reference = `BPT-DR-${ulid()}`;
 
     // 4. Create pending transaction
     const pendingTx = await this.transactionModel.create({
