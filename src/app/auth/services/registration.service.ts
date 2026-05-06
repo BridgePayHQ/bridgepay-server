@@ -183,20 +183,37 @@ export class RegistrationService {
           async: false,
         });
 
-        // SafeHaven charges a debit per check. If the debit fails (wrong
-        // account, insufficient balance) it returns HTTP 200 but sets
-        // status to "FAILED" and never dispatches the OTP SMS.
+        // SafeHaven charges a debit per check and returns status "FAILED" when
+        // either the debit itself failed OR the identity record could not be
+        // fetched from the upstream provider (NIBSS). Differentiate by checking
+        // the debit response code so the error message is accurate.
         if (record.status && record.status !== 'SUCCESS') {
-          this.logger.error(
-            `SafeHaven identity initiation debit failed for ${session.email}: ` +
-              `${record.debitMessage ?? 'no message'} (code: ${record.debitResponsCode ?? 'N/A'})`,
-          );
-          throw new ProviderException(
-            `Identity verification debit failed: ${record.debitMessage ?? 'please check your SafeHaven debit account balance and configuration'}`,
-            ErrorCodes.PROVIDER_ERROR,
-            'safehaven',
-            'identity.initiate',
-          );
+          const debitOk = record.debitResponseCode === 200;
+
+          if (debitOk) {
+            // Debit succeeded but identity lookup failed (e.g. NIBSS returned 404)
+            this.logger.error(
+              `SafeHaven identity lookup failed for ${session.email} — debit succeeded but provider returned status=${record.status}. SafeHaven message: ${JSON.stringify((record as Record<string, unknown>)['message'] ?? 'none')}`,
+            );
+            throw new ProviderException(
+              'Identity record could not be retrieved. Please verify your BVN/NIN is correct and try again.',
+              ErrorCodes.PROVIDER_ERROR,
+              'safehaven',
+              'identity.initiate',
+            );
+          } else {
+            // Debit itself failed (wrong account, insufficient balance, etc.)
+            this.logger.error(
+              `SafeHaven identity initiation debit failed for ${session.email}: ` +
+                `${record.debitMessage ?? 'no message'} (code: ${record.debitResponseCode ?? 'N/A'})`,
+            );
+            throw new ProviderException(
+              `Identity verification could not be charged: ${record.debitMessage ?? 'please check your SafeHaven debit account balance and configuration'}`,
+              ErrorCodes.PROVIDER_ERROR,
+              'safehaven',
+              'identity.initiate',
+            );
+          }
         }
 
         identityId = record._id;
