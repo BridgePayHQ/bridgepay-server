@@ -3,8 +3,8 @@ import { SafeHavenResourceAbstract } from '../resource.abstract';
 // ─── Request shapes ───────────────────────────────────────────────────────────
 
 export interface CreateSubAccountInput {
-  /** Full phone number in E.164 format, e.g. +2348012345678. */
-  phoneNumber: string;
+  /** Full phone number in E.164 format, e.g. +2348012345678. Omit if not available. */
+  phoneNumber?: string;
   emailAddress: string;
   /** Unique reference from your system (used for idempotency). */
   externalReference: string;
