@@ -46,23 +46,29 @@ export interface IdentityVerificationRecord {
   status?: string;
   /** Human-readable message from SafeHaven's debit processor. */
   debitMessage?: string;
-  /** Numeric code from SafeHaven's debit processor (200 = OK). */
-  debitResponseCode?: number;
+  /**
+   * Numeric code from SafeHaven's debit processor (200 = OK).
+   * Note: SafeHaven uses the misspelling "debitResponsCode" (missing 'e') in their API.
+   */
+  debitResponsCode?: number | string;
   firstName?: string;
   middleName?: string;
   lastName?: string;
   /** Date of birth. Format varies (YYYY-MM-DD or DD-MM-YYYY). */
   dateOfBirth?: string;
-  /** Phone number linked to the BVN/NIN. */
+  /** Phone number linked to the BVN/NIN (sandbox). */
   phoneNumber?: string;
   type?: string;
-  /** Nested response data, especially in sandbox/v2 environments. */
+  /** Nested response data returned by SafeHaven's upstream provider (production). */
   providerResponse?: {
     firstName?: string;
     middleName?: string;
     lastName?: string;
     dateOfBirth?: string;
+    /** Sandbox environments use phoneNumber; production uses phoneNumber1/phoneNumber2. */
     phoneNumber?: string;
+    phoneNumber1?: string;
+    phoneNumber2?: string | null;
   };
   [key: string]: unknown;
 }
