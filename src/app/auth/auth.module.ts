@@ -6,6 +6,10 @@ import {
   RegistrationSessionSchema,
 } from './schemas/registration-session.schema';
 import { Account, AccountSchema } from './schemas/account.schema';
+import {
+  SafeHavenSubAccountLog,
+  SafeHavenSubAccountLogSchema,
+} from './schemas/safehaven-subaccount-log.schema';
 import { User, UserSchema } from '../users/schemas/user.schema';
 import { Wallet, WalletSchema } from '../wallets/schemas/wallet.schema';
 import { OtpService } from './services/otp.service';
@@ -22,6 +26,10 @@ import { AuthController } from './controllers/auth.controller';
       { name: Account.name, schema: AccountSchema },
       { name: User.name, schema: UserSchema },
       { name: Wallet.name, schema: WalletSchema },
+      {
+        name: SafeHavenSubAccountLog.name,
+        schema: SafeHavenSubAccountLogSchema,
+      },
     ]),
     SafeHavenModule,
   ],
