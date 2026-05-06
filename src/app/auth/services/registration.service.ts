@@ -188,7 +188,9 @@ export class RegistrationService {
         // fetched from the upstream provider (NIBSS). Differentiate by checking
         // the debit response code so the error message is accurate.
         if (record.status && record.status !== 'SUCCESS') {
-          const debitOk = record.debitResponseCode === 200;
+          const debitOk =
+            record.debitResponsCode === 200 ||
+            record.debitResponsCode === '200';
 
           if (debitOk) {
             // Debit succeeded but identity lookup failed (e.g. NIBSS returned 404)
@@ -205,7 +207,7 @@ export class RegistrationService {
             // Debit itself failed (wrong account, insufficient balance, etc.)
             this.logger.error(
               `SafeHaven identity initiation debit failed for ${session.email}: ` +
-                `${record.debitMessage ?? 'no message'} (code: ${record.debitResponseCode ?? 'N/A'})`,
+                `${record.debitMessage ?? 'no message'} (code: ${record.debitResponsCode ?? 'N/A'})`,
             );
             throw new ProviderException(
               `Identity verification could not be charged: ${record.debitMessage ?? 'please check your SafeHaven debit account balance and configuration'}`,
@@ -328,7 +330,11 @@ export class RegistrationService {
           record.middleName || record.providerResponse?.middleName || '',
         lastName: lastName,
         dob: rawDob ? this.normaliseDob(rawDob) : (session.entered_dob ?? ''),
-        phone: record.phoneNumber || record.providerResponse?.phoneNumber || '',
+        phone:
+          record.phoneNumber ||
+          record.providerResponse?.phoneNumber ||
+          record.providerResponse?.phoneNumber1 ||
+          '',
       };
     } catch (error) {
       // Re-throw ValidationException (DOB mismatch) as-is
