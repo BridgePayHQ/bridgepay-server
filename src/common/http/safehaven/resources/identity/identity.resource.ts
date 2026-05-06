@@ -47,7 +47,7 @@ export interface IdentityVerificationRecord {
   /** Human-readable message from SafeHaven's debit processor. */
   debitMessage?: string;
   /** Numeric code from SafeHaven's debit processor (200 = OK). */
-  debitResponsCode?: number;
+  debitResponseCode?: number;
   firstName?: string;
   middleName?: string;
   lastName?: string;
