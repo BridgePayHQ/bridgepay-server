@@ -590,14 +590,21 @@ export class RegistrationService {
     } = params;
 
     const isProd = this.configService.get<string>('NODE_ENV') === 'production';
+    const e164Phone = this.toE164(phone);
+
+    if (!e164Phone) {
+      this.logger.warn(
+        `SafeHaven createSubAccount — phone is empty for ref=${reference}. SafeHaven did not return a phone number from identity validation. Proceeding without phoneNumber.`,
+      );
+    }
 
     this.logger.log(
-      `SafeHaven createSubAccount → env=${isProd ? 'production' : 'sandbox'}, identityType=${isProd ? 'vID' : identityType}, identityId=${identityId}, phone=${this.toE164(phone)}, ref=${reference}`,
+      `SafeHaven createSubAccount → env=${isProd ? 'production' : 'sandbox'}, identityType=${isProd ? 'vID' : identityType}, identityId=${identityId}, phone=${e164Phone || 'MISSING'}, ref=${reference}`,
     );
 
     const subAccountPayload = isProd
       ? {
-          phoneNumber: this.toE164(phone),
+          ...(e164Phone ? { phoneNumber: e164Phone } : {}),
           emailAddress: email,
           externalReference: reference,
           identityId,
@@ -605,7 +612,7 @@ export class RegistrationService {
           autoSweep: false,
         }
       : {
-          phoneNumber: this.toE164(phone),
+          ...(e164Phone ? { phoneNumber: e164Phone } : {}),
           emailAddress: email,
           externalReference: reference,
           identityId,
@@ -639,7 +646,11 @@ export class RegistrationService {
       );
     }
 
-    if (apiError) throw apiError;
+    if (apiError) {
+      if (apiError instanceof Error) throw apiError;
+      const message = typeof apiError === 'string' ? apiError : JSON.stringify(apiError);
+      throw new Error(message);
+    }
 
     this.logger.log(
       `SafeHaven createSubAccount ← accountNumber=${response!.accountNumber ?? 'MISSING'}, accountName=${response!.accountName ?? 'MISSING'}, _id=${response!._id ?? 'MISSING'}`,

@@ -124,8 +124,22 @@ export class SafeHavenService {
           );
         }
 
-        this.logger.debug(
-          `SafeHaven → ${config.method?.toUpperCase()} ${config.url} [ClientID: ${ibsClientId ?? 'MISSING'}]`,
+        const REDACTED_FIELDS = new Set([
+          'otp',
+          'number',
+          'identityNumber',
+          'debitAccountNumber',
+        ]);
+        const body = config.data
+          ? Object.fromEntries(
+              Object.entries(config.data as Record<string, unknown>).map(
+                ([k, v]) => [k, REDACTED_FIELDS.has(k) ? '[REDACTED]' : v],
+              ),
+            )
+          : undefined;
+
+        this.logger.log(
+          `SafeHaven → ${config.method?.toUpperCase()} ${config.url} — BODY: ${JSON.stringify(body ?? null)}`,
         );
         return config;
       },
