@@ -11,6 +11,7 @@ import { ProviderException } from '@common/exceptions/provider.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { UserRole } from '@common/enums/roles.enum';
 import { SafeHavenService } from '../../../common/http/safehaven/safehaven.service';
+import { SubAccountResponse } from '../../../common/http/safehaven/resources/accounts/accounts.resource';
 import { OtpService } from './otp.service';
 import { NotificationService } from '../../notifications/notification.service';
 import { NotificationActivityType } from '../../notifications/schemas/notification.schema';
@@ -24,6 +25,10 @@ import {
 import { User, UserDocument, UserPhone } from '../../users/schemas/user.schema';
 import { Wallet, WalletDocument } from '../../wallets/schemas/wallet.schema';
 import { Account, AccountDocument } from '../schemas/account.schema';
+import {
+  SafeHavenSubAccountLog,
+  SafeHavenSubAccountLogDocument,
+} from '../schemas/safehaven-subaccount-log.schema';
 
 @Injectable()
 export class RegistrationService {
@@ -39,6 +44,8 @@ export class RegistrationService {
     private readonly walletModel: Model<WalletDocument>,
     @InjectModel(Account.name)
     private readonly accountModel: Model<AccountDocument>,
+    @InjectModel(SafeHavenSubAccountLog.name)
+    private readonly subAccountLogModel: Model<SafeHavenSubAccountLogDocument>,
     private readonly otpService: OtpService,
     private readonly safeHavenService: SafeHavenService,
     private readonly jwtService: JwtService,
@@ -582,24 +589,63 @@ export class RegistrationService {
       reference,
     } = params;
 
-    this.logger.log(
-      `SafeHaven createSubAccount → identityType=${identityType}, identityId=${identityId}, identityNumber=${identityNumber?.slice(0, 4)}****, phone=${this.toE164(phone)}, ref=${reference}`,
-    );
-
-    const response = await this.safeHavenService.accounts().createSubAccount({
-      phoneNumber: this.toE164(phone),
-      emailAddress: email,
-      externalReference: reference,
-      identityId,
-      identityType,
-      identityNumber,
-    });
+    const isProd = this.configService.get<string>('NODE_ENV') === 'production';
 
     this.logger.log(
-      `SafeHaven createSubAccount ← accountNumber=${response.accountNumber ?? 'MISSING'}, accountName=${response.accountName ?? 'MISSING'}, _id=${response._id ?? 'MISSING'}`,
+      `SafeHaven createSubAccount → env=${isProd ? 'production' : 'sandbox'}, identityType=${isProd ? 'vID' : identityType}, identityId=${identityId}, phone=${this.toE164(phone)}, ref=${reference}`,
     );
 
-    if (!response.accountNumber) {
+    const subAccountPayload = isProd
+      ? {
+          phoneNumber: this.toE164(phone),
+          emailAddress: email,
+          externalReference: reference,
+          identityId,
+          identityType: 'vID' as const,
+          autoSweep: false,
+        }
+      : {
+          phoneNumber: this.toE164(phone),
+          emailAddress: email,
+          externalReference: reference,
+          identityId,
+          identityType,
+          identityNumber,
+        };
+
+    let response: SubAccountResponse | null = null;
+    let outcome: 'success' | 'failed' = 'failed';
+    let apiError: unknown = null;
+
+    try {
+      response = await this.safeHavenService
+        .accounts()
+        .createSubAccount(subAccountPayload);
+      outcome = 'success';
+    } catch (err) {
+      apiError = err;
+    } finally {
+      this.saveSubAccountLog({
+        userId,
+        walletId,
+        reference,
+        environment: isProd ? 'production' : 'sandbox',
+        requestPayload: subAccountPayload as Record<string, unknown>,
+        rawResponse: response as Record<string, unknown> | null,
+        outcome,
+        errorMessage: apiError instanceof Error ? apiError.message : null,
+      }).catch((e) =>
+        this.logger.error('Failed to save SafeHaven sub-account log', e),
+      );
+    }
+
+    if (apiError) throw apiError;
+
+    this.logger.log(
+      `SafeHaven createSubAccount ← accountNumber=${response!.accountNumber ?? 'MISSING'}, accountName=${response!.accountName ?? 'MISSING'}, _id=${response!._id ?? 'MISSING'}`,
+    );
+
+    if (!response!.accountNumber) {
       throw new ProviderException(
         'SafeHaven succeeded but did not return an account number.',
         ErrorCodes.PROVIDER_ERROR,
@@ -614,15 +660,49 @@ export class RegistrationService {
       wallet_id: walletId,
       reference,
       provider: 'safeheaven',
-      account_number: response.accountNumber,
-      number: response.accountNumber, // Populate legacy field for index compatibility
-      name: response.accountName ?? '',
+      account_number: response!.accountNumber,
+      number: response!.accountNumber, // Populate legacy field for index compatibility
+      name: response!.accountName ?? '',
       bank: 'Safe Haven MFB',
-      safehaven_id: response._id ?? null,
+      safehaven_id: response!._id ?? null,
     });
 
     this.logger.log(`SafeHaven sub-account created for user ${userId}`);
     return account;
+  }
+
+  private async saveSubAccountLog(params: {
+    userId: string;
+    walletId: string;
+    reference: string;
+    environment: string;
+    requestPayload: Record<string, unknown>;
+    rawResponse: Record<string, unknown> | null;
+    outcome: 'success' | 'failed';
+    errorMessage: string | null;
+  }): Promise<void> {
+    const {
+      userId,
+      walletId,
+      reference,
+      environment,
+      requestPayload,
+      rawResponse,
+      outcome,
+      errorMessage,
+    } = params;
+
+    await this.subAccountLogModel.create({
+      id: ulid(),
+      user_id: userId,
+      wallet_id: walletId,
+      external_reference: reference,
+      environment,
+      request_payload: requestPayload,
+      raw_response: rawResponse ?? undefined,
+      outcome,
+      error_message: errorMessage,
+    });
   }
 
   private isBvnBypassEnabled(): boolean {
