@@ -23,12 +23,13 @@ import {
   VerifiedIdentity,
 } from '../schemas/registration-session.schema';
 import { User, UserDocument, UserPhone } from '../../users/schemas/user.schema';
-import { Wallet, WalletDocument } from '../../wallets/schemas/wallet.schema';
+import { WalletService } from '../../wallets/services/wallet.service';
 import { Account, AccountDocument } from '../schemas/account.schema';
 import {
   SafeHavenSubAccountLog,
   SafeHavenSubAccountLogDocument,
 } from '../schemas/safehaven-subaccount-log.schema';
+import { SessionService } from '../../security/services/session.service';
 
 @Injectable()
 export class RegistrationService {
@@ -40,17 +41,17 @@ export class RegistrationService {
     private readonly sessionModel: Model<RegistrationSessionDocument>,
     @InjectModel(User.name)
     private readonly userModel: Model<UserDocument>,
-    @InjectModel(Wallet.name)
-    private readonly walletModel: Model<WalletDocument>,
     @InjectModel(Account.name)
     private readonly accountModel: Model<AccountDocument>,
     @InjectModel(SafeHavenSubAccountLog.name)
     private readonly subAccountLogModel: Model<SafeHavenSubAccountLogDocument>,
+    private readonly walletService: WalletService,
     private readonly otpService: OtpService,
     private readonly safeHavenService: SafeHavenService,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
     private readonly notificationService: NotificationService,
+    private readonly sessionService: SessionService,
   ) {}
 
   // ─── Step 1: Initiate email verification ──────────────────────────────────
@@ -384,6 +385,8 @@ export class RegistrationService {
   async completeRegistration(
     session: RegistrationSessionDocument,
     password: string,
+    ipAddress?: string,
+    userAgent?: string,
   ) {
     const { email, identity_type, identity_number, safehaven_identity_id } =
       session;
@@ -395,14 +398,9 @@ export class RegistrationService {
     const idSafehavenId = safehaven_identity_id!;
 
     // ── User ──────────────────────────────────────────────────────────────
-    const userId = ulid();
     const hashedPassword = await bcrypt.hash(password, this.BCRYPT_ROUNDS);
-    const bypassEnabled = this.isBvnBypassEnabled();
 
     const user = (await this.userModel.create({
-      id: userId,
-      sudo_id: null,
-      maplerad_id: 'MAPLERAD_USER',
       email,
       password: hashedPassword,
       firstname: identity.firstName,
@@ -414,15 +412,9 @@ export class RegistrationService {
       address: {},
       identity_type: idType,
       identity_number: idNumber,
-      identification_number: idNumber,
-      bvn: idType === IdentityType.BVN ? idNumber : null,
-      bvn_verification_id: bypassEnabled
-        ? `DEV_BYPASS_${userId}`
-        : idSafehavenId,
       safehaven_identity_id: idSafehavenId,
       roles: [UserRole.USER],
       tier: 1, // Start at Tier 1 since registration requires BVN/NIN verification
-      kyc_level: '1',
       is_verified: true, // They've passed SafeHaven identity verification
       is_email_verified: true,
       last_login: new Date(),
@@ -430,20 +422,15 @@ export class RegistrationService {
       active_cards_count: 0,
       frozen_cards_count: 0,
       deleted_cards_count: 0,
-      created_at: new Date(),
-      updated_at: new Date(),
       mail_support: false,
     })) as UserDocument;
 
+    const userId = user._id.toString();
+
     // ── Wallet ────────────────────────────────────────────────────────────
-    const walletId = ulid();
-    await this.walletModel.create({
-      id: walletId,
-      user_id: userId,
-      wallet_name: 'Naira Wallet',
-      currency_code: 'NGN',
-      balance: 0,
-    });
+    const wallet = await this.walletService.createWallet(userId);
+
+    const walletId = wallet._id.toString();
 
     // ── SafeHaven sub-account ─────────────────────────────────────────────
     const reference = ulid();
@@ -471,17 +458,29 @@ export class RegistrationService {
     // ── Clean up session ──────────────────────────────────────────────────
     await this.sessionModel.deleteOne({ _id: session._id });
 
-    // ── Issue main JWT ────────────────────────────────────────────────────
+    // ── Create session + issue JWT ────────────────────────────────────────
+    const sessionId = await this.sessionService.createSession(
+      userId,
+      ipAddress ?? 'unknown',
+      userAgent ?? 'unknown',
+    );
+
+    if (ipAddress) {
+      await this.userModel.updateOne(
+        { _id: userId },
+        { $addToSet: { ip_addresses: ipAddress } },
+      );
+    }
+
     const accessToken = this.jwtService.sign({
       sub: userId,
       email,
       roles: [UserRole.USER],
+      sid: sessionId,
     });
 
-    const userProfile = user.toObject();
-
     this.logger.log(
-      `Registration complete for ${email} (user: ${String(userProfile.id)})`,
+      `Registration complete for ${email} (user: ${userId})`,
     );
 
     await this.notificationService.enqueueNotification({
@@ -491,15 +490,20 @@ export class RegistrationService {
       message: account
         ? `Your account is ready. Your virtual account number is ${account.account_number} (Safe Haven MFB). You can start sending and receiving money.`
         : 'Your BridgePay account has been created successfully.',
+      metadata: {
+        account_number: account?.account_number ?? null,
+        bank: account ? 'Safe Haven MFB' : null,
+        firstname: user.firstname,
+      },
     });
 
     return {
       accessToken,
       user: {
-        id: userProfile.id,
-        email: userProfile.email,
-        firstname: userProfile.firstname,
-        lastname: userProfile.lastname,
+        id: userId,
+        email: user.email,
+        firstname: user.firstname,
+        lastname: user.lastname,
       },
       account: account
         ? {
@@ -518,8 +522,8 @@ export class RegistrationService {
       this.logger.warn(
         `Rolling back partially created user ${userId} due to provisioning failure.`,
       );
-      await this.userModel.deleteOne({ id: userId });
-      await this.walletModel.deleteOne({ user_id: userId });
+      await this.userModel.deleteOne({ _id: userId });
+      await this.walletService.deleteByUserId(userId);
     } catch (err) {
       this.logger.error(`Rollback failed for user ${userId}`, err);
     }
@@ -563,10 +567,10 @@ export class RegistrationService {
    */
   private toE164(phone: string): string {
     if (!phone) return phone;
-    if (phone.startsWith('+')) return phone;          // already E.164
-    if (phone.startsWith('234')) return '+' + phone;  // missing leading +
+    if (phone.startsWith('+')) return phone; // already E.164
+    if (phone.startsWith('234')) return '+' + phone; // missing leading +
     if (phone.startsWith('0')) return '+234' + phone.substring(1); // local 0XX
-    return '+234' + phone;                            // bare digits
+    return '+234' + phone; // bare digits
   }
 
   /**
@@ -671,7 +675,8 @@ export class RegistrationService {
 
     if (apiError) {
       if (apiError instanceof Error) throw apiError;
-      const message = typeof apiError === 'string' ? apiError : JSON.stringify(apiError);
+      const message =
+        typeof apiError === 'string' ? apiError : JSON.stringify(apiError);
       throw new Error(message);
     }
 
@@ -689,13 +694,11 @@ export class RegistrationService {
     }
 
     const account = await this.accountModel.create({
-      id: ulid(),
       user_id: userId,
       wallet_id: walletId,
       reference,
       provider: 'safeheaven',
       account_number: response!.accountNumber,
-      number: response!.accountNumber, // Populate legacy field for index compatibility
       name: response!.accountName ?? '',
       bank: 'Safe Haven MFB',
       safehaven_id: response!._id ?? null,
@@ -727,7 +730,6 @@ export class RegistrationService {
     } = params;
 
     await this.subAccountLogModel.create({
-      id: ulid(),
       user_id: userId,
       wallet_id: walletId,
       external_reference: reference,

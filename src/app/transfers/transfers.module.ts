@@ -3,7 +3,7 @@ import { MongooseModule } from '@nestjs/mongoose';
 import { TransfersController } from './controllers/transfers.controller';
 import { TransfersService } from './services/transfers.service';
 import { User, UserSchema } from '../users/schemas/user.schema';
-import { Wallet, WalletSchema } from '../wallets/schemas/wallet.schema';
+import { WalletsModule } from '../wallets/wallets.module';
 import { Account, AccountSchema } from '../auth/schemas/account.schema';
 import {
   Transaction,
@@ -17,11 +17,11 @@ import { NotificationsModule } from '../notifications/notifications.module';
   imports: [
     MongooseModule.forFeature([
       { name: User.name, schema: UserSchema },
-      { name: Wallet.name, schema: WalletSchema },
       { name: Account.name, schema: AccountSchema },
       { name: Transaction.name, schema: TransactionSchema },
     ]),
     UsersModule,
+    WalletsModule,
     SafeHavenModule,
     NotificationsModule,
   ],

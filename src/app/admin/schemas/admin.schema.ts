@@ -3,17 +3,13 @@ import { HydratedDocument } from 'mongoose';
 import { UserRole } from '@common/enums/roles.enum';
 import { UserStatus } from '@common/enums/status.enum';
 
-export type AdminDocument = HydratedDocument<Admin> & { id: string };
+export type AdminDocument = HydratedDocument<Admin>;
 
 @Schema({
   timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' },
   collection: 'admins',
 })
 export class Admin {
-  /** Application-level unique ID (ULID). Separate from MongoDB's `_id`. */
-  @Prop({ required: true, unique: true, index: true })
-  id: string;
-
   @Prop({ required: true, unique: true, index: true, lowercase: true })
   email: string;
 

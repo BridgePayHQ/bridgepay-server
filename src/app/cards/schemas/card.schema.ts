@@ -3,12 +3,11 @@ import { Document } from 'mongoose';
 
 @Schema({ timestamps: true })
 export class Card {
-  @Prop({ required: true, unique: true, type: String })
-  id: string;
-
+  /** References User._id (as string). */
   @Prop({ required: true, type: String, index: true })
   user_id: string;
 
+  /** References Wallet._id (as string). */
   @Prop({ required: true, type: String })
   wallet_id: string;
 

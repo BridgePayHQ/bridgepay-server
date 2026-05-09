@@ -215,9 +215,13 @@ export class RegistrationController {
     @Req() req: RegistrationRequest,
     @Body() dto: CompleteRegistrationDto,
   ) {
+    const ipAddress = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ?? req.ip;
+    const userAgent = req.headers['user-agent'] ?? 'unknown';
     return this.registrationService.completeRegistration(
       req.registrationSession,
       dto.password,
+      ipAddress,
+      userAgent,
     );
   }
 }

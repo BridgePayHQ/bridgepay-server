@@ -5,11 +5,11 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
-import { OtpService } from '../../auth/services/otp.service';
 import { AuthException } from '@common/exceptions/auth.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
+import { OtpService } from '../../auth/services/otp.service';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, FilterQuery } from 'mongoose';
+import { Model, FilterQuery, isValidObjectId } from 'mongoose';
 import type { PaginateModel } from 'mongoose';
 import { User, UserDocument } from '../schemas/user.schema';
 import { Wallet, WalletDocument } from '../../wallets/schemas/wallet.schema';
@@ -18,12 +18,11 @@ import {
   Transaction,
   TransactionDocument,
 } from '../../transactions/schemas/transaction.schema';
-import { PaginationDto } from '@common/dtos/pagination.dto';
+import { NotificationActivityType } from '../../notifications/schemas/notification.schema';
+import { NotificationService } from '../../notifications/notification.service';
+import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
 import { TransactionFiltersDto } from '../dtos/transactions-filter.dto';
 import { UpdateAddressDto } from '../dtos/address.dto';
-import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
-import { NotificationService } from '../../notifications/notification.service';
-import { NotificationActivityType } from '../../notifications/schemas/notification.schema';
 
 @Injectable()
 export class UsersService {
@@ -50,7 +49,7 @@ export class UsersService {
    * is unreachable or the account has no safehaven_id yet.
    */
   async getDashboardData(userId: string) {
-    const user = await this.userModel.findOne({ id: userId });
+    const user = await this.userModel.findById(userId);
     if (!user) {
       throw new NotFoundException('User not found');
     }
@@ -199,7 +198,7 @@ export class UsersService {
     }
 
     const user = await this.userModel.findOneAndUpdate(
-      { id: userId },
+      { _id: userId },
       { username: cleanUsername },
       { new: true },
     );
@@ -234,13 +233,15 @@ export class UsersService {
       return this.userModel.findOne({ username: cleanIdentifier });
     }
 
-    const user = await this.userModel.findOne({
-      $or: [
-        { id: cleanIdentifier },
-        { email: cleanIdentifier.toLowerCase() },
-        { username: cleanIdentifier.toLowerCase() },
-      ],
-    });
+    const conditions: object[] = [
+      { email: cleanIdentifier.toLowerCase() },
+      { username: cleanIdentifier.toLowerCase() },
+    ];
+    if (isValidObjectId(cleanIdentifier)) {
+      conditions.push({ _id: cleanIdentifier });
+    }
+
+    const user = await this.userModel.findOne({ $or: conditions });
 
     if (user) return user;
 
@@ -250,7 +251,7 @@ export class UsersService {
     });
 
     if (account) {
-      return this.userModel.findOne({ id: account.user_id });
+      return this.userModel.findById(account.user_id);
     }
 
     return null;
@@ -260,14 +261,14 @@ export class UsersService {
    * Sets the user's transaction PIN.
    */
   async createPin(userId: string, pin: string): Promise<void> {
-    const user = await this.userModel.findOne({ id: userId });
+    const user = await this.userModel.findById(userId);
     if (!user) {
       throw new NotFoundException('User not found');
     }
 
     const hashedPin = await bcrypt.hash(pin, 10);
     await this.userModel.updateOne(
-      { id: userId },
+      { _id: userId },
       { transaction_pin: hashedPin },
     );
 
@@ -290,7 +291,7 @@ export class UsersService {
     newPin: string,
   ): Promise<void> {
     const user = await this.userModel
-      .findOne({ id: userId })
+      .findById(userId)
       .select('+transaction_pin');
 
     if (!user) {
@@ -311,7 +312,7 @@ export class UsersService {
 
     const hashedPin = await bcrypt.hash(newPin, 10);
     await this.userModel.updateOne(
-      { id: userId },
+      { _id: userId },
       { transaction_pin: hashedPin },
     );
 
@@ -329,7 +330,7 @@ export class UsersService {
    * Initiates PIN reset by sending an OTP to the user's email.
    */
   async initiatePinReset(userId: string): Promise<void> {
-    const user = await this.userModel.findOne({ id: userId });
+    const user = await this.userModel.findById(userId);
     if (!user) {
       throw new NotFoundException('User not found');
     }
@@ -338,7 +339,7 @@ export class UsersService {
     const expiresAt = this.otpService.expiresAt();
 
     await this.userModel.updateOne(
-      { id: userId },
+      { _id: userId },
       {
         security_otp: otp,
         security_otp_expires_at: expiresAt,
@@ -354,7 +355,7 @@ export class UsersService {
    */
   async resetPin(userId: string, otp: string, newPin: string): Promise<void> {
     const user = await this.userModel
-      .findOne({ id: userId })
+      .findById(userId)
       .select('+security_otp +security_otp_expires_at');
 
     if (!user) {
@@ -370,8 +371,8 @@ export class UsersService {
     }
 
     const hashedPin = await bcrypt.hash(newPin, 10);
-    await this.userModel.updateOne(
-      { id: userId },
+    await (this.userModel).updateOne(
+      { _id: userId },
       {
         transaction_pin: hashedPin,
         $unset: { security_otp: 1, security_otp_expires_at: 1 },
@@ -396,7 +397,7 @@ export class UsersService {
     addressDto: UpdateAddressDto,
   ): Promise<UserDocument> {
     const user = await this.userModel.findOneAndUpdate(
-      { id: userId },
+      { _id: userId },
       { address: addressDto },
       { new: true },
     );
@@ -421,13 +422,13 @@ export class UsersService {
    * Fetches full user profile data for settings.
    */
   async getProfile(userId: string) {
-    const user = await this.userModel.findOne({ id: userId });
+    const user = await this.userModel.findById(userId);
     if (!user) {
       throw new NotFoundException('User not found');
     }
 
     return {
-      id: user.id as string,
+      id: user._id.toString(),
       email: user.email,
       username: user.username || null,
       firstname: user.firstname,
@@ -440,12 +441,11 @@ export class UsersService {
       employment_status: user.employment_status || null,
       tier: user.tier,
       is_verified: user.is_verified,
-      kyc_level: user.kyc_level,
       created_at: user.created_at,
     };
   }
   async getUserTier(userId: string): Promise<number> {
-    const user = await this.userModel.findOne({ id: userId });
+    const user = await this.userModel.findById(userId);
     return user?.tier ?? 0;
   }
 }

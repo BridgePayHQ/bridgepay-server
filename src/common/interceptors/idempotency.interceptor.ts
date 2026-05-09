@@ -2,7 +2,6 @@ import {
   CallHandler,
   ConflictException,
   ExecutionContext,
-  HttpException,
   Inject,
   Injectable,
   Logger,

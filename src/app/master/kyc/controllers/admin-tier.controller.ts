@@ -14,7 +14,7 @@ import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '@common/guards/roles.guard';
 import { Roles, CurrentUser, ResponseMessage } from '@common/decorators';
 import { UserRole } from '@common/enums/roles.enum';
-import { TierLevel } from '../schemas/tier.schema';
+import { Tier, TierLevel } from '../schemas/tier.schema';
 
 @ApiTags('Admin / KYC Tiers')
 @ApiBearerAuth()
@@ -34,7 +34,7 @@ export class AdminTierController {
   @Post()
   @ApiOperation({ summary: 'Create a new tier (Admin)' })
   @ResponseMessage('Tier created successfully')
-  async createTier(@Body() body: any) {
+  async createTier(@Body() body: Partial<Tier>) {
     return this.tierService.createTier(body);
   }
 
@@ -43,7 +43,7 @@ export class AdminTierController {
   @ResponseMessage('Tier updated successfully')
   async updateTier(
     @Param('level', ParseIntPipe) level: TierLevel,
-    @Body() body: any,
+    @Body() body: Partial<Tier>,
     @CurrentUser('id') adminId: string,
   ) {
     return this.tierService.updateTier(level, body, adminId);

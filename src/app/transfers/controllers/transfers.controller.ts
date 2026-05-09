@@ -125,7 +125,7 @@ export class TransfersController {
     @NestRequest() req: AuthenticatedRequest,
     @Query('transaction_id') transactionId: string,
     @Body() dto: ConfirmTransferDto,
-  ) {
+  ): Promise<Record<string, unknown>> {
     return this.transfersService.confirmTransfer(
       req.user.id,
       transactionId,

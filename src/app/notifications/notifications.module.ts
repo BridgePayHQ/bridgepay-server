@@ -6,22 +6,28 @@ import { NotificationService } from './notification.service';
 import { NotificationGateway } from './notification.gateway';
 import { NotificationProcessor } from './notification.processor';
 import { NotificationsController } from './controllers/notification.controller';
+import { NotificationMailService } from './services/notification-mail.service';
+import { MailModule } from '../modules/mail/mail.module';
+import { User, UserSchema } from '../users/schemas/user.schema';
 
 @Global()
 @Module({
   imports: [
     MongooseModule.forFeature([
       { name: Notification.name, schema: NotificationSchema },
+      { name: User.name, schema: UserSchema },
     ]),
     BullModule.registerQueue({
       name: 'notifications',
     }),
+    MailModule,
   ],
   controllers: [NotificationsController],
   providers: [
     NotificationService,
     NotificationGateway,
     NotificationProcessor,
+    NotificationMailService,
   ],
   exports: [NotificationService],
 })

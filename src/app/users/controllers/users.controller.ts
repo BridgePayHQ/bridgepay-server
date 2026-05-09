@@ -14,7 +14,7 @@ import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { Request } from 'express';
 import { ResponseMessage, HateoasLinks } from '@common/decorators';
 import { UsersService } from '../services/users.service';
-import { PaginationDto } from '@common/dtos/pagination.dto';
+
 import { SetUsernameDto } from '../dtos/users.dto';
 import { UpdateAddressDto } from '../dtos/address.dto';
 import { TransactionFiltersDto } from '../dtos/transactions-filter.dto';

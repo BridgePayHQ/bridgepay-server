@@ -9,8 +9,9 @@ import {
   Request as NestRequest,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { Request } from 'express';
+import type { Request } from 'express';
 import { ResponseMessage, HateoasLinks } from '@common/decorators';
+import { getUserIpAddress } from '@common/utils/request.util';
 import { AuthService } from '../services/auth.service';
 import {
   LoginCheckDto,
@@ -72,8 +73,9 @@ export class AuthController {
   @ResponseMessage(
     'Account authenticated — Verification code sent to your email',
   )
-  async authenticate(@Body() dto: LoginAuthenticateDto) {
-    await this.authService.authenticate(dto.identity, dto.password);
+  async authenticate(@NestRequest() req: Request, @Body() dto: LoginAuthenticateDto) {
+    const ipAddress = getUserIpAddress(req);
+    await this.authService.authenticate(dto.identity, dto.password, ipAddress);
     return null;
   }
 
@@ -91,8 +93,10 @@ export class AuthController {
     },
   }))
   @ResponseMessage('Login successful')
-  async otpVerify(@Body() dto: LoginOtpVerifyDto) {
-    return this.authService.verifyOtp(dto.identity, dto.otp);
+  async otpVerify(@NestRequest() req: Request, @Body() dto: LoginOtpVerifyDto) {
+    const ipAddress = getUserIpAddress(req);
+    const userAgent = req.headers['user-agent'];
+    return await this.authService.verifyOtp(dto.identity, dto.otp, ipAddress, userAgent);
   }
 
   @Post('password/forgot')

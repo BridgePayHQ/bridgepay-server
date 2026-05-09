@@ -39,7 +39,11 @@ export class OtpService {
    * Send an email verification OTP.
    * Awaits delivery so the caller can handle send failures.
    */
-  async sendEmailVerification(email: string, otp: string): Promise<void> {
+  async sendEmailVerification(
+    email: string,
+    otp: string,
+    metadata?: { isNewIp?: boolean; ipAddress?: string },
+  ): Promise<void> {
     if (this.configService.get<string>('NODE_ENV') === 'development') {
       this.logger.log(
         `[DEV MODE] Skipping email verification for ${email}. OTP is ${otp}`,
@@ -56,9 +60,11 @@ export class OtpService {
     await this.mailService.sendMail({
       from: `${senderName} <${senderEmail}>`,
       to: email,
-      subject: 'Verify Your Email — BridgePay',
-      html: this.buildEmailVerificationHtml(otp),
-      text: this.buildEmailVerificationText(otp),
+      subject: metadata?.isNewIp
+        ? 'Security Alert: New Login — BridgePay'
+        : 'Verify Your Email — BridgePay',
+      html: this.buildEmailVerificationHtml(otp, metadata),
+      text: this.buildEmailVerificationText(otp, metadata),
     });
 
     this.logger.log(`Email verification OTP sent to ${email}`);
@@ -66,7 +72,20 @@ export class OtpService {
 
   // ─── Email templates ────────────────────────────────────────────────────────
 
-  private buildEmailVerificationHtml(otp: string): string {
+  private buildEmailVerificationHtml(
+    otp: string,
+    metadata?: { isNewIp?: boolean; ipAddress?: string },
+  ): string {
+    const securityWarning = metadata?.isNewIp
+      ? `
+          <div style="background:#fff3cd;border:1px solid #ffeeba;padding:16px;border-radius:8px;margin-bottom:24px;">
+            <p style="margin:0;color:#856404;font-size:14px;line-height:1.6;">
+              <strong>Security Note:</strong> We detected a login attempt from a new device or location (IP: ${metadata.ipAddress}). 
+              If this wasn't you, ignore this email and secure your account immediately.
+            </p>
+          </div>
+        `
+      : '';
     return `
 <!DOCTYPE html>
 <html lang="en">
@@ -93,6 +112,7 @@ export class OtpService {
           <tr>
             <td style="padding:40px;">
               <h2 style="margin:0 0 16px;color:#1a1a2e;font-size:20px;">Verify your email address</h2>
+              ${securityWarning}
               <p style="margin:0 0 24px;color:#555;font-size:15px;line-height:1.6;">
                 Enter the code below to complete your BridgePay registration.
                 This code expires in <strong>${this.EXPIRY_MINUTES} minutes</strong>.
@@ -130,16 +150,23 @@ export class OtpService {
 </html>`.trim();
   }
 
-  private buildEmailVerificationText(otp: string): string {
-    return [
-      'BridgePay — Email Verification',
+  private buildEmailVerificationText(
+    otp: string,
+    metadata?: { isNewIp?: boolean; ipAddress?: string },
+  ): string {
+    const lines = [
+      metadata?.isNewIp ? 'SECURITY ALERT: New Login Detected' : 'BridgePay — Email Verification',
       '',
+      metadata?.isNewIp ? `We detected a login attempt from a new device/location (IP: ${metadata.ipAddress}).` : '',
+      metadata?.isNewIp ? 'If this wasn\'t you, secure your account immediately.' : '',
+      metadata?.isNewIp ? '' : '',
       `Your verification code is: ${otp}`,
       '',
       `This code expires in ${this.EXPIRY_MINUTES} minutes.`,
       '',
       'Never share this code with anyone, including BridgePay support.',
       'If you did not request this, you can safely ignore this email.',
-    ].join('\n');
+    ];
+    return lines.filter(line => line !== null).join('\n');
   }
 }

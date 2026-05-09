@@ -11,13 +11,14 @@ import {
   SafeHavenSubAccountLogSchema,
 } from './schemas/safehaven-subaccount-log.schema';
 import { User, UserSchema } from '../users/schemas/user.schema';
-import { Wallet, WalletSchema } from '../wallets/schemas/wallet.schema';
+import { WalletsModule } from '../wallets/wallets.module';
 import { OtpService } from './services/otp.service';
 import { RegistrationService } from './services/registration.service';
 import { AuthService } from './services/auth.service';
 import { RegistrationSessionGuard } from './guards/registration-session.guard';
 import { RegistrationController } from './controllers/registration.controller';
 import { AuthController } from './controllers/auth.controller';
+import { SecurityModule } from '../security/security.module';
 
 @Module({
   imports: [
@@ -25,13 +26,14 @@ import { AuthController } from './controllers/auth.controller';
       { name: RegistrationSession.name, schema: RegistrationSessionSchema },
       { name: Account.name, schema: AccountSchema },
       { name: User.name, schema: UserSchema },
-      { name: Wallet.name, schema: WalletSchema },
       {
         name: SafeHavenSubAccountLog.name,
         schema: SafeHavenSubAccountLogSchema,
       },
     ]),
     SafeHavenModule,
+    WalletsModule,
+    SecurityModule,
   ],
   providers: [
     OtpService,

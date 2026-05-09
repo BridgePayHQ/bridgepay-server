@@ -3,7 +3,6 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model, UpdateQuery } from 'mongoose';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
-import { ulid } from 'ulid';
 import { Admin, AdminDocument } from '../schemas/admin.schema';
 import { UserStatus } from '@common/enums/status.enum';
 import { ColdInviteAdminDto, InviteAdminDto } from '../dtos/admin.dto';
@@ -53,7 +52,6 @@ export class AdminService {
     const hashedPassword = await bcrypt.hash(tempPassword, 10);
 
     const admin = await this.adminModel.create({
-      id: ulid(),
       firstname: dto.firstname,
       lastname: dto.lastname,
       email: dto.email.toLowerCase(),
@@ -133,7 +131,7 @@ export class AdminService {
     const expiresAt = this.otpService.expiresAt();
 
     await this.adminModel.updateOne(
-      { id: admin.id },
+      { _id: admin._id },
       { login_otp: otp, login_otp_expires_at: expiresAt },
     );
 
@@ -167,10 +165,10 @@ export class AdminService {
       updateData.status = UserStatus.ACTIVE;
     }
 
-    await this.adminModel.updateOne({ id: admin.id }, updateData);
+    await this.adminModel.updateOne({ _id: admin._id }, updateData);
 
     const accessToken = this.jwtService.sign({
-      sub: admin.id as string,
+      sub: admin._id.toString(),
       email: admin.email,
       roles: [admin.role],
     });
@@ -180,7 +178,7 @@ export class AdminService {
     return {
       accessToken,
       admin: {
-        id: admin.id as string,
+        id: admin._id.toString(),
         email: admin.email,
         firstname: admin.firstname,
         lastname: admin.lastname,

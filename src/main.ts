@@ -1,4 +1,5 @@
 import { NestFactory, Reflector } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe, VersioningType, Logger } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
@@ -12,10 +13,18 @@ import { ResponseInterceptor } from './common/interceptors/response.interceptor'
 import { winstonLogger } from './config/logger.config';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { logger: winstonLogger });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    logger: winstonLogger,
+  });
 
   const configService = app.get(ConfigService);
   const mainLogger = new Logger('Bootstrap');
+
+  // Trust proxy hops so req.ip and X-Forwarded-For are read correctly behind
+  // load balancers and Cloudflare. In development, trust only one hop (the
+  // local dev proxy); in production, trust all hops.
+  const isProd = process.env.NODE_ENV === 'production';
+  app.set('trust proxy', isProd ? true : 1);
 
   // Set global prefix
   app.setGlobalPrefix('api', {

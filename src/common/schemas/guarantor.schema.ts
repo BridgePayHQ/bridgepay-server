@@ -1,11 +1,8 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
-import { Document } from 'mongoose';
 
 @Schema({ timestamps: true })
 export class Guarantor {
-  @Prop({ required: true, unique: true, type: String })
-  id: string;
-
+  /** References User._id (as string). */
   @Prop({ required: true })
   user_id: string;
 

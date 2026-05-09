@@ -20,7 +20,7 @@ import { NotificationActivityType } from '../notifications/schemas/notification.
 
 export class SafeHavenWebhookData {
   _id?: string;
-  /** SafeHaven internal `_id` of the credited account (present on account.credit). */
+  /** SafeHaven internal `_id` of the affected account (present on account.credit / account.debit). */
   account?: string;
   /** SafeHaven internal `_id` of the virtual sub-account (present on virtualAccount.transfer). */
   virtualAccount?: string;
@@ -32,13 +32,14 @@ export class SafeHavenWebhookData {
   paymentReference?: string;
   mandateReference?: string | null;
   reversalReference?: string | null;
-  /** The account number that received the credit — the user's virtual account number. */
+  /** The account number that received the credit. */
   creditAccountNumber?: string;
   creditAccountName?: string;
   creditBankVerificationNumber?: string | null;
   creditKYCLevel?: string;
-  debitAccountName?: string;
+  /** The account number that was debited. */
   debitAccountNumber?: string;
+  debitAccountName?: string;
   debitBankVerificationNumber?: string | null;
   debitKYCLevel?: string;
   narration?: string;
@@ -112,8 +113,9 @@ export class SafeHavenWebhookService {
 
     const isCreditEvent =
       eventType === 'account.credit' || type === 'virtualAccount.transfer';
+    const isDebitEvent = eventType === 'account.debit';
 
-    if (!isCreditEvent) {
+    if (!isCreditEvent && !isDebitEvent) {
       this.logger.debug(
         `SafeHaven webhook ignored (eventType=${eventType}, type=${type})`,
       );
@@ -121,11 +123,11 @@ export class SafeHavenWebhookService {
     }
 
     if (!data) {
-      this.logger.warn('SafeHaven credit webhook received with no data payload');
+      this.logger.warn('SafeHaven webhook received with no data payload');
       return;
     }
 
-    // Only process fully settled credits.
+    // ── Shared guards ─────────────────────────────────────────────────────────
     if (data.status?.toLowerCase() !== 'completed') {
       this.logger.debug(
         `SafeHaven webhook skipped — status=${data.status} (not completed)`,
@@ -141,7 +143,11 @@ export class SafeHavenWebhookService {
     }
 
     // null/undefined responseCode is acceptable (virtualAccount.transfer omits it on success).
-    if (data.responseCode !== null && data.responseCode !== undefined && data.responseCode !== '00') {
+    if (
+      data.responseCode !== null &&
+      data.responseCode !== undefined &&
+      data.responseCode !== '00'
+    ) {
       this.logger.warn(
         `SafeHaven webhook skipped — responseCode=${data.responseCode} (not 00)`,
       );
@@ -153,9 +159,22 @@ export class SafeHavenWebhookService {
       return;
     }
 
+    if (isCreditEvent) {
+      await this.handleCreditEvent(eventType, data);
+    } else {
+      await this.handleDebitEvent(data);
+    }
+  }
+
+  // ─── Credit handler ────────────────────────────────────────────────────────
+
+  private async handleCreditEvent(
+    eventType: string | undefined,
+    data: SafeHavenWebhookData,
+  ): Promise<void> {
     // Derive a credit-side reference that never collides with the outbound debit
     // (reference has a unique constraint on the Transaction schema).
-    // New format:  BPT-DR-<ulid>  →  BPT-CR-<ulid>
+    // Format:  BPT-DR-<ulid>  →  BPT-CR-<ulid>
     // Legacy fallback for any BPT-<ulid> references already in the wild.
     const toCreditRef = (ref: string) =>
       ref.startsWith('BPT-DR-')
@@ -164,13 +183,13 @@ export class SafeHavenWebhookService {
 
     const rawIdempotencyKey = data.paymentReference
       ? toCreditRef(data.paymentReference)
-      : data.sessionId ?? data._id;
+      : (data.sessionId ?? data._id);
     const hashedIdempotencyKey = rawIdempotencyKey
       ? createHash('sha256').update(rawIdempotencyKey).digest('hex')
       : undefined;
     const txReference = data.paymentReference
       ? toCreditRef(data.paymentReference)
-      : data.sessionId ?? `SH-${ulid()}`;
+      : (data.sessionId ?? `SH-${ulid()}`);
 
     // ── Find the BridgePay account ────────────────────────────────────────────
     // account.credit        → data.account = SafeHaven account _id → match safehaven_id
@@ -189,7 +208,7 @@ export class SafeHavenWebhookService {
 
     if (!account) {
       this.logger.warn(
-        `SafeHaven webhook: no account found — safehaven_id=${data.account ?? 'N/A'}, creditAccountNumber=${data.creditAccountNumber ?? 'N/A'}`,
+        `SafeHaven credit webhook: no account found — safehaven_id=${data.account ?? 'N/A'}, creditAccountNumber=${data.creditAccountNumber ?? 'N/A'}`,
       );
       return;
     }
@@ -202,7 +221,7 @@ export class SafeHavenWebhookService {
 
     if (!wallet) {
       this.logger.error(
-        `SafeHaven webhook: no NGN wallet for user_id=${account.user_id}`,
+        `SafeHaven credit webhook: no NGN wallet for user_id=${account.user_id}`,
       );
       return;
     }
@@ -222,18 +241,15 @@ export class SafeHavenWebhookService {
         });
         if (senderAccount) {
           senderName = senderAccount.name ?? senderName;
-          senderAccountNumber = senderAccount.account_number ?? senderAccountNumber;
+          senderAccountNumber =
+            senderAccount.account_number ?? senderAccountNumber;
         }
       }
     }
 
-    const amountInKobo = Math.round(data.amount * 100);
+    const amountInKobo = Math.round(data.amount! * 100);
 
     // ── Claim idempotency slot before touching the wallet ─────────────────────
-    // Creating the transaction first (PENDING) uses the DB unique constraints on
-    // `reference` and `idempotency_key` as the true idempotency gate. This
-    // eliminates the TOCTOU race between a findOne check and a subsequent credit
-    // that exists when the check comes first.
     let tx: TransactionDocument;
     try {
       tx = await this.transactionModel.create({
@@ -257,13 +273,18 @@ export class SafeHavenWebhookService {
           session_id: data.sessionId ?? null,
           amount_naira: data.amount,
           fees_naira: data.fees ?? 0,
-          event_type: eventType ?? type ?? null,
+          event_type: eventType ?? data.type ?? null,
         },
       });
     } catch (err) {
-      if (err && typeof err === 'object' && 'code' in err && (err as { code: number }).code === 11000) {
+      if (
+        err &&
+        typeof err === 'object' &&
+        'code' in err &&
+        (err as { code: number }).code === 11000
+      ) {
         this.logger.log(
-          `SafeHaven webhook already processed (reference=${txReference}) — skipping`,
+          `SafeHaven credit webhook already processed (reference=${txReference}) — skipping`,
         );
         return;
       }
@@ -279,7 +300,7 @@ export class SafeHavenWebhookService {
 
     if (!updatedWallet) {
       this.logger.error(
-        `SafeHaven webhook: wallet credit failed for user_id=${account.user_id} — marking transaction FAILED`,
+        `SafeHaven credit webhook: wallet credit failed for user_id=${account.user_id} — marking transaction FAILED`,
       );
       await this.transactionModel.findByIdAndUpdate(tx._id, {
         status: TransactionStatus.FAILED,
@@ -299,13 +320,158 @@ export class SafeHavenWebhookService {
       receiver_id: String(account.user_id),
       activity_type: NotificationActivityType.CREDIT,
       title: 'Wallet Credited',
-      message: `Your wallet has been credited with ₦${data.amount.toLocaleString()} via inbound transfer.`,
+      message: `Your wallet has been credited with ₦${data.amount!.toLocaleString()} via inbound transfer.`,
       reference_id: tx._id.toString(),
       reference_type: 'transaction',
     });
 
     this.logger.log(
-      `SafeHaven webhook: credited ₦${data.amount} to user ${account.user_id} (account ${account.account_number}) — new balance ${updatedWallet.balance} kobo`,
+      `SafeHaven credit webhook: credited ₦${data.amount} to user ${account.user_id} (account ${account.account_number}) — new balance ${updatedWallet.balance} kobo`,
+    );
+  }
+
+  // ─── Debit handler ─────────────────────────────────────────────────────────
+
+  private async handleDebitEvent(data: SafeHavenWebhookData): Promise<void> {
+    // Look up the BridgePay account by safehaven_id, fallback to debitAccountNumber.
+    let account: AccountDocument | null = null;
+
+    if (data.account) {
+      account = await this.accountModel.findOne({ safehaven_id: data.account });
+    }
+    if (!account && data.debitAccountNumber) {
+      account = await this.accountModel.findOne({
+        account_number: data.debitAccountNumber,
+      });
+    }
+
+    if (!account) {
+      this.logger.warn(
+        `SafeHaven debit webhook: no account found — safehaven_id=${data.account ?? 'N/A'}, debitAccountNumber=${data.debitAccountNumber ?? 'N/A'}`,
+      );
+      return;
+    }
+
+    // ── Check if this is a BridgePay-initiated debit ──────────────────────────
+    // If we find a matching DEBIT transaction by paymentReference, the internal
+    // wallet has already been debited atomically. We just need to confirm it.
+    if (data.paymentReference) {
+      const existingTx = await this.transactionModel.findOne({
+        reference: data.paymentReference,
+        mode: TransactionMode.DEBIT,
+      });
+
+      if (existingTx) {
+        if (existingTx.status === TransactionStatus.PENDING) {
+          await this.transactionModel.findByIdAndUpdate(existingTx._id, {
+            status: TransactionStatus.COMPLETED,
+            transaction_status: TransactionStatus.COMPLETED,
+            'meta.provider_confirmed_at': new Date().toISOString(),
+            'meta.provider_safehaven_tx_id': data._id ?? null,
+            'meta.provider_session_id': data.sessionId ?? null,
+          });
+          this.logger.log(
+            `SafeHaven debit confirmed via webhook: ref=${data.paymentReference}, account=${account.account_number}`,
+          );
+        } else {
+          this.logger.log(
+            `SafeHaven debit webhook: tx already ${existingTx.status} (ref=${data.paymentReference}) — skipping`,
+          );
+        }
+        return;
+      }
+    }
+
+    // ── External / unrecognised debit — debit internal wallet ─────────────────
+    // This handles any debit on a user's subaccount that BridgePay did not initiate
+    // (e.g. a direct charge applied by SafeHaven).
+    const wallet = await this.walletModel.findOne({
+      user_id: account.user_id,
+      currency_code: 'NGN',
+    });
+
+    if (!wallet) {
+      this.logger.error(
+        `SafeHaven debit webhook: no NGN wallet for user_id=${account.user_id}`,
+      );
+      return;
+    }
+
+    const amountInKobo = Math.round(data.amount! * 100);
+    const txReference =
+      data.paymentReference ?? data.sessionId ?? `SH-DR-${ulid()}`;
+    const hashedIdempotencyKey = createHash('sha256')
+      .update(`debit-${txReference}`)
+      .digest('hex');
+
+    let tx: TransactionDocument;
+    try {
+      tx = await this.transactionModel.create({
+        user_id: account.user_id,
+        amount: amountInKobo,
+        fee: Math.round((data.fees ?? 0) * 100),
+        balance: null,
+        currency_code: 'NGN',
+        description: data.narration?.trim() || 'Outbound bank transfer',
+        reference: txReference,
+        type: TransactionType.BANK_TRANSFER,
+        mode: TransactionMode.DEBIT,
+        status: TransactionStatus.PENDING,
+        idempotency_key: hashedIdempotencyKey,
+        meta: {
+          provider: 'safehaven',
+          safehaven_tx_id: data._id ?? null,
+          debit_account_number: data.debitAccountNumber ?? null,
+          recipient_name: data.creditAccountName ?? null,
+          recipient_account_number: data.creditAccountNumber ?? null,
+          session_id: data.sessionId ?? null,
+          amount_naira: data.amount,
+          fees_naira: data.fees ?? 0,
+          event_type: 'account.debit',
+          external_debit: true,
+        },
+      });
+    } catch (err) {
+      if (
+        err &&
+        typeof err === 'object' &&
+        'code' in err &&
+        (err as { code: number }).code === 11000
+      ) {
+        this.logger.log(
+          `SafeHaven external debit webhook already processed (reference=${txReference}) — skipping`,
+        );
+        return;
+      }
+      throw err;
+    }
+
+    // Debit the wallet with a balance guard to prevent going negative.
+    const updatedWallet = await this.walletModel.findOneAndUpdate(
+      { _id: wallet._id, balance: { $gte: amountInKobo } },
+      { $inc: { balance: -amountInKobo } },
+      { new: true },
+    );
+
+    if (!updatedWallet) {
+      this.logger.error(
+        `SafeHaven external debit webhook: insufficient funds for user_id=${account.user_id} — marking FAILED`,
+      );
+      await this.transactionModel.findByIdAndUpdate(tx._id, {
+        status: TransactionStatus.FAILED,
+        transaction_status: TransactionStatus.FAILED,
+      });
+      return;
+    }
+
+    await this.transactionModel.findByIdAndUpdate(tx._id, {
+      status: TransactionStatus.COMPLETED,
+      transaction_status: TransactionStatus.COMPLETED,
+      balance: updatedWallet.balance,
+    });
+
+    this.logger.log(
+      `SafeHaven external debit webhook: ₦${data.amount} debited from user ${account.user_id} (account ${account.account_number}) — new balance ${updatedWallet.balance} kobo`,
     );
   }
 }

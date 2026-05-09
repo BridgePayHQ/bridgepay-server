@@ -677,6 +677,51 @@ Change your password while logged in by providing the old password.
 
 ---
 
+## 🔐 Security & Devices
+
+### List Active Sessions
+
+Retrieve a list of all active login sessions and devices.
+
+- **URL**: `/users/security/sessions`
+- **Method**: `GET`
+- **Auth Required**: Yes (JWT)
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "Sessions retrieved successfully",
+      "data": [
+        {
+          "id": "UUID",
+          "browser": "Arc 1.0",
+          "os": "Windows 11",
+          "device": "PC",
+          "ip_address": "1.2.3.4",
+          "location": "Lagos, Nigeria",
+          "last_active": "2024-05-09T10:00:00Z",
+          "is_current": true
+        }
+      ]
+    }
+    ```
+
+### Revoke Session
+
+Terminate a specific login session.
+
+- **URL**: `/users/security/sessions/:sessionId`
+- **Method**: `DELETE`
+- **Auth Required**: Yes (JWT)
+- **Success Response**:
+  - **Code**: 204 No Content
+
+---
+
+---
+
 ## 🔑 Transaction PIN
 
 ### Create PIN
@@ -816,7 +861,7 @@ Reset your transaction PIN using the recovery OTP received via email.
 
 ## 💸 Transfers (Internal & External)
 
-BridgePay supports both internal wallet-to-wallet transfers and external banking transfers (NIP).
+BridgePay supports both internal (book) transfers between BridgePay users and external NIP transfers to any Nigerian bank account. Both types share the same three-step flow and use the sender's own SafeHaven virtual subaccount as the debit source.
 
 ### Step 0: Get Banks
 
@@ -844,19 +889,22 @@ Retrieve a list of supported Nigerian banks for external transfers.
 
 ### Step 1: Resolve Recipient
 
-Look up a recipient. For internal transfers, use use email/username. For external transfers, provide a `bank_code`.
+Look up a recipient before initiating a transfer.
+
+- **Book transfer**: provide an email address or `@username` as `identifier`. Do **not** include `bank_code`.
+- **External NIP transfer**: provide an account number as `identifier` and the bank's `bank_code`.
 
 - **URL**: `/transfers/resolve`
 - **Method**: `POST`
 - **Auth Required**: Yes (JWT)
-- **Request Body**:
+- **Request Body (book transfer)**:
   ```json
-  {
-    "identifier": "0123456789",
-    "bank_code": "000013"
-  }
+  { "identifier": "john@example.com" }
   ```
-  > Omit `bank_code` for internal (BridgePay) transfers.
+- **Request Body (external NIP)**:
+  ```json
+  { "identifier": "0123456789", "bank_code": "000013" }
+  ```
 - **Success Response**:
   - **Code**: 200 OK
   - **Content**:
@@ -865,34 +913,35 @@ Look up a recipient. For internal transfers, use use email/username. For externa
       "status": "success",
       "message": "Recipient resolved successfully",
       "data": {
-        "user_id": null,
+        "user_id": "01KQ...",
         "name": "JOHN DOE",
-        "username": null,
-        "account_number": "0123456789",
-        "bank_name": "External Bank",
-        "bank_code": "000013",
-        "session_id": "ABC-123-XYZ"
-      },
-      "_links": {
-        "initiate": {
-          "href": "/api/v1/transfers/initiate",
-          "method": "POST",
-          "title": "Initiate Transfer"
-        }
+        "username": "@johndoe",
+        "account_number": "5017092659",
+        "bank_name": "BridgePay",
+        "bank_code": null,
+        "session_id": null
       }
     }
     ```
-  > For internal (BridgePay) recipients, `session_id` and `bank_code` will be `null`, and `username` will be set (e.g. `"@johndoe"`). The `session_id` returned here must be passed as-is to the initiate step.
+  > For external NIP, `user_id` and `username` are `null`; `bank_code` and `session_id` are populated. The `session_id` must be passed to the initiate step.
 
 ### Step 2: Initiate Transfer
 
-Create a pending transfer. For external transfers, include the `bank_code` and `session_id` returned from Step 1.
+Create a pending transfer record. No money moves at this step.
 
 - **URL**: `/transfers/initiate`
 - **Method**: `POST`
 - **Auth Required**: Yes (JWT)
-- **Wait Header Required**: `X-Idempotency-Key` (UUID v4)
-- **Request Body**:
+- **Required Header**: `X-Idempotency-Key: <uuid-v4>`
+- **Request Body (book transfer)**:
+  ```json
+  {
+    "identifier": "john@example.com",
+    "amount": 500,
+    "remark": "Support"
+  }
+  ```
+- **Request Body (external NIP)**:
   ```json
   {
     "identifier": "0123456789",
@@ -910,28 +959,19 @@ Create a pending transfer. For external transfers, include the `bank_code` and `
       "status": "success",
       "message": "Transfer initiated successfully",
       "data": {
-        "user_id": "01KQ2DZ...",
-        "amount": 500000,
-        "fee": 0,
-        "balance": null,
-        "currency_code": "NGN",
-        "description": "Support",
-        "reference": "BPT-01HXYZ...",
-        "type": "bank-transfer",
+        "_id": "6626f1c1e4...",
+        "reference": "BPT-DR-01HXYZ...",
+        "type": "book-transfer",
         "mode": "DEBIT",
         "status": "pending",
+        "amount": 50000,
+        "balance": null,
         "meta": {
           "amount_naira": 500,
-          "recipient_account_number": "0123456789",
-          "bank_code": "000013",
-          "session_id": "ABC-123-XYZ",
-          "recipient_name": "External Recipient"
+          "recipient_name": "JOHN DOE",
+          "recipient_username": "@johndoe",
+          "recipient_account_number": "5017092659"
         },
-        "idempotency_key": "uuid-v4-...",
-        "recipient_id": null,
-        "_id": "6626f1c1e4...",
-        "created_at": "...",
-        "updated_at": "...",
         "_links": {
           "confirm": {
             "href": "/api/v1/transfers/confirm?transaction_id=6626f1c1e4...",
@@ -942,20 +982,18 @@ Create a pending transfer. For external transfers, include the `bank_code` and `
       }
     }
     ```
-  > `balance` is always `null` at this stage — no funds have moved yet. It is populated with the sender's post-debit balance after the confirm step completes.
+  > `balance` is always `null` at this stage. It is populated with the sender's post-debit balance after confirm completes.
 
 ### Step 3: Confirm Transfer
 
-Finalize the transfer with your transaction PIN.
+Execute the transfer with the transaction PIN.
 
 - **URL**: `/transfers/confirm?transaction_id=6626f1c1e4...`
 - **Method**: `POST`
 - **Auth Required**: Yes (JWT)
 - **Request Body**:
   ```json
-  {
-    "pin": "1234"
-  }
+  { "pin": "1234" }
   ```
 - **Success Response**:
   - **Code**: 200 OK
@@ -966,64 +1004,20 @@ Finalize the transfer with your transaction PIN.
       "message": "Transfer completed successfully",
       "data": {
         "_id": "6626f1c1e4...",
-        "status": "Completed",
+        "status": "completed",
         "balance": 450000
       }
     }
     ```
-- **Idempotency**: Re-confirming an already-completed transfer returns the completed transaction (200) without double-debiting.
+- **Idempotency**: Re-confirming an already-completed transfer returns the completed record without double-debiting.
 
 ---
 
 ## 🛡️ KYC & Compliance
 
-### Get Account Tiers
-Retrieve all available account tiers and their respective limits.
+### Get Tiers & Requirement Progress
 
-- **URL**: `/kyc/tiers`
-- **Method**: `GET`
-- **Auth Required**: Yes (JWT)
-- **Success Response**:
-  - **Code**: 200 OK
-  - **Content**:
-    ```json
-    {
-      "status": "success",
-      "message": "Account tiers retrieved successfully",
-      "data": [
-        {
-          "level": 1,
-          "name": "Tier 1",
-          "limits": { "daily_limit": 50000000, "max_balance": 50000000 }
-        },
-        ...
-      ]
-    }
-    ```
-
-### Get KYC Status
-Retrieve current user's KYC status and history of submitted documents.
-
-- **URL**: `/kyc/status`
-- **Method**: `GET`
-- **Auth Required**: Yes (JWT)
-- **Success Response**:
-  - **Code**: 200 OK
-  - **Content**:
-    ```json
-    {
-      "status": "success",
-      "message": "KYC status retrieved successfully",
-      "data": {
-        "documents": [
-           { "type": "ID_CARD", "status": "APPROVED", "verified_at": "..." }
-        ]
-      }
-    }
-    ```
-
-### Get Tiers & Limits
-Retrieve all available account tiers and their associated limits. Returns the authenticated user's current tier for context.
+Retrieve all available account tiers, their respective limits, and the requirements needed to reach them. This endpoint calculates real-time progress (`is_met`) for each requirement based on the authenticated user's profile and documents.
 
 - **URL**: `/kyc/tiers`
 - **Method**: `GET`
@@ -1042,14 +1036,51 @@ Retrieve all available account tiers and their associated limits. Returns the au
             "name": "Tier 1",
             "limits": {
               "daily_limit": 5000000,
-              "max_balance": 30000000,
-              "card_single_limit_usd": 10000,
-              "card_balance_limit_usd": 100000
+              "max_balance": 30000000
             },
-            "required_documents": ["BVN", "PHONE_NUMBER", "DOB", "HOME_ADDRESS"]
+            "requirements": [
+              {
+                "type": "BVN",
+                "label": "Bank Verification Number",
+                "is_met": true
+              },
+              {
+                "type": "HOME_ADDRESS",
+                "label": "Residential Address",
+                "is_met": false
+              }
+            ]
           }
         ],
         "current_tier": 1
+      }
+    }
+    ```
+
+### Get KYC Document Status
+
+Retrieve the current status of all submitted KYC documents.
+
+- **URL**: `/kyc/status`
+- **Method**: `GET`
+- **Auth Required**: Yes (JWT)
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "KYC status retrieved successfully",
+      "data": {
+        "documents": [
+           {
+             "type": "ID_CARD",
+             "document_number": "A12345678",
+             "status": "APPROVED",
+             "file_url": "...",
+             "verified_at": "..."
+           }
+        ]
       }
     }
     ```
@@ -1078,6 +1109,105 @@ Submit a document for KYC verification.
       "data": { ... }
     }
     ```
+
+---
+
+## 🔑 Admin Authentication
+
+### Step 1: Check Admin Identity
+
+Verify if an administrative account exists for the given identity.
+
+- **URL**: `/admin/auth/login/check`
+- **Method**: `POST`
+- **Auth Required**: No
+- **Request Body**:
+  ```json
+  {
+    "identity": "admin@bridgepay.com"
+  }
+  ```
+- **Success Response**:
+  - **Code**: 200 OK
+
+### Step 2: Admin Password Authentication
+
+Validate admin password and trigger administrative OTP.
+
+- **URL**: `/admin/auth/login/authenticate`
+- **Method**: `POST`
+- **Auth Required**: No
+- **Request Body**:
+  ```json
+  {
+    "identity": "admin@bridgepay.com",
+    "password": "secureadminpass"
+  }
+  ```
+- **Success Response**:
+  - **Code**: 200 OK
+
+### Step 3: Admin OTP Verification
+
+Submit administrative OTP to receive session token.
+
+- **URL**: `/admin/auth/login/otp-verify`
+- **Method**: `POST`
+- **Auth Required**: No
+- **Request Body**:
+  ```json
+  {
+    "identity": "admin@bridgepay.com",
+    "otp": "123456"
+  }
+  ```
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "Admin Login successful",
+      "data": {
+        "accessToken": "ey...",
+        "admin": { ... }
+      }
+    }
+    ```
+
+---
+
+## 👥 Admin Management
+
+### Cold Invite Admin
+
+Bypass internal auth using a secret key to seed the first admins.
+
+- **URL**: `/admin/invite/cold`
+- **Method**: `POST`
+- **Auth Required**: No (Requires `INVITE_SECRET` in body)
+- **Request Body**:
+  ```json
+  {
+    "email": "superadmin@bridgepay.com",
+    "secret": "your-cold-invite-secret"
+  }
+  ```
+
+### Invite Admin
+
+Create a new admin account via an existing administrative session.
+
+- **URL**: `/admin/invite`
+- **Method**: `POST`
+- **Auth Required**: Yes (SUPER_ADMIN or ADMIN Role)
+- **Request Body**:
+  ```json
+  {
+    "email": "newadmin@bridgepay.com",
+    "role": "ADMIN"
+  }
+  ```
 
 ---
 
@@ -1134,6 +1264,25 @@ Retrieve full configurations for all tiers.
 - **URL**: `/admin/kyc/tiers`
 - **Method**: `GET`
 - **Auth Required**: Yes (JWT + ADMIN Role)
+
+### Create Tier
+
+Create a new account tier with specified limits and requirements.
+
+- **URL**: `/admin/kyc/tiers`
+- **Method**: `POST`
+- **Auth Required**: Yes (ADMIN Role)
+- **Request Body**:
+  ```json
+  {
+    "level": 4,
+    "name": "Elite",
+    "limits": {
+      "daily_limit": 100000000,
+      "max_balance": 100000000
+    }
+  }
+  ```
 
 ### Update Tier
 Update the limits or requirements for a specific tier.
@@ -1242,6 +1391,37 @@ The server emits real-time notifications to connected clients via the `/notifica
     }
   }
   ```
+
+---
+
+## 📁 Storage & File Uploads
+
+### Upload File
+Upload a file (image or document) directly to AWS S3. Images are automatically optimized (resized and compressed) before storage.
+
+- **URL**: `/storage/upload`
+- **Method**: `POST`
+- **Auth Required**: No
+- **Request Body**: `multipart/form-data`
+  - `file`: The binary file to upload.
+- **Success Response**:
+  - **Code**: 201 Created
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "File uploaded successfully",
+      "data": {
+        "url": "https://bridgepay-live.s3.amazonaws.com/uploads/uuid.jpg",
+        "key": "uploads/uuid.jpg",
+        "size": 123456,
+        "original_name": "passport.jpg",
+        "mime_type": "image/jpeg"
+      }
+    }
+    ```
+
+---
 
 ---
 
