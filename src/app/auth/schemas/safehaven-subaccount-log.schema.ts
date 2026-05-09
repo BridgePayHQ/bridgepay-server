@@ -9,12 +9,11 @@ export type SafeHavenSubAccountLogDocument =
   collection: 'safehaven_subaccount_logs',
 })
 export class SafeHavenSubAccountLog {
-  @Prop({ required: true, unique: true, index: true })
-  id: string;
-
+  /** References User._id (as string). */
   @Prop({ required: false, index: true })
   user_id: string;
 
+  /** References Wallet._id (as string). */
   @Prop({ required: false })
   wallet_id: string;
 

@@ -53,7 +53,7 @@ export class TransfersResource extends SafeHavenResourceAbstract {
    * Get list of all supported banks
    */
   async getBanks(): Promise<Bank[]> {
-    const response = await this.client.get('/transfers/banks');
+    const response = await this.client.get<RawBank[]>('/transfers/banks');
     const data = this.processResponse<RawBank[]>(response);
     
     // Map raw data to clean format (omit bulky fields)
@@ -69,7 +69,7 @@ export class TransfersResource extends SafeHavenResourceAbstract {
    * Perform name enquiry to resolve account details
    */
   async nameEnquiry(payload: NameEnquiryRequest): Promise<NameEnquiryResponse> {
-    const response = await this.client.post('/transfers/name-enquiry', payload);
+    const response = await this.client.post<NameEnquiryResponse>('/transfers/name-enquiry', payload);
     return this.processResponse<NameEnquiryResponse>(response);
   }
 
@@ -77,7 +77,7 @@ export class TransfersResource extends SafeHavenResourceAbstract {
    * Execute a transfer (NIP or Intra-bank)
    */
   async transfer(payload: TransferRequest): Promise<TransferResponse> {
-    const response = await this.client.post('/transfers', payload);
+    const response = await this.client.post<TransferResponse>('/transfers', payload);
     return this.processResponse<TransferResponse>(response);
   }
 
@@ -85,7 +85,7 @@ export class TransfersResource extends SafeHavenResourceAbstract {
    * Query transaction status (TQS)
    */
   async getStatus(sessionId: string): Promise<TransferResponse> {
-    const response = await this.client.post('/transfers/tqs', { sessionId });
+    const response = await this.client.post<TransferResponse>('/transfers/tqs', { sessionId });
     return this.processResponse<TransferResponse>(response);
   }
 }

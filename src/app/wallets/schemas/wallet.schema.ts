@@ -8,18 +8,14 @@ export type WalletDocument = HydratedDocument<Wallet>;
   collection: 'wallets',
 })
 export class Wallet {
-  /** Application-level unique ID (ULID). */
-  @Prop({ required: true, unique: true, index: true })
-  id: string;
-
-  /** References User.id (not MongoDB _id). */
+  /** References User._id (as string). */
   @Prop({ required: true, index: true })
   user_id: string;
 
   @Prop({ required: true })
   wallet_name: string;
 
-  /** ISO currency code, e.g. 'NGN'. (Mapping to currency_id in backend) */
+  /** ISO currency code, e.g. 'NGN'. */
   @Prop({ required: true, default: 'NGN' })
   currency_code: string;
 
@@ -27,6 +23,7 @@ export class Wallet {
   @Prop({ required: true, default: 0 })
   balance: number;
 
+  /** SafeHaven account_id linked to this wallet (if provisioned). */
   @Prop({ required: false, nullable: true, default: null })
   account_id?: string;
 

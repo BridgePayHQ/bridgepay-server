@@ -14,6 +14,8 @@ import { WebhooksModule } from './app/webhooks/webhooks.module';
 import { KYCModule } from './app/master/kyc/kyc.module';
 import { BullModule } from '@nestjs/bullmq';
 import { NotificationsModule } from './app/notifications/notifications.module';
+import { SecurityModule } from './app/security/security.module';
+import { StorageModule } from './common/storage/storage.module';
 import { AppController } from './app.controller';
 
 /**
@@ -96,6 +98,8 @@ import { AppController } from './app.controller';
 
     // ── Phase 4 ──────────────────────────────────────────────────────────────
     KYCModule,
+    SecurityModule,
+    StorageModule,
   ],
   controllers: [AppController],
 })

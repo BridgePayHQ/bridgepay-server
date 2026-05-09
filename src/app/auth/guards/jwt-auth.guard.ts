@@ -10,17 +10,20 @@ import { Request } from 'express';
 import { IS_PUBLIC_KEY } from '../../../common/decorators';
 
 import { UserRole } from '../../../common/enums/roles.enum';
+import { SessionService } from '../../security/services/session.service';
 
 interface JwtPayload {
   sub: string;
   email: string;
   roles: UserRole[];
+  sid: string;
 }
 
 interface RequestUser {
   id: string;
   email: string;
   roles: UserRole[];
+  sid: string;
 }
 
 interface AuthenticatedRequest extends Request {
@@ -32,6 +35,7 @@ export class JwtAuthGuard implements CanActivate {
   constructor(
     private jwtService: JwtService,
     private reflector: Reflector,
+    private sessionService: SessionService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -50,14 +54,27 @@ export class JwtAuthGuard implements CanActivate {
     }
     try {
       const payload = await this.jwtService.verifyAsync<JwtPayload>(token);
+      
+      // Validate session
+      if (payload.sid) {
+        const isValid = await this.sessionService.validateSession(payload.sid);
+        if (!isValid) {
+          throw new UnauthorizedException('Session has been revoked');
+        }
+        // Update last active (fire and forget)
+        this.sessionService.updateLastActive(payload.sid).catch(() => {});
+      }
+
       // We assign the payload to the request object here
       // so that we can access it in our route handlers
       request.user = {
         id: payload.sub,
         email: payload.email,
         roles: payload.roles,
+        sid: payload.sid,
       };
-    } catch {
+    } catch (e) {
+      if (e instanceof UnauthorizedException) throw e;
       throw new UnauthorizedException();
     }
     return true;

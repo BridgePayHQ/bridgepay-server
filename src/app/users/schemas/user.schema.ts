@@ -5,7 +5,7 @@ import { UserStatus } from '@common/enums/status.enum';
 
 import { Address, AddressSchema } from '@common/schemas/address.schema';
 
-export type UserDocument = HydratedDocument<User> & { id: string };
+export type UserDocument = HydratedDocument<User>;
 
 export interface UserPhone {
   phone_country_code: string;
@@ -25,21 +25,6 @@ export enum EmploymentStatus {
   collection: 'users',
 })
 export class User {
-  /** Application-level unique ID (ULID). Separate from MongoDB's `_id`. */
-  @Prop({ required: true, unique: true, index: true })
-  id: string;
-
-  @Prop({ required: false, type: String, nullable: true, default: null })
-  sudo_id: string;
-
-  @Prop({
-    required: false,
-    type: String,
-    nullable: true,
-    default: 'MAPLERAD_USER',
-  })
-  maplerad_id: string;
-
   @Prop({ required: true, unique: true, index: true, lowercase: true })
   email: string;
 
@@ -85,30 +70,20 @@ export class User {
   @Prop({ required: false, type: AddressSchema, default: {} })
   address: Address;
 
-  /** The identity type used during registration. */
+  /** The identity type used during registration (BVN or NIN). */
   @Prop({ required: false, enum: ['BVN', 'NIN'] })
   identity_type: string;
 
-  /** The BVN or NIN number provided during registration (identification_number). */
+  /** The BVN or NIN number provided during registration. */
   @Prop({ required: false })
   identity_number: string;
 
+  /** SafeHaven's `_id` for the identity verification record. */
   @Prop({ required: false, nullable: true, default: null })
-  bvn?: string;
-
-  @Prop({ required: false, nullable: true, default: null })
-  identification_number?: string;
-
-  /** SafeHaven's `_id` for the identity verification record (bvn_verification_id). */
-  @Prop({ required: false, nullable: true, default: null })
-  bvn_verification_id?: string;
-
-  /** Deprecated/Secondary SafeHaven identity ID field. */
-  @Prop()
   safehaven_identity_id?: string;
 
-  /** SafeHaven's sub-account ID (populated after sub-account creation). */
-  @Prop()
+  /** SafeHaven's sub-account `_id` (populated after sub-account creation). */
+  @Prop({ required: false, nullable: true, default: null })
   safehaven_id?: string;
 
   @Prop({
@@ -139,9 +114,6 @@ export class User {
   /** KYC tier level (0 = unverified, increases with KYC completion). */
   @Prop({ default: 0 })
   tier: number;
-
-  @Prop({ default: '0' })
-  kyc_level: string;
 
   @Prop({ required: false, nullable: true, default: null })
   kyc_approved_on?: Date;
@@ -205,6 +177,10 @@ export class User {
 
   @Prop({ required: false, nullable: true, default: null, select: false })
   transaction_pin?: string;
+
+  /** List of trusted/successful login IP addresses. */
+  @Prop({ type: [String], default: [] })
+  ip_addresses: string[];
 }
 
 export const UserSchema = SchemaFactory.createForClass(User);

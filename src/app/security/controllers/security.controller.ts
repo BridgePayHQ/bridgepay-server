@@ -1,0 +1,73 @@
+import {
+  Controller,
+  Get,
+  Delete,
+  Param,
+  UseGuards,
+  Request as NestRequest,
+  HttpCode,
+  HttpStatus,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Request } from 'express';
+import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { SessionService } from '../services/session.service';
+import { ResponseMessage } from '@common/decorators';
+import { Session } from '../schemas/session.schema';
+
+interface AuthenticatedRequest extends Request {
+  user: {
+    id: string;
+    sid: string;
+  };
+}
+
+@ApiTags('Security')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard)
+@Controller('users/security')
+export class SecurityController {
+  constructor(private readonly sessionService: SessionService) {}
+
+  @Get('sessions')
+  @ApiOperation({
+    summary: 'List Active Sessions',
+    description: 'Returns a list of all active login sessions and devices for the authenticated user.',
+  })
+  @ResponseMessage('Sessions retrieved successfully')
+  async getSessions(@NestRequest() req: AuthenticatedRequest) {
+    const userId = req.user.id;
+    const currentSessionId = req.user.sid;
+    const sessions = await this.sessionService.getActiveSessions(userId);
+
+    return sessions.map((session: Session) => {
+      const sessionId = session._id?.toString() || '';
+      return {
+        id: sessionId,
+        browser: session.browser,
+        os: session.os,
+        device: session.device,
+        ip_address: session.ip_address,
+        location: session.location,
+        last_active: session.last_active,
+        is_current: sessionId === currentSessionId,
+      };
+    });
+  }
+
+  @Delete('sessions/:sessionId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Revoke Session',
+    description: 'Terminates a specific login session. If the session is the current one, the user will be logged out.',
+  })
+  @ResponseMessage('Session revoked successfully')
+  async revokeSession(
+    @NestRequest() req: AuthenticatedRequest,
+    @Param('sessionId') sessionId: string,
+  ) {
+    const userId = req.user.id;
+    await this.sessionService.revokeSession(userId, sessionId);
+    return null;
+  }
+}

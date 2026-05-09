@@ -120,7 +120,7 @@ export class KYCService {
     const hasUtility = docTypes.has(KYCDocumentType.UTILITY_BILL);
 
     // Address verification (prerequisite for Tier 2)
-    const user = await this.userModel.findOne({ id: userId });
+    const user = await this.userModel.findById(userId);
     const oldTier = user?.tier;
 
     const hasPopulatedAddress = 
@@ -135,8 +135,8 @@ export class KYCService {
 
     if (oldTier !== newTier) {
       await this.userModel.findOneAndUpdate(
-        { id: userId },
-        { tier: newTier, kyc_level: String(newTier) }
+        { _id: userId },
+        { tier: newTier }
       );
 
       await this.notificationService.enqueueNotification({
@@ -155,8 +155,8 @@ export class KYCService {
 
   async setTier(userId: string, level: TierLevel) {
     const user = await this.userModel.findOneAndUpdate(
-      { id: userId },
-      { tier: level, kyc_level: String(level) },
+      { _id: userId },
+      { tier: level },
       { new: true }
     );
 

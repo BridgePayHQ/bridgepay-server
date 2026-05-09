@@ -9,15 +9,11 @@ export type AccountDocument = HydratedDocument<Account>;
  */
 @Schema({ timestamps: true, collection: 'accounts' })
 export class Account {
-  /** Application-level unique ID (ULID). */
-  @Prop({ required: true, unique: true, index: true })
-  id: string;
-
-  /** References User.id. */
+  /** References User._id (as string). */
   @Prop({ required: true, index: true })
   user_id: string;
 
-  /** References Wallet.id. */
+  /** References Wallet._id (as string). */
   @Prop({ required: true })
   wallet_id: string;
 
@@ -32,17 +28,13 @@ export class Account {
   @Prop({ required: true, unique: true })
   account_number: string;
 
-  /** Legacy field to satisfy unique index 'number_1' in existing databases. */
-  @Prop({ required: false, unique: true, sparse: true })
-  number?: string;
-
   @Prop({ required: true })
   name: string;
 
   @Prop({ required: true })
   bank: string;
 
-  /** SafeHaven's internal `_id` for this sub-account. Stored so we can call GET /accounts/{id} later (balance, status). */
+  /** SafeHaven's internal `_id` for this sub-account. */
   @Prop({ type: String, default: null })
   safehaven_id: string | null;
 }

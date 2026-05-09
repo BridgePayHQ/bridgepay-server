@@ -6,6 +6,7 @@ import { Model, Types } from 'mongoose';
 import { Notification, NotificationDocument } from './schemas/notification.schema';
 import { NotificationGateway } from './notification.gateway';
 import { NotificationPayload } from './notification.service';
+import { NotificationMailService } from './services/notification-mail.service';
 
 @Processor('notifications')
 export class NotificationProcessor extends WorkerHost {
@@ -15,6 +16,7 @@ export class NotificationProcessor extends WorkerHost {
     @InjectModel(Notification.name)
     private readonly notificationModel: Model<NotificationDocument>,
     private readonly notificationGateway: NotificationGateway,
+    private readonly notificationMailService: NotificationMailService,
   ) {
     super();
   }
@@ -51,7 +53,12 @@ export class NotificationProcessor extends WorkerHost {
         metadata: notification.metadata,
       });
 
-      this.logger.log(`Notification processed and sent to user: ${data.receiver_id}`);
+      this.logger.log(`Notification processed and sent to user via Socket: ${data.receiver_id}`);
+      
+      // 3. Send Email (non-blocking)
+      this.notificationMailService.handleNotificationEmail(notification)
+        .catch((err: unknown) => this.logger.error(`Failed to send notification email: ${err instanceof Error ? err.message : String(err)}`));
+
       return { success: true, notificationId: notification._id };
     } catch (error: unknown) {
       const errorMessage = error instanceof Error ? error.message : String(error);

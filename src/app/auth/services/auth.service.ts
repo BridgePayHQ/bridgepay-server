@@ -1,20 +1,19 @@
 import {
-  ConflictException,
   Injectable,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { FilterQuery, Model } from 'mongoose';
+import { FilterQuery, Model, UpdateQuery } from 'mongoose';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import { AuthException } from '@common/exceptions/auth.exception';
-import { ValidationException } from '@common/exceptions/validation.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { User, UserDocument } from '../../users/schemas/user.schema';
 import { OtpService } from './otp.service';
 import { NotificationService } from '../../notifications/notification.service';
 import { NotificationActivityType } from '../../notifications/schemas/notification.schema';
+import { SessionService } from '../../security/services/session.service';
 
 /**
  * Handles multi-step authentication for existing accounts.
@@ -29,6 +28,7 @@ export class AuthService {
     private readonly jwtService: JwtService,
     private readonly otpService: OtpService,
     private readonly notificationService: NotificationService,
+    private readonly sessionService: SessionService,
   ) {}
 
   /**
@@ -48,7 +48,7 @@ export class AuthService {
   /**
    * Step 2: Authenticate with password and trigger OTP.
    */
-  async authenticate(identity: string, password: string): Promise<void> {
+  async authenticate(identity: string, password: string, ipAddress?: string): Promise<void> {
     const user = await this.findUserByIdentity(identity, true);
 
     if (!user) {
@@ -71,7 +71,7 @@ export class AuthService {
     const expiresAt = this.otpService.expiresAt();
 
     await this.userModel.updateOne(
-      { id: user.id as string },
+      { _id: user._id },
       {
         login_otp: otp,
         login_otp_expires_at: expiresAt,
@@ -81,7 +81,11 @@ export class AuthService {
     // Send OTP via email
     // Note: If we had SMS, we'd check if it's a phone number and send SMS instead.
     // For now, we follow the design which shows "Verify Your Email".
-    await this.otpService.sendEmailVerification(user.email, otp);
+    const isNewIp = !!(ipAddress && !user.ip_addresses?.includes(ipAddress));
+    await this.otpService.sendEmailVerification(user.email, otp, {
+      isNewIp,
+      ipAddress,
+    });
 
     this.logger.log(`Login OTP sent to ${user.email}`);
   }
@@ -89,7 +93,7 @@ export class AuthService {
   /**
    * Step 3: Verify OTP and issue JWT.
    */
-  async verifyOtp(identity: string, otp: string) {
+  async verifyOtp(identity: string, otp: string, ipAddress?: string, userAgent?: string) {
     const user = await this.findUserByIdentity(identity, false, true);
 
     if (!user) {
@@ -107,34 +111,51 @@ export class AuthService {
       throw new AuthException('OTP has expired.', ErrorCodes.TOKEN_EXPIRED);
     }
 
+    // Detect if IP is new
+    const isNewIp = !!(ipAddress && !user.ip_addresses?.includes(ipAddress));
+    const updateOps: UpdateQuery<UserDocument> = {
+      $unset: { login_otp: 1, login_otp_expires_at: 1 },
+      $set: { last_login: new Date() },
+    };
+
+    if (isNewIp) {
+      updateOps.$addToSet = { ip_addresses: ipAddress };
+    }
+
     // Clear OTP and update last_login
-    await this.userModel.updateOne(
-      { id: user.id as string },
-      {
-        $unset: { login_otp: 1, login_otp_expires_at: 1 },
-        last_login: new Date(),
-      },
+    await this.userModel.updateOne({ _id: user._id }, updateOps);
+
+    // Create session
+    const sessionId = await this.sessionService.createSession(
+      user._id.toString(),
+      ipAddress ?? 'unknown',
+      userAgent || 'unknown',
     );
 
     const accessToken = this.jwtService.sign({
-      sub: user.id as string,
+      sub: user._id.toString(),
       email: user.email,
       roles: user.roles,
+      sid: sessionId,
     });
 
-    this.logger.log(`User logged in via 3-step auth: ${user.email}`);
+    this.logger.log(
+      `User logged in via 3-step auth: ${user.email} (IP: ${ipAddress ?? 'unknown'}, New: ${isNewIp})`,
+    );
 
     await this.notificationService.enqueueNotification({
-      receiver_id: user.id as string,
+      receiver_id: user._id.toString(),
       activity_type: NotificationActivityType.SECURITY,
-      title: 'New Login Detected',
-      message: 'A new login to your BridgePay account was detected. If this wasn\'t you, change your password immediately.',
+      title: isNewIp ? 'New Login Detected' : 'Successful Login',
+      message: isNewIp
+        ? `A new login to your BridgePay account was detected from a new IP address: ${ipAddress}. If this wasn't you, change your password immediately.`
+        : `You successfully logged into your BridgePay account.`,
     });
 
     return {
       accessToken,
       user: {
-        id: user.id as string,
+        id: user._id.toString(),
         email: user.email,
         firstname: user.firstname,
         lastname: user.lastname,
@@ -149,8 +170,7 @@ export class AuthService {
 
     const user = await this.userModel
       .findOne({ email })
-      .select('+password')
-      .lean<User>();
+      .select('+password');
 
     if (!user) {
       throw new AuthException(
@@ -169,14 +189,14 @@ export class AuthService {
 
     // Fire-and-forget last_login update — non-critical
     this.userModel
-      .updateOne({ id: user.id }, { last_login: new Date() })
+      .updateOne({ _id: user._id }, { last_login: new Date() })
       .exec()
       .catch((err) =>
         this.logger.warn(`Failed to update last_login for ${email}`, err),
       );
 
     const accessToken = this.jwtService.sign({
-      sub: user.id,
+      sub: user._id.toString(),
       email: user.email,
       roles: user.roles,
     });
@@ -186,7 +206,7 @@ export class AuthService {
     return {
       accessToken,
       user: {
-        id: user.id,
+        id: user._id.toString(),
         email: user.email,
         firstname: user.firstname,
         lastname: user.lastname,
@@ -254,14 +274,14 @@ export class AuthService {
     const expiresAt = this.otpService.expiresAt();
 
     await this.userModel.updateOne(
-      { id: user.id },
+      { _id: user._id },
       {
         security_otp: otp,
         security_otp_expires_at: expiresAt,
       },
     );
 
-    // TODO: Use a specific email template for password reset if available
+    // Send password reset OTP
     await this.otpService.sendEmailVerification(user.email, otp);
     this.logger.log(`Password reset OTP sent to ${user.email}`);
   }
@@ -293,7 +313,7 @@ export class AuthService {
     const hashedPassword = await bcrypt.hash(password, 10);
 
     await this.userModel.updateOne(
-      { id: user.id },
+      { _id: user._id },
       {
         password: hashedPassword,
         $unset: { security_otp: 1, security_otp_expires_at: 1 },
@@ -303,7 +323,7 @@ export class AuthService {
     this.logger.log(`Password reset successful for ${user.email}`);
 
     await this.notificationService.enqueueNotification({
-      receiver_id: user.id as string,
+      receiver_id: user._id.toString(),
       activity_type: NotificationActivityType.SECURITY,
       title: 'Password Reset Successful',
       message: 'Your password has been reset successfully. If you did not request this, contact support immediately.',
@@ -319,7 +339,7 @@ export class AuthService {
     newPassword: string,
   ): Promise<void> {
     const user = await this.userModel
-      .findOne({ id: userId })
+      .findById(userId)
       .select('+password');
 
     if (!user) {
@@ -337,7 +357,7 @@ export class AuthService {
     const hashedPassword = await bcrypt.hash(newPassword, 10);
 
     await this.userModel.updateOne(
-      { id: userId },
+      { _id: user._id },
       { password: hashedPassword },
     );
 
