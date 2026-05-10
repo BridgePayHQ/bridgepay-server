@@ -127,29 +127,9 @@ export class SafeHavenWebhookService {
       return;
     }
 
-    // ── Shared guards ─────────────────────────────────────────────────────────
-    if (data.status?.toLowerCase() !== 'completed') {
-      this.logger.debug(
-        `SafeHaven webhook skipped — status=${data.status} (not completed)`,
-      );
-      return;
-    }
-
     if (data.isReversed) {
       this.logger.warn(
         `SafeHaven webhook skipped — transaction is reversed (paymentReference=${data.paymentReference})`,
-      );
-      return;
-    }
-
-    // null/undefined responseCode is acceptable (virtualAccount.transfer omits it on success).
-    if (
-      data.responseCode !== null &&
-      data.responseCode !== undefined &&
-      data.responseCode !== '00'
-    ) {
-      this.logger.warn(
-        `SafeHaven webhook skipped — responseCode=${data.responseCode} (not 00)`,
       );
       return;
     }
@@ -160,8 +140,41 @@ export class SafeHavenWebhookService {
     }
 
     if (isCreditEvent) {
+      // Credits: only act on fully-completed credits to avoid partial-state bugs.
+      if (data.status?.toLowerCase() !== 'completed') {
+        this.logger.debug(
+          `SafeHaven credit webhook skipped — status=${data.status} (not completed)`,
+        );
+        return;
+      }
+
+      // null/undefined responseCode is acceptable (virtualAccount.transfer omits it on success).
+      if (
+        data.responseCode !== null &&
+        data.responseCode !== undefined &&
+        data.responseCode !== '00'
+      ) {
+        this.logger.warn(
+          `SafeHaven credit webhook skipped — responseCode=${data.responseCode} (not 00)`,
+        );
+        return;
+      }
+
       await this.handleCreditEvent(eventType, data);
     } else {
+      // Debits: SafeHaven sends status "Created" on initiation and "Completed"
+      // on settlement — both are non-failure states and we want to confirm the
+      // BridgePay PENDING transaction in either case. Hard-skip only explicit
+      // failure/cancellation statuses.
+      const debitFailureStatuses = new Set(['failed', 'canceled', 'cancelled', 'reversed']);
+      const statusLower = data.status?.toLowerCase();
+      if (statusLower && debitFailureStatuses.has(statusLower)) {
+        this.logger.warn(
+          `SafeHaven debit webhook skipped — terminal failure status=${data.status} (paymentReference=${data.paymentReference})`,
+        );
+        return;
+      }
+
       await this.handleDebitEvent(data);
     }
   }
@@ -362,7 +375,10 @@ export class SafeHavenWebhookService {
       });
 
       if (existingTx) {
-        if (existingTx.status === TransactionStatus.PENDING) {
+        if (
+          existingTx.status === TransactionStatus.PENDING ||
+          existingTx.status === TransactionStatus.PROCESSING
+        ) {
           await this.transactionModel.findByIdAndUpdate(existingTx._id, {
             status: TransactionStatus.COMPLETED,
             transaction_status: TransactionStatus.COMPLETED,
