@@ -41,23 +41,34 @@ export class NotificationProcessor extends WorkerHost {
         reference_id: data.reference_id ? new Types.ObjectId(data.reference_id) : undefined,
       });
 
-      // 2. Emit via Socket.io
-      const notificationObj = notification.toObject() as unknown as Record<string, unknown> & { createdAt: Date };
-      this.notificationGateway.sendToUser(data.receiver_id, 'notification', {
-        id: notification._id,
-        activity_type: notification.activity_type,
-        title: notification.title,
-        message: notification.message,
-        createdAt: notificationObj.createdAt,
-        is_read: notification.is_read,
-        metadata: notification.metadata,
-      });
+      // 2. Emit via Socket.io (non-blocking — a missing WS connection must never
+      // prevent the email from being sent)
+      try {
+        const notificationObj = notification.toObject() as unknown as Record<string, unknown> & { createdAt: Date };
+        this.notificationGateway.sendToUser(data.receiver_id, 'notification', {
+          id: notification._id,
+          activity_type: notification.activity_type,
+          title: notification.title,
+          message: notification.message,
+          createdAt: notificationObj.createdAt,
+          is_read: notification.is_read,
+          metadata: notification.metadata,
+        });
+        this.logger.log(`Notification sent to user via Socket: ${data.receiver_id}`);
+      } catch (socketErr: unknown) {
+        this.logger.warn(
+          `Socket emit failed (non-fatal): ${socketErr instanceof Error ? socketErr.message : String(socketErr)}`,
+        );
+      }
 
-      this.logger.log(`Notification processed and sent to user via Socket: ${data.receiver_id}`);
-      
-      // 3. Send Email (non-blocking)
-      this.notificationMailService.handleNotificationEmail(notification)
-        .catch((err: unknown) => this.logger.error(`Failed to send notification email: ${err instanceof Error ? err.message : String(err)}`));
+      // 3. Send Email
+      await this.notificationMailService
+        .handleNotificationEmail(notification)
+        .catch((err: unknown) =>
+          this.logger.error(
+            `Failed to send notification email for user ${data.receiver_id}: ${err instanceof Error ? err.message : String(err)}`,
+          ),
+        );
 
       return { success: true, notificationId: notification._id };
     } catch (error: unknown) {

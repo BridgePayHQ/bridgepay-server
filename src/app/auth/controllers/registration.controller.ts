@@ -8,6 +8,7 @@ import {
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
+import { getUserIpAddress } from '@common/utils/request.util';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ResponseMessage, HateoasLinks } from '@common/decorators';
 import { RegistrationService } from '../services/registration.service';
@@ -215,7 +216,7 @@ export class RegistrationController {
     @Req() req: RegistrationRequest,
     @Body() dto: CompleteRegistrationDto,
   ) {
-    const ipAddress = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ?? req.ip;
+    const ipAddress = getUserIpAddress(req);
     const userAgent = req.headers['user-agent'] ?? 'unknown';
     return this.registrationService.completeRegistration(
       req.registrationSession,

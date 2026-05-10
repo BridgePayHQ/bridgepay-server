@@ -497,6 +497,19 @@ export class RegistrationService {
       },
     });
 
+    // Send a login confirmation email for the automatic login at registration.
+    // The registration IP was just added to ip_addresses, so this is a trusted login.
+    await this.notificationService.enqueueNotification({
+      receiver_id: userId,
+      activity_type: NotificationActivityType.SECURITY,
+      title: 'Successful Login',
+      message: 'You successfully logged into your BridgePay account.',
+      metadata: {
+        login_type: 'trusted',
+        ip_address: ipAddress ?? null,
+      },
+    });
+
     return {
       accessToken,
       user: {

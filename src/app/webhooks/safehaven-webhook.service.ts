@@ -111,13 +111,24 @@ export class SafeHavenWebhookService {
       `SafeHaven webhook received: eventType=${eventType ?? 'none'}, type=${type ?? 'none'}`,
     );
 
+    // SafeHaven uses two different outer shapes depending on how the webhook
+    // was triggered:
+    //   account.credit / account.debit  →  eventType = "account.credit"|"account.debit", type = "transfer"
+    //   virtualAccount.transfer         →  no eventType, type = "virtualAccount.transfer"
+    //   production inward NIP           →  no eventType, type = "transfer", data.type = "Inwards"
+    //   production outward NIP          →  no eventType, type = "transfer", data.type = "Outwards"
+    const innerType = data?.type?.toLowerCase();
     const isCreditEvent =
-      eventType === 'account.credit' || type === 'virtualAccount.transfer';
-    const isDebitEvent = eventType === 'account.debit';
+      eventType === 'account.credit' ||
+      type === 'virtualAccount.transfer' ||
+      (type === 'transfer' && innerType === 'inwards');
+    const isDebitEvent =
+      eventType === 'account.debit' ||
+      (type === 'transfer' && innerType === 'outwards');
 
     if (!isCreditEvent && !isDebitEvent) {
       this.logger.debug(
-        `SafeHaven webhook ignored (eventType=${eventType}, type=${type})`,
+        `SafeHaven webhook ignored (eventType=${eventType}, type=${type}, data.type=${data?.type ?? 'N/A'})`,
       );
       return;
     }
