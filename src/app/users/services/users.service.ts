@@ -59,11 +59,7 @@ export class UsersService {
       this.accountModel.findOne({ user_id: userId }),
     ]);
 
-    // wallet.balance is the single source of truth for spendable funds.
-    // It is credited by the SafeHaven webhook when external money arrives and
-    // by book-to-book transfers. SafeHaven's getAccount() is only consulted
-    // for account metadata (status, capabilities) — never for the balance.
-    const nairaBalance = wallet ? wallet.balance / 100 : 0;
+    let nairaBalance = wallet ? wallet.balance / 100 : 0;
     let accountStatus: string | null = null;
     let canDebit: boolean | null = null;
     let canCredit: boolean | null = null;
@@ -77,9 +73,33 @@ export class UsersService {
         accountStatus = liveAccount.status ?? null;
         canDebit = liveAccount.canDebit ?? null;
         canCredit = liveAccount.canCredit ?? null;
+
+        // SafeHaven's accountBalance is the authoritative balance — it reflects
+        // every credit and debit that has settled, including NIP fees. We always
+        // display this value. If it is higher than the internal wallet (e.g. a
+        // missed credit webhook), we silently sync the wallet upward so that
+        // subsequent transfer checks pass. We never sync downward here; debits
+        // are handled by the account.debit webhook.
+        const shBalanceNaira = liveAccount.accountBalance ?? nairaBalance;
+        const shBalanceKobo = Math.round(shBalanceNaira * 100);
+        nairaBalance = shBalanceNaira;
+
+        if (wallet && shBalanceKobo > wallet.balance) {
+          this.walletModel
+            .findOneAndUpdate(
+              { _id: wallet._id },
+              { $set: { balance: shBalanceKobo } },
+            )
+            .exec()
+            .catch((err: unknown) =>
+              this.logger.warn(
+                `Silent wallet sync failed for user ${userId}: ${err instanceof Error ? err.message : String(err)}`,
+              ),
+            );
+        }
       } catch (err) {
         this.logger.warn(
-          `Failed to fetch SafeHaven account metadata for user ${userId}. Error: ${String(err)}`,
+          `Failed to fetch SafeHaven account for user ${userId}: ${String(err)}`,
         );
       }
     }
