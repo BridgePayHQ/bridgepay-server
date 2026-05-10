@@ -237,52 +237,76 @@ export class TransfersService {
     transactionId: string,
     dto: ConfirmTransferDto,
   ): Promise<Record<string, unknown>> {
-    // 1. Load pending transaction
-    const pendingTx = await this.transactionModel.findOne({
-      _id: transactionId,
-      user_id: senderId,
-    });
+    // 1. Atomically claim the transaction by transitioning PENDING → PROCESSING.
+    // This is the DB-level exclusive lock: only one caller can win this update.
+    // Concurrent or duplicate confirm calls will find no PENDING row and take
+    // the fallback path below.
+    const pendingTx = await this.transactionModel.findOneAndUpdate(
+      { _id: transactionId, user_id: senderId, status: TransactionStatus.PENDING },
+      { $set: { status: TransactionStatus.PROCESSING } },
+      { new: true },
+    );
 
     if (!pendingTx) {
-      throw new NotFoundException('Transfer not found');
-    }
+      const existingTx = await this.transactionModel.findOne({
+        _id: transactionId,
+        user_id: senderId,
+      });
 
-    if (pendingTx.status === TransactionStatus.COMPLETED) {
-      this.logger.log(`Transfer already completed: ref=${pendingTx.reference}`);
-      return pendingTx.toObject() as unknown as Record<string, unknown>;
-    }
+      if (!existingTx) {
+        throw new NotFoundException('Transfer not found');
+      }
 
-    if (pendingTx.status !== TransactionStatus.PENDING) {
+      if (existingTx.status === TransactionStatus.COMPLETED) {
+        this.logger.log(`Transfer already completed (idempotent re-call): ref=${existingTx.reference}`);
+        return existingTx.toObject() as unknown as Record<string, unknown>;
+      }
+
+      if (existingTx.status === TransactionStatus.PROCESSING) {
+        throw new CustomException(
+          'This transfer is currently being processed. Please wait and check your transaction history.',
+          409,
+          ErrorCodes.IDEMPOTENCY_CONFLICT,
+        );
+      }
+
       throw new CustomException(
-        `Transfer cannot be confirmed — current status: ${pendingTx.status}`,
+        `Transfer cannot be confirmed — current status: ${existingTx.status}`,
         400,
         ErrorCodes.INVALID_TRANSACTION,
       );
     }
 
-    // 2. Verify PIN
-    const sender = await this.userModel
-      .findById(senderId)
-      .select('+transaction_pin');
+    // 2. Verify PIN — if PIN check fails, release the lock back to PENDING so
+    // the user can retry with the correct PIN.
+    let sender: UserDocument | null;
+    try {
+      sender = await this.userModel.findById(senderId).select('+transaction_pin');
 
-    if (!sender) {
-      throw new NotFoundException('Sender not found');
-    }
+      if (!sender) {
+        throw new NotFoundException('Sender not found');
+      }
 
-    if (!sender.transaction_pin) {
-      throw new CustomException(
-        'Transaction PIN is not set. Please create a PIN first.',
-        400,
-        ErrorCodes.PIN_REQUIRED,
-      );
-    }
+      if (!sender.transaction_pin) {
+        throw new CustomException(
+          'Transaction PIN is not set. Please create a PIN first.',
+          400,
+          ErrorCodes.PIN_REQUIRED,
+        );
+      }
 
-    const pinMatch = await bcrypt.compare(dto.pin, sender.transaction_pin);
-    if (!pinMatch) {
-      throw new AuthException(
-        'Incorrect transaction PIN',
-        ErrorCodes.INVALID_CREDENTIALS,
-      );
+      const pinMatch = await bcrypt.compare(dto.pin, sender.transaction_pin);
+      if (!pinMatch) {
+        throw new AuthException(
+          'Incorrect transaction PIN',
+          ErrorCodes.INVALID_CREDENTIALS,
+        );
+      }
+    } catch (err) {
+      await this.transactionModel.findByIdAndUpdate(pendingTx._id, {
+        $set: { status: TransactionStatus.PENDING },
+      });
+      throw err;
     }
 
     const amount = pendingTx.amount;
@@ -323,13 +347,52 @@ export class TransfersService {
         );
       }
 
+      // Pre-check the SafeHaven subaccount balance before attempting the NIP.
+      // The BridgePay wallet and the SafeHaven subaccount must stay in sync —
+      // they diverge when wallet credits are seeded directly (e.g. test/admin)
+      // instead of coming through SafeHaven's deposit webhook. If the subaccount
+      // is short, SafeHaven will reject with a 400 and the wallet rolls back.
+      if (senderAccount.safehaven_id) {
+        try {
+          const shAccount = await this.safeHavenService
+            .accounts()
+            .getAccount(senderAccount.safehaven_id);
+          const shBalanceKobo = Math.round((shAccount.accountBalance ?? 0) * 100);
+          if (shBalanceKobo < amount) {
+            throw new CustomException(
+              'Your virtual account balance at SafeHaven is insufficient for this transfer. ' +
+                'Please fund your account via your virtual account number and try again.',
+              400,
+              ErrorCodes.INSUFFICIENT_FUNDS,
+            );
+          }
+        } catch (err) {
+          // If it's our own exception, re-throw. For SafeHaven API errors
+          // (e.g. network issues fetching balance), log and proceed — we'll
+          // let SafeHaven itself reject the transfer if the balance is truly short.
+          if (err instanceof CustomException) throw err;
+          this.logger.warn(
+            `Could not pre-check SafeHaven subaccount balance for ${senderAccount.safehaven_id}: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+
+      // Always do a fresh name enquiry here — the session_id stored during
+      // initiateTransfer (sourced from the frontend's resolveRecipient call)
+      // can expire at SafeHaven before confirmTransfer is called, causing a
+      // 400 "Invalid reference" rejection that silently rolls back the wallet.
+      const freshEnquiry = await this.safeHavenService.transfers().nameEnquiry({
+        bankCode: pendingTx.meta.bank_code as string,
+        accountNumber: pendingTx.meta.recipient_account_number as string,
+      });
+
       const safeHavenResponse = await this.safeHavenService
         .transfers()
         .transfer({
-          nameEnquiryReference: pendingTx.meta.session_id as string,
+          nameEnquiryReference: freshEnquiry.sessionId,
           debitAccountNumber: senderAccount.account_number,
           beneficiaryAccountNumber: pendingTx.meta.recipient_account_number as string,
-          beneficiaryAccountName: pendingTx.meta.recipient_name as string,
+          beneficiaryAccountName: freshEnquiry.accountName,
           beneficiaryBankCode: pendingTx.meta.bank_code as string,
           amount: pendingTx.meta.amount_naira as number,
           narration: pendingTx.description || 'BridgePay Transfer',
@@ -345,12 +408,15 @@ export class TransfersService {
         );
       }
 
-      // Step C: Update transaction — stays PENDING until account.debit webhook
+      // Step C: Update transaction — stays PROCESSING until account.debit webhook
       // confirms if SafeHaven says Pending; mark COMPLETED immediately if Completed.
+      // Keeping PROCESSING (not reverting to PENDING) ensures the atomic lock
+      // in confirmTransfer correctly blocks duplicate confirm calls while the
+      // webhook is in-flight.
       pendingTx.status =
         safeHavenResponse.status === 'Completed'
           ? TransactionStatus.COMPLETED
-          : TransactionStatus.PENDING;
+          : TransactionStatus.PROCESSING;
       pendingTx.balance = debitResult.balance;
       pendingTx.meta = {
         ...pendingTx.meta,

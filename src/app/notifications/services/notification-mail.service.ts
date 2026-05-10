@@ -105,13 +105,36 @@ export class NotificationMailService {
   }
 
   private async sendSecurityConfirmationEmail(user: UserDocument, notification: Notification) {
-    await this.mailService.sendMail({
-      from: this.fromAddress,
-      to: user.email,
-      subject: `BridgePay Security — ${notification.title}`,
-      html: this.buildSecurityConfirmationHtml(user.firstname, notification.title, notification.message),
-      text: this.buildSecurityConfirmationText(user.firstname, notification.title, notification.message),
-    });
+    const meta = (notification.metadata ?? {}) as Record<string, unknown>;
+    const loginType = meta.login_type as 'trusted' | 'new_ip' | undefined;
+    const ipAddress = meta.ip_address as string | null | undefined;
+
+    if (loginType === 'trusted') {
+      await this.mailService.sendMail({
+        from: this.fromAddress,
+        to: user.email,
+        subject: 'BridgePay — Successful Login',
+        html: this.buildLoginSuccessHtml(user.firstname),
+        text: this.buildLoginSuccessText(user.firstname),
+      });
+    } else if (loginType === 'new_ip') {
+      await this.mailService.sendMail({
+        from: this.fromAddress,
+        to: user.email,
+        subject: 'BridgePay — New Login Detected',
+        html: this.buildNewLoginWarningHtml(user.firstname, ipAddress ?? null),
+        text: this.buildNewLoginWarningText(user.firstname, ipAddress ?? null),
+      });
+    } else {
+      // All other SECURITY notifications (password change, reset, etc.)
+      await this.mailService.sendMail({
+        from: this.fromAddress,
+        to: user.email,
+        subject: `BridgePay Security — ${notification.title}`,
+        html: this.buildSecurityConfirmationHtml(user.firstname, notification.title, notification.message),
+        text: this.buildSecurityConfirmationText(user.firstname, notification.title, notification.message),
+      });
+    }
   }
 
   // ── HTML template builders ───────────────────────────────────────────────────
@@ -269,6 +292,141 @@ export class NotificationMailService {
       message,
       '',
       'If you did not make this change, please contact our support team immediately.',
+    ].join('\n');
+  }
+
+  private buildLoginSuccessHtml(firstname: string): string {
+    const year = new Date().getFullYear();
+    const time = new Date().toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' });
+    return `
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/></head>
+<body style="margin:0;padding:0;background:#f4f4f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f7;padding:40px 0;">
+    <tr><td align="center">
+      <table width="560" cellpadding="0" cellspacing="0"
+             style="background:#fff;border-radius:8px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,.08);">
+        <tr>
+          <td style="background:#6c63ff;padding:32px 40px;">
+            <h1 style="margin:0;color:#fff;font-size:24px;font-weight:700;">BridgePay</h1>
+            <p style="margin:6px 0 0;color:rgba(255,255,255,.75);font-size:13px;">Login Confirmation</p>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:40px;">
+            <p style="margin:0 0 8px;font-size:28px;">&#x2705;</p>
+            <h2 style="margin:0 0 12px;color:#1a1a2e;font-size:22px;">Successful Login</h2>
+            <p style="margin:0 0 24px;color:#555;font-size:15px;line-height:1.6;">
+              Hi ${firstname}, you just logged in to your BridgePay account.
+            </p>
+            <div style="background:#f0eeff;border-left:4px solid #6c63ff;padding:16px 20px;border-radius:0 8px 8px 0;margin-bottom:24px;">
+              <p style="margin:0 0 4px;color:#6c63ff;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.8px;">Login Time</p>
+              <p style="margin:0;color:#333;font-size:14px;">${time}</p>
+            </div>
+            <p style="margin:0;color:#888;font-size:13px;line-height:1.6;">
+              If this wasn't you, change your password immediately and contact our support team.
+            </p>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:24px 40px;border-top:1px solid #eee;">
+            <p style="margin:0;color:#aaa;font-size:12px;">&#169; ${year} BridgePay &middot; Lagos, Nigeria</p>
+          </td>
+        </tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`.trim();
+  }
+
+  private buildLoginSuccessText(firstname: string): string {
+    const time = new Date().toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' });
+    return [
+      'BridgePay — Successful Login',
+      '',
+      `Hi ${firstname},`,
+      '',
+      'You just logged in to your BridgePay account.',
+      `Login time: ${time}`,
+      '',
+      "If this wasn't you, change your password immediately and contact our support team.",
+    ].join('\n');
+  }
+
+  private buildNewLoginWarningHtml(firstname: string, ipAddress: string | null): string {
+    const year = new Date().getFullYear();
+    const time = new Date().toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' });
+    const ipBlock = ipAddress
+      ? `<p style="margin:4px 0 0;color:#333;font-size:14px;">IP Address: <strong>${ipAddress}</strong></p>`
+      : '';
+    return `
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/></head>
+<body style="margin:0;padding:0;background:#f4f4f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f7;padding:40px 0;">
+    <tr><td align="center">
+      <table width="560" cellpadding="0" cellspacing="0"
+             style="background:#fff;border-radius:8px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,.08);">
+        <tr>
+          <td style="background:#e65100;padding:32px 40px;">
+            <h1 style="margin:0;color:#fff;font-size:24px;font-weight:700;">BridgePay</h1>
+            <p style="margin:6px 0 0;color:rgba(255,255,255,.75);font-size:13px;">Security Alert</p>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:40px;">
+            <p style="margin:0 0 8px;font-size:28px;">&#x26A0;&#xFE0F;</p>
+            <h2 style="margin:0 0 12px;color:#1a1a2e;font-size:22px;">New Login Detected</h2>
+            <p style="margin:0 0 24px;color:#555;font-size:15px;line-height:1.6;">
+              Hi ${firstname}, we noticed a successful login to your BridgePay account from a
+              <strong>new location or device</strong>.
+            </p>
+            <div style="background:#fff3e0;border-left:4px solid #e65100;padding:16px 20px;border-radius:0 8px 8px 0;margin-bottom:24px;">
+              <p style="margin:0 0 4px;color:#e65100;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.8px;">Login Details</p>
+              <p style="margin:0;color:#333;font-size:14px;">Time: ${time}</p>
+              ${ipBlock}
+            </div>
+            <p style="margin:0 0 16px;color:#555;font-size:14px;line-height:1.6;">
+              If this was you, no action is needed — this device is now trusted.
+            </p>
+            <div style="background:#ffebee;border:1px solid #ef9a9a;border-radius:8px;padding:14px 16px;">
+              <p style="margin:0;color:#b71c1c;font-size:13px;line-height:1.6;font-weight:500;">
+                &#x1F6D1; If this wasn't you, change your password immediately and contact our support team.
+              </p>
+            </div>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:24px 40px;border-top:1px solid #eee;">
+            <p style="margin:0;color:#aaa;font-size:12px;">&#169; ${year} BridgePay &middot; Lagos, Nigeria</p>
+          </td>
+        </tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`.trim();
+  }
+
+  private buildNewLoginWarningText(firstname: string, ipAddress: string | null): string {
+    const time = new Date().toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' });
+    return [
+      'BridgePay — New Login Detected',
+      '',
+      `Hi ${firstname},`,
+      '',
+      'A new login to your BridgePay account was detected from a new location or device.',
+      '',
+      'Login Details:',
+      `  Time: ${time}`,
+      ...(ipAddress ? [`  IP Address: ${ipAddress}`] : []),
+      '',
+      'If this was you, no action is needed — this device is now trusted.',
+      '',
+      "If this wasn't you, change your password immediately and contact our support team.",
     ].join('\n');
   }
 

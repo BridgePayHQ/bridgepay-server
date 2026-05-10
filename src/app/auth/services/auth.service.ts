@@ -143,13 +143,21 @@ export class AuthService {
       `User logged in via 3-step auth: ${user.email} (IP: ${ipAddress ?? 'unknown'}, New: ${isNewIp})`,
     );
 
+    // Always send a login email, but vary the content:
+    //   trusted IP  → simple "Successful Login" confirmation, no warning
+    //   new/unknown IP → "New Login Detected" with the IP and a security warning
+    // The email template branches on metadata.login_type.
     await this.notificationService.enqueueNotification({
       receiver_id: user._id.toString(),
       activity_type: NotificationActivityType.SECURITY,
       title: isNewIp ? 'New Login Detected' : 'Successful Login',
       message: isNewIp
-        ? `A new login to your BridgePay account was detected from a new IP address: ${ipAddress}. If this wasn't you, change your password immediately.`
+        ? `A login to your BridgePay account was detected from a new IP address${ipAddress ? `: ${ipAddress}` : ''}. If this wasn't you, change your password immediately.`
         : `You successfully logged into your BridgePay account.`,
+      metadata: {
+        login_type: isNewIp ? 'new_ip' : 'trusted',
+        ip_address: ipAddress ?? null,
+      },
     });
 
     return {
