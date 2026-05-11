@@ -1,11 +1,16 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import type { PaginateModel } from 'mongoose';
 import { Notification, NotificationDocument } from '../schemas/notification.schema';
 import { CurrentUser } from '@common/decorators';
 import { PaginationDto } from '@common/dtos/pagination.dto';
 import { ResponseMessage } from '@common/interceptors/response.interceptor';
+import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 
+@ApiTags('Notifications')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard)
 @Controller('notifications')
 export class NotificationsController {
   constructor(

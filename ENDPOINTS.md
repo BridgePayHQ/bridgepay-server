@@ -1017,7 +1017,7 @@ Execute the transfer with the transaction PIN.
 
 ### Get Tiers & Requirement Progress
 
-Retrieve all available account tiers, their respective limits, and the requirements needed to reach them. This endpoint calculates real-time progress (`is_met`) for each requirement based on the authenticated user's profile and documents.
+Retrieve all available account tiers, their respective limits, and the requirements needed to reach them. This endpoint calculates real-time progress (`is_met`) for each requirement based on the authenticated user's profile data and submitted documents.
 
 - **URL**: `/kyc/tiers`
 - **Method**: `GET`
@@ -1032,23 +1032,54 @@ Retrieve all available account tiers, their respective limits, and the requireme
       "data": {
         "tiers": [
           {
-            "level": 1,
-            "name": "Tier 1",
+            "level": 0,
+            "name": "Tier 0",
+            "description": "Basic account after registration",
+            "is_active": true,
             "limits": {
-              "daily_limit": 5000000,
-              "max_balance": 30000000
+              "maximum_account_limit": "₦500,000",
+              "maximum_transaction_limit": "₦50,000",
+              "card_limit_per_transaction": "$0",
+              "card_balance_limit": "$0"
             },
             "requirements": [
-              {
-                "type": "BVN",
-                "label": "Bank Verification Number",
-                "is_met": true
-              },
-              {
-                "type": "HOME_ADDRESS",
-                "label": "Residential Address",
-                "is_met": false
-              }
+              { "label": "Basic Registration", "is_met": true }
+            ]
+          },
+          {
+            "level": 1,
+            "name": "Tier 1",
+            "description": "Identity verified",
+            "is_active": true,
+            "limits": {
+              "maximum_account_limit": "₦3,000,000",
+              "maximum_transaction_limit": "₦500,000",
+              "card_limit_per_transaction": "$0",
+              "card_balance_limit": "$0"
+            },
+            "requirements": [
+              { "label": "BVN or NIN", "is_met": true },
+              { "label": "Phone Number", "is_met": true },
+              { "label": "Date of Birth", "is_met": true },
+              { "label": "Home Address", "is_met": false }
+            ]
+          },
+          {
+            "level": 2,
+            "name": "Tier 2",
+            "description": "Full identification",
+            "is_active": false,
+            "limits": {
+              "maximum_account_limit": "₦10,000,000",
+              "maximum_transaction_limit": "₦1,000,000",
+              "card_limit_per_transaction": "$5,000",
+              "card_balance_limit": "$10,000"
+            },
+            "requirements": [
+              { "label": "BVN and NIN", "is_met": false },
+              { "label": "Upload ID (Passport, NIN, Voter's Card, or License)", "is_met": false },
+              { "label": "Photo", "is_met": false },
+              { "label": "Proof of Address", "is_met": false }
             ]
           }
         ],
@@ -1056,6 +1087,7 @@ Retrieve all available account tiers, their respective limits, and the requireme
       }
     }
     ```
+  > `is_active` for a tier is only `true` if **all** requirements for that tier (and previous tiers) are met. `is_met` is calculated dynamically against user profile fields and approved document records.
 
 ### Get KYC Document Status
 
@@ -1074,11 +1106,20 @@ Retrieve the current status of all submitted KYC documents.
       "data": {
         "documents": [
            {
-             "type": "ID_CARD",
+             "type": "PASSPORT",
              "document_number": "A12345678",
              "status": "APPROVED",
-             "file_url": "...",
-             "verified_at": "..."
+             "files": [
+               {
+                 "url": "https://...",
+                 "key": "uploads/passport-front.jpg",
+                 "size": 123456,
+                 "original_name": "passport-front.jpg",
+                 "mime_type": "image/jpeg"
+               }
+             ],
+             "verified_at": "...",
+             "verified_by": "..."
            }
         ]
       }
@@ -1086,19 +1127,41 @@ Retrieve the current status of all submitted KYC documents.
     ```
 
 ### Submit Document
-Submit a document for KYC verification.
+Submit a document for KYC verification. This endpoint supports multiple files for a single document type (e.g., front and back of an ID card).
 
 - **URL**: `/kyc/documents`
-- **Method**: `POST`
+- **Method**: `/POST`
 - **Auth Required**: Yes (JWT)
 - **Request Body**:
   ```json
   {
-    "type": "ID_CARD",
+    "type": "PASSPORT",
     "document_number": "A12345678",
-    "file_url": "https://s3.aws.com/bucket/doc.jpg"
+    "files": [
+      {
+        "url": "https://bridgepay-live.s3.amazonaws.com/uploads/passport-front.jpg",
+        "key": "uploads/passport-front.jpg",
+        "size": 123456,
+        "original_name": "passport-front.jpg",
+        "mime_type": "image/jpeg"
+      },
+      {
+        "url": "https://bridgepay-live.s3.amazonaws.com/uploads/passport-back.jpg",
+        "key": "uploads/passport-back.jpg",
+        "size": 123456,
+        "original_name": "passport-back.jpg",
+        "mime_type": "image/jpeg"
+      }
+    ]
   }
   ```
+  > `files` should be an array of objects returned by the `/storage/upload` endpoint.
+  
+- **Valid Types**:
+  - `BVN`, `NIN`, `DRIVERS_LICENSE`, `PASSPORT`, `VOTERS_CARD` (Identity)
+  - `UTILITY_BILL` (Address Proof)
+  - `CAC_CERTIFICATE`, `MEMORANDUM_AND_ARTICLES`, `DIRECTORS_ID` (Business)
+
 - **Success Response**:
   - **Code**: 201 Created
   - **Content**:
@@ -1106,7 +1169,12 @@ Submit a document for KYC verification.
     {
       "status": "success",
       "message": "Document submitted successfully",
-      "data": { ... }
+      "data": {
+        "_id": "...",
+        "type": "PASSPORT",
+        "status": "PENDING",
+        "files": [ ... ]
+      }
     }
     ```
 
@@ -1129,6 +1197,16 @@ Verify if an administrative account exists for the given identity.
   ```
 - **Success Response**:
   - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "Admin identity verified",
+      "data": {
+        "exists": true
+      }
+    }
+    ```
 
 ### Step 2: Admin Password Authentication
 
@@ -1240,7 +1318,7 @@ Approve or reject a submitted document.
   ```json
   {
     "status": "APPROVED",
-    "admin_notes": "Valid international passport"
+    "reason": "Valid international passport"
   }
   ```
 - **Success Response**:
@@ -1417,6 +1495,28 @@ Upload a file (image or document) directly to AWS S3. Images are automatically o
         "size": 123456,
         "original_name": "passport.jpg",
         "mime_type": "image/jpeg"
+      }
+    }
+    ```
+
+### Get File URL
+Generate a fresh pre-signed URL for an existing S3 object by key. Useful for accessing protected files or refreshing expired URLs.
+
+- **URL**: `/storage/file-url`
+- **Method**: `GET`
+- **Auth Required**: No
+- **Query Parameters**:
+  - `key`: The S3 object key (e.g., `uploads/uuid.jpg`)
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "File URL generated successfully",
+      "data": {
+        "url": "https://bridgepay-live.s3.amazonaws.com/uploads/uuid.jpg?X-Amz-...",
+        "key": "uploads/uuid.jpg"
       }
     }
     ```
