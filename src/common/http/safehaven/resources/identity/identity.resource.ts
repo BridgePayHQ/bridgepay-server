@@ -59,6 +59,15 @@ export interface IdentityVerificationRecord {
   /** Phone number linked to the BVN/NIN (sandbox). */
   phoneNumber?: string;
   type?: string;
+  // Address fields — BVN variants
+  residentialAddress?: string;
+  stateOfResidence?: string;
+  lgaOfResidence?: string;
+  // Address fields — NIN variants
+  residenceAddressLine1?: string;
+  residenceTown?: string;
+  residenceStateName?: string;
+  residenceLGAName?: string;
   /** Nested response data returned by SafeHaven's upstream provider (production). */
   providerResponse?: {
     firstName?: string;
@@ -69,6 +78,14 @@ export interface IdentityVerificationRecord {
     phoneNumber?: string;
     phoneNumber1?: string;
     phoneNumber2?: string | null;
+    // Address fields (may be nested in production)
+    residentialAddress?: string;
+    stateOfResidence?: string;
+    lgaOfResidence?: string;
+    residenceAddressLine1?: string;
+    residenceTown?: string;
+    residenceStateName?: string;
+    residenceLGAName?: string;
   };
   [key: string]: unknown;
 }
@@ -104,7 +121,7 @@ export class IdentityResource extends SafeHavenResourceAbstract {
 
   /**
    * Validate identity verification OTP.
-   * Returns the confirmed identity data (name, DOB, phone).
+   * Returns the confirmed identity data (name, DOB, phone, address).
    *
    * @returns Verified identity record with personal details.
    */
@@ -115,6 +132,21 @@ export class IdentityResource extends SafeHavenResourceAbstract {
       const response = await this.client.post<
         { data?: IdentityVerificationRecord } | IdentityVerificationRecord
       >('/identity/v2/validate', data);
+      return this.processResponse<IdentityVerificationRecord>(response);
+    } catch (error) {
+      return this.handleError(error);
+    }
+  }
+
+  /**
+   * Fetch a previously verified identity record by its SafeHaven ID.
+   * Used for backfilling profile fields without re-running the OTP flow.
+   */
+  async getById(identityId: string): Promise<IdentityVerificationRecord> {
+    try {
+      const response = await this.client.get<
+        { data?: IdentityVerificationRecord } | IdentityVerificationRecord
+      >(`/identity/v2/${identityId}`);
       return this.processResponse<IdentityVerificationRecord>(response);
     } catch (error) {
       return this.handleError(error);

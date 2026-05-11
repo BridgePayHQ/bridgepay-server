@@ -30,15 +30,15 @@ interface LeanTier {
 
 interface IUserKYCFields {
   identity_number?: string;
-  bvn?: string;
   phone?: { phone_number?: string };
   dob?: string;
-  address?: { line1?: string };
+  address?: { street?: string; city?: string; state?: string; country?: string };
 }
 
 interface IKYCDocumentLean {
   type: string;
   status: string;
+  files?: Record<string, any>[];
 }
 
 export interface IFormattedTier {
@@ -233,35 +233,40 @@ export class TierService implements OnModuleInit {
     documents: IKYCDocumentLean[],
   ): boolean {
     const l = label.toLowerCase();
+    const approved = (type: string) => documents.some(d => d.type === type && d.status === 'APPROVED');
+    const GOV_ID_TYPES = ['PASSPORT', 'DRIVERS_LICENSE', 'VOTERS_CARD', 'NIN'];
 
     // Tier 0
     if (l.includes('basic registration')) return true;
 
-    // Tier 1
-    if (l.includes('bvn or nin')) return !!(user.identity_number || user.bvn);
-    if (l.includes('phone number'))
-      return !!(user.phone && user.phone.phone_number);
+    // Tier 1 / Tier 3 — profile fields (auto-populated from BVN/NIN at registration)
+    if (l.includes('bvn or nin')) return !!user.identity_number;
+    if (l.includes('phone number')) return !!(user.phone?.phone_number);
     if (l.includes('date of birth')) return !!user.dob;
-    if (l.includes('home address'))
-      return !!(user.address && user.address.line1);
+    if (l.includes('home address')) return !!(user.address?.street && user.address?.city && user.address?.state);
 
-    // Tier 2
-    if (l.includes('bvn and nin')) return !!(user.bvn && user.identity_number);
+    // Tier 2 — both identities submitted as KYC documents
+    if (l.includes('bvn and nin')) return approved('BVN') && approved('NIN');
+
+    // Tier 2 — government-issued ID document (any approved type counts)
     if (l.includes('upload id')) {
+      return documents.some(d => GOV_ID_TYPES.includes(d.type) && d.status === 'APPROVED');
+    }
+
+    // Tier 2 — proof of address
+    if (l.includes('proof of address')) return approved('UTILITY_BILL');
+
+    // Tier 2 — photo (submitted as extra file alongside an approved identity doc)
+    if (l === 'photo') {
       return documents.some(
-        (d) => d.type === 'ID_CARD' && d.status === 'APPROVED',
+        d => GOV_ID_TYPES.includes(d.type) && d.status === 'APPROVED' && (d.files?.length ?? 0) >= 2,
       );
     }
-    if (l.includes('proof of address')) {
-      return documents.some(
-        (d) => d.type === 'UTILITY_BILL' && d.status === 'APPROVED',
-      );
-    }
-    if (l.includes('photo')) {
-      return documents.some(
-        (d) => d.type === 'PHOTO' && d.status === 'APPROVED',
-      );
-    }
+
+    // Business
+    if (l.includes('cac certificate')) return approved('CAC_CERTIFICATE');
+    if (l.includes('memorandum')) return approved('MEMORANDUM_AND_ARTICLES');
+    if (l.includes("director")) return approved('DIRECTORS_ID');
 
     return false;
   }
