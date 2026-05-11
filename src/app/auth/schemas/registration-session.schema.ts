@@ -32,6 +32,12 @@ export interface VerifiedIdentity {
   dob: string;
   /** Phone number linked to the BVN/NIN. */
   phone: string;
+  address?: {
+    street?: string;
+    city?: string;
+    lga?: string;
+    state?: string;
+  };
 }
 
 @Schema({ collection: 'registration_sessions' })

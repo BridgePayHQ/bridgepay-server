@@ -47,12 +47,15 @@ export class KYCController {
   }
 
   @Post('documents')
-  @ApiOperation({ summary: 'Upload/Submit a KYC document' })
+  @ApiOperation({
+    summary: 'Submit a KYC document',
+    description: 'Upload one or more files for a KYC document type. Pass the full upload response objects in the `files` array.',
+  })
   @ResponseMessage('Document submitted successfully')
   async submitDocument(
     @CurrentUser('id') userId: string,
-    @Body() body: { type: KYCDocumentType; document_number: string; file_url: string },
+    @Body() body: { type: KYCDocumentType; files: Record<string, any>[]; document_number?: string },
   ) {
-    return this.kycService.submitDocument(userId, body.type, body.document_number, body.file_url);
+    return this.kycService.submitDocument(userId, body.type, body.files, body.document_number);
   }
 }

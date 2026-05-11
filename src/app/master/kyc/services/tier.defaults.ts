@@ -53,4 +53,41 @@ export const DEFAULT_TIERS = [
       { label: 'Photo' },
     ],
   },
+  {
+    level: TierLevel.TIER_3,
+    name: 'Tier 3',
+    description: 'Premium individual access',
+    limits: {
+      daily_limit: 5000000,           // 50k NGN
+      monthly_limit: 30000000,        // 300k NGN
+      max_balance: 30000000,          // 300k NGN
+      single_limit: 5000000,          // 50k NGN
+      card_single_limit_usd: 10000,
+      card_balance_limit_usd: 100000,
+    },
+    requirements: [
+      { label: 'BVN or NIN' },
+      { label: 'Phone Number' },
+      { label: 'Date of birth' },
+      { label: 'Home Address' },
+    ],
+  },
+  {
+    level: TierLevel.BUSINESS,
+    name: 'Business',
+    description: 'Business account with highest limits',
+    limits: {
+      daily_limit: 99999999999,
+      monthly_limit: 99999999999,
+      max_balance: 99999999999,       // Unlimited
+      single_limit: 10000000000,      // 100M NGN
+      card_single_limit_usd: 10000,
+      card_balance_limit_usd: 100000,
+    },
+    requirements: [
+      { label: 'CAC Certificate' },
+      { label: 'Memorandum & Articles' },
+      { label: "Director's IDs" },
+    ],
+  },
 ];

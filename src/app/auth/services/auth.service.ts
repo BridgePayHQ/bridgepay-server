@@ -14,6 +14,7 @@ import { OtpService } from './otp.service';
 import { NotificationService } from '../../notifications/notification.service';
 import { NotificationActivityType } from '../../notifications/schemas/notification.schema';
 import { SessionService } from '../../security/services/session.service';
+import { SafeHavenService } from '../../../common/http/safehaven/safehaven.service';
 
 /**
  * Handles multi-step authentication for existing accounts.
@@ -29,6 +30,7 @@ export class AuthService {
     private readonly otpService: OtpService,
     private readonly notificationService: NotificationService,
     private readonly sessionService: SessionService,
+    private readonly safeHavenService: SafeHavenService,
   ) {}
 
   /**
@@ -143,6 +145,14 @@ export class AuthService {
       `User logged in via 3-step auth: ${user.email} (IP: ${ipAddress ?? 'unknown'}, New: ${isNewIp})`,
     );
 
+    // One-time address backfill for accounts registered before address extraction was added.
+    // Safe to remove once all accounts have a populated address.street.
+    if (!user.address?.street && user.safehaven_identity_id) {
+      this.backfillAddress(user._id.toString(), user.safehaven_identity_id).catch(
+        err => this.logger.error(`Address backfill failed for ${user.email}`, err),
+      );
+    }
+
     // Always send a login email, but vary the content:
     //   trusted IP  → simple "Successful Login" confirmation, no warning
     //   new/unknown IP → "New Login Detected" with the IP and a security warning
@@ -221,6 +231,35 @@ export class AuthService {
         roles: user.roles,
       },
     };
+  }
+
+  // TEMPORARY: backfills address from SafeHaven for accounts registered before
+  // address extraction was added. Remove once all prod accounts have address.street set.
+  private async backfillAddress(userId: string, identityId: string): Promise<void> {
+    const record = await this.safeHavenService.identity().getById(identityId);
+
+    const street =
+      record.residentialAddress ?? record.providerResponse?.residentialAddress ??
+      record.residenceAddressLine1 ?? record.providerResponse?.residenceAddressLine1 ?? '';
+    const city =
+      record.residenceTown ?? record.providerResponse?.residenceTown ?? '';
+    const lga =
+      record.lgaOfResidence ?? record.providerResponse?.lgaOfResidence ??
+      record.residenceLGAName ?? record.providerResponse?.residenceLGAName ?? '';
+    const state =
+      record.stateOfResidence ?? record.providerResponse?.stateOfResidence ??
+      record.residenceStateName ?? record.providerResponse?.residenceStateName ?? '';
+
+    if (!street && !state) {
+      this.logger.warn(`SafeHaven returned no address data for identity ${identityId}`);
+      return;
+    }
+
+    await this.userModel.updateOne(
+      { _id: userId },
+      { $set: { 'address.street': street, 'address.city': city, 'address.lga': lga, 'address.state': state } },
+    );
+    this.logger.log(`Address backfilled for user ${userId}`);
   }
 
   /**

@@ -336,6 +336,30 @@ export class RegistrationService {
           record.providerResponse?.phoneNumber ||
           record.providerResponse?.phoneNumber1 ||
           '',
+        address: {
+          street:
+            record.residentialAddress ||
+            record.providerResponse?.residentialAddress ||
+            record.residenceAddressLine1 ||
+            record.providerResponse?.residenceAddressLine1 ||
+            '',
+          city:
+            record.residenceTown ||
+            record.providerResponse?.residenceTown ||
+            '',
+          lga:
+            record.lgaOfResidence ||
+            record.providerResponse?.lgaOfResidence ||
+            record.residenceLGAName ||
+            record.providerResponse?.residenceLGAName ||
+            '',
+          state:
+            record.stateOfResidence ||
+            record.providerResponse?.stateOfResidence ||
+            record.residenceStateName ||
+            record.providerResponse?.residenceStateName ||
+            '',
+        },
       };
     } catch (error) {
       // Re-throw ValidationException (DOB mismatch) as-is
@@ -409,7 +433,14 @@ export class RegistrationService {
       dob: this.formatDobLegacy(identity.dob),
       gender: null, // SafeHaven doesn't always provide gender, default to null
       phone: this.parsePhone(identity.phone),
-      address: {},
+      address: {
+        street: identity.address?.street ?? '',
+        city: identity.address?.city ?? '',
+        lga: identity.address?.lga ?? '',
+        state: identity.address?.state ?? '',
+        country: 'NG',
+        postal_code: '',
+      },
       identity_type: idType,
       identity_number: idNumber,
       safehaven_identity_id: idSafehavenId,

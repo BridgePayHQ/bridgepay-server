@@ -6,6 +6,7 @@ import { User, UserDocument } from '../../../users/schemas/user.schema';
 import { TierLevel } from '../schemas/tier.schema';
 import { NotificationService } from '../../../notifications/notification.service';
 import { NotificationActivityType } from '../../../notifications/schemas/notification.schema';
+import { StorageService } from '../../../../common/storage/storage.service';
 
 @Injectable()
 export class KYCService {
@@ -15,19 +16,36 @@ export class KYCService {
     @InjectModel(KYCDocument.name) private readonly documentModel: Model<KYCDocument>,
     @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
     private readonly notificationService: NotificationService,
+    private readonly storageService: StorageService,
   ) {}
+
+  private async attachFreshUrls(doc: KYCDocument) {
+    const plain = doc.toObject();
+    if (Array.isArray(plain.files)) {
+      plain.files = await Promise.all(
+        plain.files.map(async (f: Record<string, any>) =>
+          f?.key ? { ...f, url: await this.storageService.getFileUrl(f.key) } : f,
+        ),
+      );
+    }
+    return plain;
+  }
+
+  private attachFreshUrlsMany(docs: KYCDocument[]) {
+    return Promise.all(docs.map(d => this.attachFreshUrls(d)));
+  }
 
   async submitDocument(
     userId: string,
     type: KYCDocumentType,
-    documentNumber: string,
-    fileUrl: string,
+    files: Record<string, any>[],
+    documentNumber?: string,
   ) {
     const doc = await this.documentModel.create({
       user_id: userId,
       type,
       document_number: documentNumber,
-      file_url: fileUrl,
+      files,
       status: VerificationStatus.PENDING,
     });
 
@@ -46,11 +64,13 @@ export class KYCService {
   }
 
   async getUserDocuments(userId: string) {
-    return this.documentModel.find({ user_id: userId }).sort({ createdAt: -1 });
+    const docs = await this.documentModel.find({ user_id: userId }).sort({ createdAt: -1 });
+    return this.attachFreshUrlsMany(docs);
   }
 
   async getPendingDocuments() {
-    return this.documentModel.find({ status: VerificationStatus.PENDING }).sort({ createdAt: 1 });
+    const docs = await this.documentModel.find({ status: VerificationStatus.PENDING }).sort({ createdAt: 1 });
+    return this.attachFreshUrlsMany(docs);
   }
 
   async reviewDocument(documentId: string, adminId: string, status: VerificationStatus, reason?: string) {
@@ -88,7 +108,7 @@ export class KYCService {
     }
 
     this.logger.log(`Document ${doc.type} (${documentId}) reviewed by ${adminId}: ${status}`);
-    return doc;
+    return this.attachFreshUrls(doc);
   }
 
   /**
@@ -102,36 +122,35 @@ export class KYCService {
 
     const docTypes = new Set(approvedDocs.map(d => d.type));
 
+    const user = await this.userModel.findById(userId);
+    const oldTier = user?.tier;
+
     let newTier = TierLevel.TIER_0;
 
-    // Logic for TIER 1 (BVN or NIN verified)
-    if (docTypes.has(KYCDocumentType.BVN) || docTypes.has(KYCDocumentType.NIN)) {
-      newTier = TierLevel.TIER_1;
-    }
+    const hasAddress = !!(user?.address?.street && user?.address?.city && user?.address?.state);
+    const hasProfile = !!(user?.identity_number && user?.phone?.phone_number && user?.dob && hasAddress);
 
-    // Logic for TIER 2 (Government ID AND Utility Bill)
     const hasGovId = [
       KYCDocumentType.PASSPORT,
       KYCDocumentType.DRIVERS_LICENSE,
       KYCDocumentType.VOTERS_CARD,
-      KYCDocumentType.NIN, // NIN can count for Tier 2 too if it's the physical card/slip
+      KYCDocumentType.NIN,
     ].some(type => docTypes.has(type));
-
+    const hasBothIdentities = docTypes.has(KYCDocumentType.BVN) && docTypes.has(KYCDocumentType.NIN);
     const hasUtility = docTypes.has(KYCDocumentType.UTILITY_BILL);
+    const hasPhoto = approvedDocs.some(
+      d => [KYCDocumentType.PASSPORT, KYCDocumentType.DRIVERS_LICENSE, KYCDocumentType.VOTERS_CARD, KYCDocumentType.NIN].includes(d.type) &&
+        (d.files?.length ?? 0) >= 2,
+    );
 
-    // Address verification (prerequisite for Tier 2)
-    const user = await this.userModel.findById(userId);
-    const oldTier = user?.tier;
+    const hasBusinessDocs =
+      docTypes.has(KYCDocumentType.CAC_CERTIFICATE) &&
+      docTypes.has(KYCDocumentType.MEMORANDUM_AND_ARTICLES) &&
+      docTypes.has(KYCDocumentType.DIRECTORS_ID);
 
-    const hasPopulatedAddress = 
-      user?.address?.street && 
-      user?.address?.city && 
-      user?.address?.state && 
-      user?.address?.country;
-
-    if (hasGovId && hasUtility && hasPopulatedAddress) {
-      newTier = TierLevel.TIER_2;
-    }
+    if (hasProfile) newTier = TierLevel.TIER_1;
+    if (hasProfile && hasBothIdentities && hasGovId && hasUtility && hasPhoto) newTier = TierLevel.TIER_2;
+    if (hasBusinessDocs) newTier = TierLevel.BUSINESS;
 
     if (oldTier !== newTier) {
       await this.userModel.findOneAndUpdate(

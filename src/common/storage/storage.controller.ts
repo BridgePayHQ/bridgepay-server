@@ -1,13 +1,15 @@
 import {
   Controller,
   Post,
+  Get,
+  Query,
   UseInterceptors,
   UploadedFile,
   BadRequestException,
   Logger,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { ApiTags, ApiOperation, ApiConsumes, ApiBody } from '@nestjs/swagger';
+import { ApiTags, ApiOperation, ApiConsumes, ApiBody, ApiQuery } from '@nestjs/swagger';
 import { StorageService } from './storage.service';
 import { ResponseMessage } from '@common/decorators';
 
@@ -72,5 +74,20 @@ export class StorageController {
       original_name: file.originalname,
       mime_type: file.mimetype,
     };
+  }
+
+  @Get('file-url')
+  @ApiOperation({
+    summary: 'Get File URL',
+    description: 'Generates a fresh pre-signed URL for an existing S3 object by key.',
+  })
+  @ApiQuery({ name: 'key', description: 'The S3 object key returned at upload time', example: 'uploads/abc123.png' })
+  @ResponseMessage('File URL generated successfully')
+  async getFileUrl(@Query('key') key: string) {
+    if (!key) {
+      throw new BadRequestException('key is required');
+    }
+    const url = await this.storageService.getFileUrl(key);
+    return { url, key };
   }
 }

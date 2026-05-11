@@ -24,10 +24,17 @@ webhooks to book transfers and outbound NIP transfers. Read this before touching
 
 ## 1. Architecture Overview
 
-BridgePay uses a **SafeHaven-backed ledger**: every user has an internal BridgePay wallet (fast
-read/write balance store in MongoDB) and a SafeHaven virtual subaccount (their external-facing
-account number). SafeHaven is the custodian of all actual funds. The internal wallet mirrors the
-SafeHaven subaccount balance, kept in sync by webhook events.
+BridgePay uses a **SafeHaven-backed ledger**. SafeHaven is the custodian of all actual funds.
+Every user has a SafeHaven virtual subaccount (their external-facing account number) and an
+internal BridgePay wallet (a balance cache in MongoDB kept in kobo).
+
+### Source of truth
+
+**SafeHaven's `accountBalance`** (from `GET /accounts/{safehaven_id}`) is the authoritative
+balance for all display and transfer validation purposes. The internal wallet is a cache that
+is synced upward from SafeHaven on every dashboard load — it is never synced downward
+programmatically (debits on SafeHaven are reflected instantly by the atomic wallet debit at
+transfer time; credits are reflected by webhooks or the next dashboard load, whichever comes first).
 
 ```
 ┌────────────────────────────────────────────────────────────────────────┐
@@ -36,9 +43,10 @@ SafeHaven subaccount balance, kept in sync by webhook events.
 │  ┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐    │
 │  │     User A      │    │     User B      │    │     User C      │    │
 │  │  Internal       │    │  Internal       │    │  Internal       │    │
-│  │  Wallet ₦50k    │    │  Wallet ₦20k    │    │  Wallet ₦10k    │    │
+│  │  Wallet (cache) │    │  Wallet (cache) │    │  Wallet (cache) │    │
 │  └────────┬────────┘    └────────┬────────┘    └────────┬────────┘    │
-│           │ mirrors               │ mirrors               │ mirrors    │
+│           │ synced from           │ synced from           │ synced from │
+│           │ (dashboard load)      │ (dashboard load)      │            │
 └───────────┼───────────────────────┼───────────────────────┼────────────┘
             │                       │                       │
 ┌───────────┼───────────────────────┼───────────────────────┼────────────┐
@@ -46,8 +54,9 @@ SafeHaven subaccount balance, kept in sync by webhook events.
 │  ┌────────────────┐    ┌────────────────┐    ┌────────────────┐        │
 │  │  SafeHaven     │    │  SafeHaven     │    │  SafeHaven     │        │
 │  │  Subaccount A  │    │  Subaccount B  │    │  Subaccount C  │        │
-│  │  (receives &   │    │  (receives &   │    │  (receives &   │        │
-│  │   debits NIP)  │    │   debits NIP)  │    │   debits NIP)  │        │
+│  │  accountBalance│    │  accountBalance│    │  accountBalance│        │
+│  │  = SOURCE OF   │    │  = SOURCE OF   │    │  = SOURCE OF   │        │
+│  │    TRUTH       │    │    TRUTH       │    │    TRUTH       │        │
 │  └────────────────┘    └────────────────┘    └────────────────┘        │
 │                                                                        │
 │                            SAFEHAVEN MFB                               │
@@ -58,12 +67,13 @@ SafeHaven subaccount balance, kept in sync by webhook events.
 
 | Concern | Where it lives |
 |---|---|
-| User balance | BridgePay `wallets` collection (in kobo) — webhook-driven mirror |
+| Authoritative balance (display) | SafeHaven `accountBalance` — fetched live on every dashboard load |
+| Internal wallet | MongoDB `wallets` collection (kobo) — cache, synced upward from SafeHaven |
 | User receiving address | SafeHaven subaccount number |
 | Outbound NIP debit source | Sender's own SafeHaven subaccount |
 | Book transfer execution | SafeHaven intra-bank NIP between two subaccounts |
-| Inbound deposit settlement | SafeHaven webhook → BridgePay wallet credit |
-| Outbound debit confirmation | SafeHaven `account.debit` webhook → transaction confirmed |
+| Transfer completion | Synchronous — COMPLETED as soon as SafeHaven accepts |
+| Webhook role | Bonus idempotent recording; never relied upon for balance or confirmation |
 
 ---
 
@@ -77,13 +87,15 @@ wallets collection
 user_id         string       References User.id
 wallet_name     string       e.g. "NGN Wallet"
 currency_code   string       e.g. "NGN"
-balance         number       Balance in KOBO (smallest unit)
+balance         number       Balance in KOBO (smallest unit) — cache only
 account_id      string?      Optional link to Account
 created_at      Date
 updated_at      Date
 ```
 
 One wallet per currency per user. All balance reads/writes go through `walletModel`.
+The `balance` field is a cache of the SafeHaven `accountBalance`; the live SafeHaven
+value always takes precedence on the dashboard.
 
 ### Transaction
 
@@ -99,7 +111,7 @@ description       string?       Human-readable narration
 reference         string        Unique. BPT-DR-<ulid> for outbound; BPT-CR-<ulid> for credits
 type              TransactionType
 mode              TransactionMode   DEBIT | CREDIT
-status            TransactionStatus pending | completed | failed
+status            TransactionStatus pending | processing | completed | failed
 transaction_status string?      Mirror of status (kept in sync by pre-save hook)
 meta              object        Type-specific metadata (see below)
 idempotency_key   string?       Unique key to prevent duplicate processing
@@ -108,8 +120,8 @@ created_at        Date
 updated_at        Date
 ```
 
-`balance` is `null` on PENDING records — it is only written when the debit/credit executes,
-so it always reflects the actual post-transaction state.
+`balance` is `null` on PENDING/PROCESSING records — it is only written when the debit/credit
+executes, so it always reflects the actual post-transaction state.
 
 ### Account
 
@@ -130,14 +142,15 @@ Each user has exactly one account record created during registration.
 ## 3. Balance Units (Kobo vs Naira)
 
 All monetary values in `wallets` and `transactions` are stored in **kobo** (1 NGN = 100 kobo).
-API inputs and outputs use **Naira**.
+API inputs and outputs use **Naira**. SafeHaven's `accountBalance` is in **Naira**.
 
 ```
 User sends:   amount = 500  (Naira, from request body)
 Stored as:    500 * 100 = 50,000 kobo
 
-SafeHaven webhook:  amount = 5000  (Naira)
-Stored as:    5000 * 100 = 500,000 kobo
+SafeHaven accountBalance: 5000  (Naira)
+Displayed as: ₦5,000
+Synced to wallet as: 5000 * 100 = 500,000 kobo
 ```
 
 `meta.amount_naira` intentionally stores the Naira value for notifications and display.
@@ -178,7 +191,8 @@ Stored as:    5000 * 100 = 500,000 kobo
 ## 5. Deposit Flow (Inbound)
 
 When someone sends money to a BridgePay user's virtual account number, SafeHaven credits that
-subaccount and fires a webhook.
+subaccount and fires a webhook. The webhook is processed if it arrives, but the user's balance
+is always corrected on the next dashboard load regardless.
 
 ```
 External Bank                SafeHaven                  BridgePay
@@ -186,9 +200,11 @@ External Bank                SafeHaven                  BridgePay
     │                            │                          │
     │── NIP transfer ───────────►│                          │
     │   to user's account number │                          │
-    │                            │── POST /webhooks ───────►│
-    │                            │   eventType:             │
-    │                            │   "account.credit" OR    │
+    │                            │── POST /webhooks ───────►│  (if webhook arrives)
+    │                            │   type: "transfer"       │
+    │                            │   data.type: "Inwards"   │
+    │                            │   OR eventType:          │
+    │                            │   "account.credit" /     │
     │                            │   "virtualAccount.       │
     │                            │    transfer"             │
     │                            │                          │
@@ -214,7 +230,27 @@ External Bank                SafeHaven                  BridgePay
     │                            │                          │
     │                            │                   [6] Send notification
     │                            │◄──────── 200 OK ─────────│
+
+    (if webhook was missed or blocked)
+
+User loads dashboard                               BridgePay
+─────────────────                                  ─────────
+    │                                                  │
+    │── GET /users/dashboard ─────────────────────────►│
+    │                                                  │── GET /accounts/{safehaven_id}
+    │                                                  │◄── accountBalance: 5000 (Naira)
+    │                                                  │
+    │                                          [1] Display live accountBalance
+    │                                          [2] If accountBalance > wallet.balance
+    │                                              silently sync: $set { balance: kobo }
+    │                                              (fire-and-forget, non-blocking)
+    │◄── 200 { naira_balance: 5000 } ──────────────────│
 ```
+
+The silent upward sync on dashboard load ensures that even if a webhook was blocked by
+Cloudflare or missed for any reason, the user sees (and can spend) their correct balance
+on the next dashboard visit. The wallet is never synced downward by this path — debits are
+always applied atomically at transfer time.
 
 ---
 
@@ -223,6 +259,7 @@ External Bank                SafeHaven                  BridgePay
 A book transfer moves money between two BridgePay users. It looks internal but executes as a
 SafeHaven intra-bank NIP transfer between the sender's and recipient's subaccounts.
 **Recipient is resolved by email or @username only — not by account number.**
+The transfer is fully synchronous — marked COMPLETED as soon as SafeHaven accepts.
 
 ```
 Client                        BridgePay API              SafeHaven
@@ -250,8 +287,10 @@ Client                        BridgePay API              SafeHaven
 
 ── POST /transfers/confirm?transaction_id=... ────────────────────────►
 │  { pin: "1234" }
-│                             [1] Load PENDING transaction
+│                             [1] Atomic PENDING → PROCESSING lock
+│                                 (findOneAndUpdate — DB-level exclusive lock)
 │                             [2] Verify PIN (bcrypt)
+│                                 → PIN fail: release lock back to PENDING
 │                             [3] Atomic debit sender wallet
 │                                 (findOneAndUpdate with $gte guard)
 │                             [4] Name enquiry on recipient's
@@ -263,14 +302,13 @@ Client                        BridgePay API              SafeHaven
 │                                 beneficiaryBankCode: SAFEHAVEN_BANK_CODE
 │                                 paymentReference: BPT-DR-<ulid>
 │                                                       ◄── { status: "Completed"|"Pending" }
-│                             [6] If SafeHaven fails → rollback sender wallet
+│                             [6] If SafeHaven fails → rollback sender wallet → FAILED
 │                             [7] Atomic credit recipient wallet
 │                             [8] Update sender tx: COMPLETED
-│                                 balance = post-debit
-│                             [9] Create recipient CREDIT tx
-│                                 reference: BPT-CR-<ulid>  ← matches what
-│                                 type: book-transfer         the credit webhook
-│                                 status: COMPLETED           derives (idempotent)
+│                                 balance = post-debit kobo
+│                             [9] Create recipient CREDIT tx (pre-created)
+│                                 reference: BPT-CR-<ulid>
+│                                 type: book-transfer, status: COMPLETED
 │                            [10] Notify sender + recipient
 │◄── 200 { status: "completed", balance: <post-debit kobo> } ─────────
 ```
@@ -289,10 +327,13 @@ account.credit (paymentReference = BPT-DR-<ulid>)
   → wallet NOT double-credited ✓
 ```
 
+Both webhooks are idempotent no-ops because the synchronous confirm path already created
+and completed all records.
+
 ### Reference format
 
 ```
-Sender DEBIT:    BPT-DR-<ulid>
+Sender DEBIT:     BPT-DR-<ulid>
 Recipient CREDIT: BPT-CR-<ulid>   (same ulid, prefix swapped)
 ```
 
@@ -323,6 +364,8 @@ All four values stay in sync. SafeHaven remains the custodian of actual funds.
 
 An NIP transfer sends money from a user's BridgePay wallet to an external Nigerian bank account.
 The sender's own SafeHaven subaccount is debited — not a pooled master account.
+The transfer is fully synchronous — marked COMPLETED as soon as SafeHaven accepts (regardless
+of whether SafeHaven's own internal status is "Completed" or "Pending").
 
 ```
 Client                        BridgePay API              SafeHaven
@@ -352,34 +395,40 @@ Client                        BridgePay API              SafeHaven
 
 ── POST /transfers/confirm?transaction_id=... ────────────────────────►
 │  { pin: "1234" }
-│                             [1] Load PENDING transaction
+│                             [1] Atomic PENDING → PROCESSING lock
 │                             [2] Verify PIN (bcrypt)
+│                                 → PIN fail: release lock back to PENDING
 │                             [3] Atomic debit sender wallet
 │                             [4] Look up sender's SafeHaven subaccount
-│                             [5] Call SafeHaven transfer ───────────►
+│                             [5] Pre-check SafeHaven subaccount balance
+│                                 (safety net for wallet/SafeHaven divergence)
+│                             [6] Fresh nameEnquiry ────────────────────►
+│                                 (session_id from initiate may have expired)
+│                                                       ◄── fresh sessionId
+│                             [7] Call SafeHaven transfer ────────────►
 │                                 debitAccountNumber: sender's subaccount
 │                                 beneficiaryAccountNumber: meta.recipient_account_number
 │                                 beneficiaryBankCode: meta.bank_code
-│                                 nameEnquiryReference: meta.session_id
+│                                 nameEnquiryReference: fresh sessionId
 │                                 paymentReference: BPT-DR-<ulid>
 │                                                       ◄── { status: "Completed"|"Pending"|"Failed" }
-│                             [6a] Failed  → rollback wallet → FAILED tx
-│                             [6b] Completed → COMPLETED tx + notification
-│                             [6c] Pending → tx stays PENDING
-│                                  (account.debit webhook confirms later)
-│◄── 200 { status: "completed"|"pending", balance: <kobo> } ──────────
+│                             [8a] Failed  → rollback wallet → FAILED tx → throw
+│                             [8b] Accepted (Completed or Pending)
+│                                  → mark COMPLETED immediately
+│                                  → notification sent
+│◄── 200 { status: "completed", balance: <post-debit kobo> } ──────────
 ```
 
-### SafeHaven debit webhook confirmation
-
-When SafeHaven settles the outbound NIP, it fires `account.debit`:
+### Webhook arrival after NIP transfer
 
 ```
 account.debit (paymentReference = BPT-DR-<ulid>)
   → debit handler finds existing DEBIT tx by reference
-  → If PENDING  → mark COMPLETED + store provider confirmation
-  → If COMPLETED → no-op (already confirmed synchronously)
+  → Status is COMPLETED → no-op ✓
 ```
+
+The webhook is not relied upon to confirm or complete the transfer. It arrives and is silently
+discarded as a no-op.
 
 ### Meta stored on outbound NIP transactions
 
@@ -396,6 +445,9 @@ account.debit (paymentReference = BPT-DR-<ulid>)
   "provider_message": "Transfer Successful"
 }
 ```
+
+`provider_status` reflects what SafeHaven returned at the time of the call. The BridgePay
+transaction status is always `completed` regardless of this value.
 
 ---
 
@@ -421,7 +473,9 @@ is marked `reconciliation_needed: true` in meta for manual review.
 try {
   [A] Atomic debit sender wallet
   [B] Look up sender's subaccount
-  [C] Call SafeHaven
+  [C] Pre-check SafeHaven balance
+  [D] Fresh nameEnquiry
+  [E] Call SafeHaven
       If status "Failed" → throw
 } catch {
   → Re-credit sender wallet
@@ -439,6 +493,11 @@ try {
   ─────────► PENDING │
            │         │
            └────┬────┘
+                │ confirmTransfer atomic lock
+                ▼
+          ┌────────────┐
+          │ PROCESSING │  ← DB lock held; no duplicate confirm can win
+          └─────┬──────┘
                 │
         ┌───────┴────────┐
         ▼                ▼
@@ -446,10 +505,10 @@ try {
   │COMPLETED │    │  FAILED  │
   └──────────┘    └──────────┘
 
-PENDING  → COMPLETED   NIP: SafeHaven returns "Completed" (or debit webhook arrives)
-                        Book: wallet operations + SafeHaven NIP succeed
-PENDING  → FAILED      NIP/Book: SafeHaven returns "Failed" or throws
-PENDING  → PENDING     NIP: SafeHaven returns "Pending" (in-flight, webhook will confirm)
+PENDING    → PROCESSING   Atomic findOneAndUpdate in confirmTransfer (exclusive lock)
+PROCESSING → COMPLETED    SafeHaven accepts transfer (synchronous, both NIP and Book)
+PROCESSING → FAILED       SafeHaven returns "Failed" or throws; wallet is re-credited
+PROCESSING → PENDING      PIN verification failed; lock released so user can retry
 ```
 
 ---
@@ -467,6 +526,10 @@ key returns the existing transaction without creating a new one.
 If the transaction is already `completed` when `confirmTransfer` is called, the existing
 completed record is returned immediately without re-executing anything.
 
+The atomic PENDING→PROCESSING lock ensures that concurrent confirm calls cannot both
+proceed: only one wins the `findOneAndUpdate`, the other finds no PENDING row and
+either gets the idempotent COMPLETED response or a 409 PROCESSING conflict.
+
 ### Inbound webhook (credit)
 
 The webhook service creates the transaction record first (PENDING). The `reference` and
@@ -476,8 +539,9 @@ The webhook service creates the transaction record first (PENDING). The `referen
 ### Outbound webhook (debit)
 
 The debit webhook handler matches `paymentReference` to an existing DEBIT transaction.
-If found and COMPLETED, it is a no-op. If found and PENDING, it is confirmed. If not found,
-it is treated as an external/unknown debit and debits the internal wallet.
+If found and COMPLETED (the normal case since transfers are now always synchronously
+completed), it is a no-op. If found and PENDING/PROCESSING, it is confirmed (legacy path).
+If not found, it is treated as an external/unknown debit.
 
 ---
 
@@ -495,13 +559,35 @@ it is treated as an external/unknown debit and debits the internal wallet.
 
 ## 11. SafeHaven Webhook Events
 
-BridgePay handles three SafeHaven webhook event types:
+BridgePay handles webhook events from SafeHaven but does **not rely on them** for balance
+correctness or transfer confirmation. They provide bonus idempotent recording and are
+processed gracefully when they arrive.
 
-| `eventType` / `type` | Trigger | Handler action |
+### Event formats
+
+SafeHaven sends different event shapes in sandbox vs production:
+
+| Environment | Credit event | Debit event |
 |---|---|---|
-| `account.credit` | Inbound NIP to user's subaccount | Credit internal wallet + create CREDIT tx |
-| `virtualAccount.transfer` | Virtual subaccount credit | Credit internal wallet + create CREDIT tx |
-| `account.debit` | Debit from user's subaccount | Confirm BridgePay-initiated tx OR debit wallet for external debits |
+| Sandbox | `eventType: "account.credit"` or `type: "virtualAccount.transfer"` | `eventType: "account.debit"` |
+| Production | `type: "transfer"` + `data.type: "Inwards"` | `type: "transfer"` + `data.type: "Outwards"` |
+
+The webhook handler detects both formats:
+```
+isCreditEvent = eventType === 'account.credit'
+             || type === 'virtualAccount.transfer'
+             || (type === 'transfer' && data.type?.toLowerCase() === 'inwards')
+
+isDebitEvent  = eventType === 'account.debit'
+             || (type === 'transfer' && data.type?.toLowerCase() === 'outwards')
+```
+
+### Webhook handler actions
+
+| Event | Handler action |
+|---|---|
+| Credit (inbound deposit) | Credit internal wallet + create CREDIT tx (idempotent) |
+| Debit (outbound NIP) | Find tx by reference; if COMPLETED → no-op; if PENDING/PROCESSING → confirm |
 
 ### Shared validation guards (all webhook types)
 
@@ -521,12 +607,24 @@ account.debit webhook arrives
   │     └── Not found → log warn → return (not our account)
   │
   ├── paymentReference matches existing DEBIT tx?
-  │     ├── Yes, PENDING  → mark COMPLETED (BridgePay-initiated, confirm it)
-  │     ├── Yes, COMPLETED → no-op (already confirmed)
-  │     └── No             → external debit → debit internal wallet + create DEBIT tx
+  │     ├── Yes, COMPLETED   → no-op (normal case — transfer was synchronously completed)
+  │     ├── Yes, PROCESSING  → mark COMPLETED (belt-and-suspenders confirmation)
+  │     ├── Yes, PENDING     → mark COMPLETED (legacy path, should not occur)
+  │     └── No               → external debit → debit internal wallet + create DEBIT tx
   │
   └── 200 OK always returned to SafeHaven
 ```
+
+### Webhook endpoint
+
+Webhooks must be sent to the **unproxied** subdomain to bypass Cloudflare bot protection:
+
+```
+https://webhook.bridgepay.com.ng/api/v1/webhooks/safehaven
+```
+
+`webhook.bridgepay.com.ng` has Cloudflare proxy disabled (grey cloud). The main
+`api.bridgepay.com.ng` domain remains proxied (orange cloud) for all other traffic.
 
 ---
 

@@ -1,7 +1,8 @@
 import { Injectable, Logger, BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { S3Client, DeleteObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, DeleteObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import sharp from 'sharp';
 import { v4 as uuidv4 } from 'uuid';
 import { extname } from 'path';
@@ -11,11 +12,11 @@ export class StorageService {
   private readonly logger = new Logger(StorageService.name);
   private readonly s3Client: S3Client;
   private readonly bucketName: string;
-  private readonly baseUrl: string;
+
+  private readonly basePath: string;
+  private readonly urlExpires: number;
 
   constructor(private readonly configService: ConfigService) {
-    const isProd = this.configService.get<string>('NODE_ENV') === 'production';
-    
     this.s3Client = new S3Client({
       region: this.configService.get<string>('AWS_REGION')!,
       credentials: {
@@ -24,16 +25,13 @@ export class StorageService {
       },
     });
 
-    this.bucketName = isProd 
-      ? this.configService.get<string>('AWS_S3_BUCKET_NAME')!
-      : this.configService.get<string>('TEST_AWS_S3_BUCKET_NAME')!;
-      
-    this.baseUrl = isProd
-      ? this.configService.get<string>('AWS_S3_BASE_URL')!
-      : this.configService.get<string>('TEST_AWS_S3_BASE_URL')!;
+    this.bucketName = this.configService.get<string>('AWS_S3_BUCKET_NAME')!;
+    this.basePath = (this.configService.get<string>('AWS_S3_BASE_PATH') ?? 'uploads').replace(/\/$/, '');
+    this.urlExpires = parseInt(this.configService.get<string>('AWS_S3_EXPIRES') ?? '604800', 10);
   }
 
-  async uploadFile(file: Express.Multer.File, folder = 'uploads'): Promise<{ url: string; key: string; size: number }> {
+  async uploadFile(file: Express.Multer.File, folder?: string): Promise<{ url: string; key: string; size: number }> {
+    folder ??= this.basePath;
     const fileExtension = extname(file.originalname).toLowerCase();
     const fileName = `${uuidv4()}${fileExtension}`;
     const key = `${folder}/${fileName}`;
@@ -71,9 +69,13 @@ export class StorageService {
       });
 
       await upload.done();
-      
-      const url = `${this.baseUrl}/${key}`;
-      
+
+      const url = await getSignedUrl(
+        this.s3Client,
+        new GetObjectCommand({ Bucket: this.bucketName, Key: key }),
+        { expiresIn: this.urlExpires },
+      );
+
       return {
         url,
         key,
@@ -84,6 +86,14 @@ export class StorageService {
       this.logger.error(`S3 upload failed: ${msg}`);
       throw new BadRequestException(`File upload failed: ${msg}`);
     }
+  }
+
+  async getFileUrl(key: string): Promise<string> {
+    return getSignedUrl(
+      this.s3Client,
+      new GetObjectCommand({ Bucket: this.bucketName, Key: key }),
+      { expiresIn: this.urlExpires },
+    );
   }
 
   async deleteFile(key: string): Promise<void> {

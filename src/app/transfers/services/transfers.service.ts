@@ -408,15 +408,11 @@ export class TransfersService {
         );
       }
 
-      // Step C: Update transaction — stays PROCESSING until account.debit webhook
-      // confirms if SafeHaven says Pending; mark COMPLETED immediately if Completed.
-      // Keeping PROCESSING (not reverting to PENDING) ensures the atomic lock
-      // in confirmTransfer correctly blocks duplicate confirm calls while the
-      // webhook is in-flight.
-      pendingTx.status =
-        safeHavenResponse.status === 'Completed'
-          ? TransactionStatus.COMPLETED
-          : TransactionStatus.PROCESSING;
+      // Step C: Mark COMPLETED immediately after SafeHaven accepts the transfer.
+      // SafeHaven's accountBalance is the authoritative source of funds; we do
+      // not wait for the account.debit webhook. When the webhook arrives it will
+      // find a COMPLETED transaction and become a no-op.
+      pendingTx.status = TransactionStatus.COMPLETED;
       pendingTx.balance = debitResult.balance;
       pendingTx.meta = {
         ...pendingTx.meta,
@@ -427,19 +423,17 @@ export class TransfersService {
       await pendingTx.save();
 
       this.logger.log(
-        `External transfer ${safeHavenResponse.status}: ref=${pendingTx.reference}, provider_ref=${safeHavenResponse.reference}`,
+        `External transfer accepted by SafeHaven (COMPLETED): ref=${pendingTx.reference}, provider_ref=${safeHavenResponse.reference}, provider_status=${safeHavenResponse.status}`,
       );
 
-      if (pendingTx.status === TransactionStatus.COMPLETED) {
-        await this.notificationService.enqueueNotification({
-          receiver_id: senderId,
-          activity_type: NotificationActivityType.TRANSFER,
-          title: 'Transfer Successful',
-          message: `Your transfer of ₦${pendingTx.meta.amount_naira} to ${pendingTx.meta.recipient_name} was successful.`,
-          reference_id: pendingTx._id.toString(),
-          reference_type: 'transaction',
-        });
-      }
+      await this.notificationService.enqueueNotification({
+        receiver_id: senderId,
+        activity_type: NotificationActivityType.TRANSFER,
+        title: 'Transfer Successful',
+        message: `Your transfer of ₦${pendingTx.meta.amount_naira} to ${pendingTx.meta.recipient_name} was successful.`,
+        reference_id: pendingTx._id.toString(),
+        reference_type: 'transaction',
+      });
 
       return pendingTx.toObject() as Record<string, unknown>;
     } catch (error) {
