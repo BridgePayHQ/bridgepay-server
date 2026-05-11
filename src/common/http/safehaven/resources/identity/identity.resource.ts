@@ -138,18 +138,4 @@ export class IdentityResource extends SafeHavenResourceAbstract {
     }
   }
 
-  /**
-   * Fetch a previously verified identity record by its SafeHaven ID.
-   * Used for backfilling profile fields without re-running the OTP flow.
-   */
-  async getById(identityId: string): Promise<IdentityVerificationRecord> {
-    try {
-      const response = await this.client.get<
-        { data?: IdentityVerificationRecord } | IdentityVerificationRecord
-      >(`/identity/v2/${identityId}`);
-      return this.processResponse<IdentityVerificationRecord>(response);
-    } catch (error) {
-      return this.handleError(error);
-    }
-  }
 }

@@ -19,19 +19,21 @@ export class KYCService {
     private readonly storageService: StorageService,
   ) {}
 
-  private async attachFreshUrls(doc: KYCDocument) {
-    const plain = doc.toObject();
-    if (Array.isArray(plain.files)) {
+  private async attachFreshUrls(doc: KYCDocument): Promise<Record<string, unknown>> {
+    const plain = doc.toObject() as Record<string, unknown>;
+    const files = plain.files;
+    if (Array.isArray(files)) {
       plain.files = await Promise.all(
-        plain.files.map(async (f: Record<string, any>) =>
-          f?.key ? { ...f, url: await this.storageService.getFileUrl(f.key) } : f,
-        ),
+        (files as Record<string, unknown>[]).map(async (f) => {
+          const key = f?.key;
+          return typeof key === 'string' ? { ...f, url: await this.storageService.getFileUrl(key) } : f;
+        }),
       );
     }
     return plain;
   }
 
-  private attachFreshUrlsMany(docs: KYCDocument[]) {
+  private attachFreshUrlsMany(docs: KYCDocument[]): Promise<Record<string, unknown>[]> {
     return Promise.all(docs.map(d => this.attachFreshUrls(d)));
   }
 
