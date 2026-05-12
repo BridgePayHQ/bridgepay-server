@@ -12,6 +12,7 @@ import {
 import { UsersModule } from '../users/users.module';
 import { SafeHavenModule } from '../../common/http/safehaven/safehaven.module';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { AuditModule } from '../audit/audit.module';
 
 @Module({
   imports: [
@@ -24,6 +25,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
     WalletsModule,
     SafeHavenModule,
     NotificationsModule,
+    AuditModule,
   ],
   controllers: [TransfersController],
   providers: [TransfersService],

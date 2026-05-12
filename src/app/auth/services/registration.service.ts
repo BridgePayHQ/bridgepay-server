@@ -25,10 +25,7 @@ import {
 import { User, UserDocument, UserPhone } from '../../users/schemas/user.schema';
 import { WalletService } from '../../wallets/services/wallet.service';
 import { Account, AccountDocument } from '../schemas/account.schema';
-import {
-  SafeHavenSubAccountLog,
-  SafeHavenSubAccountLogDocument,
-} from '../schemas/safehaven-subaccount-log.schema';
+import { SafeHavenAuditLogService, SafeHavenOperationType } from '../../audit/safehaven-audit-log.service';
 import { SessionService } from '../../security/services/session.service';
 
 @Injectable()
@@ -43,8 +40,6 @@ export class RegistrationService {
     private readonly userModel: Model<UserDocument>,
     @InjectModel(Account.name)
     private readonly accountModel: Model<AccountDocument>,
-    @InjectModel(SafeHavenSubAccountLog.name)
-    private readonly subAccountLogModel: Model<SafeHavenSubAccountLogDocument>,
     private readonly walletService: WalletService,
     private readonly otpService: OtpService,
     private readonly safeHavenService: SafeHavenService,
@@ -52,6 +47,7 @@ export class RegistrationService {
     private readonly configService: ConfigService,
     private readonly notificationService: NotificationService,
     private readonly sessionService: SessionService,
+    private readonly safeHavenAuditLog: SafeHavenAuditLogService,
   ) {}
 
   // ─── Step 1: Initiate email verification ──────────────────────────────────
@@ -184,6 +180,14 @@ export class RegistrationService {
           async: false,
         });
 
+        this.safeHavenAuditLog.log({
+          operation_type: SafeHavenOperationType.IDENTITY_INITIATE,
+          request_payload: { type: identityType, number: identityNumber, debitAccountNumber: debitAccount, async: false },
+          raw_response: record as unknown as Record<string, unknown>,
+          outcome: !record.status || record.status === 'SUCCESS' ? 'success' : 'failed',
+          reference: record._id ?? null,
+        });
+
         // SafeHaven charges a debit per check and returns status "FAILED" when
         // either the debit itself failed OR the identity record could not be
         // fetched from the upstream provider (NIBSS). Differentiate by checking
@@ -276,6 +280,14 @@ export class RegistrationService {
           this.isBvnBypassEnabled() && (otp === '123456' || otp === '000000')
             ? '123456'
             : otp,
+      });
+
+      this.safeHavenAuditLog.log({
+        operation_type: SafeHavenOperationType.IDENTITY_VALIDATE,
+        request_payload: { identityId: session.safehaven_identity_id, type: session.identity_type },
+        raw_response: record as unknown as Record<string, unknown>,
+        outcome: 'success',
+        reference: session.safehaven_identity_id ?? null,
       });
 
       // SafeHaven sometimes returns name data in a nested providerResponse (especially in sandbox)
@@ -703,18 +715,15 @@ export class RegistrationService {
     } catch (err) {
       apiError = err;
     } finally {
-      this.saveSubAccountLog({
-        userId,
-        walletId,
-        reference,
-        environment: isProd ? 'production' : 'sandbox',
-        requestPayload: subAccountPayload as Record<string, unknown>,
-        rawResponse: response as Record<string, unknown> | null,
+      this.safeHavenAuditLog.log({
+        user_id: userId,
+        operation_type: SafeHavenOperationType.SUBACCOUNT_CREATE,
+        request_payload: subAccountPayload as Record<string, unknown>,
+        raw_response: (response ?? undefined) as Record<string, unknown> | undefined,
         outcome,
-        errorMessage: apiError instanceof Error ? apiError.message : null,
-      }).catch((e) =>
-        this.logger.error('Failed to save SafeHaven sub-account log', e),
-      );
+        error_message: apiError instanceof Error ? apiError.message : null,
+        reference,
+      });
     }
 
     if (apiError) {
@@ -750,39 +759,6 @@ export class RegistrationService {
 
     this.logger.log(`SafeHaven sub-account created for user ${userId}`);
     return account;
-  }
-
-  private async saveSubAccountLog(params: {
-    userId: string;
-    walletId: string;
-    reference: string;
-    environment: string;
-    requestPayload: Record<string, unknown>;
-    rawResponse: Record<string, unknown> | null;
-    outcome: 'success' | 'failed';
-    errorMessage: string | null;
-  }): Promise<void> {
-    const {
-      userId,
-      walletId,
-      reference,
-      environment,
-      requestPayload,
-      rawResponse,
-      outcome,
-      errorMessage,
-    } = params;
-
-    await this.subAccountLogModel.create({
-      user_id: userId,
-      wallet_id: walletId,
-      external_reference: reference,
-      environment,
-      request_payload: requestPayload,
-      raw_response: rawResponse ?? undefined,
-      outcome,
-      error_message: errorMessage,
-    });
   }
 
   private isBvnBypassEnabled(): boolean {

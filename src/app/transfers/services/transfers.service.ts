@@ -24,6 +24,7 @@ import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
 import { InitiateTransferDto, ConfirmTransferDto, ResolveRecipientDto } from '../dtos/transfers.dto';
 import { NotificationService } from '../../notifications/notification.service';
 import { NotificationActivityType } from '../../notifications/schemas/notification.schema';
+import { SafeHavenAuditLogService, SafeHavenOperationType } from '../../audit/safehaven-audit-log.service';
 
 @Injectable()
 export class TransfersService {
@@ -40,6 +41,7 @@ export class TransfersService {
     private readonly safeHavenService: SafeHavenService,
     private readonly notificationService: NotificationService,
     private readonly configService: ConfigService,
+    private readonly safeHavenAuditLog: SafeHavenAuditLogService,
   ) {}
 
   // ── Step 0: Bank List ────────────────────────────────────────────────────
@@ -357,6 +359,14 @@ export class TransfersService {
           const shAccount = await this.safeHavenService
             .accounts()
             .getAccount(senderAccount.safehaven_id);
+          this.safeHavenAuditLog.log({
+            user_id: senderId,
+            operation_type: SafeHavenOperationType.ACCOUNT_FETCH,
+            request_payload: { accountId: senderAccount.safehaven_id },
+            raw_response: shAccount as unknown as Record<string, unknown>,
+            outcome: 'success',
+            reference: senderAccount.safehaven_id,
+          });
           const shBalanceKobo = Math.round((shAccount.accountBalance ?? 0) * 100);
           if (shBalanceKobo < amount) {
             throw new CustomException(
@@ -371,6 +381,14 @@ export class TransfersService {
           // (e.g. network issues fetching balance), log and proceed — we'll
           // let SafeHaven itself reject the transfer if the balance is truly short.
           if (err instanceof CustomException) throw err;
+          this.safeHavenAuditLog.log({
+            user_id: senderId,
+            operation_type: SafeHavenOperationType.ACCOUNT_FETCH,
+            request_payload: { accountId: senderAccount.safehaven_id },
+            outcome: 'failed',
+            error_message: err instanceof Error ? err.message : String(err),
+            reference: senderAccount.safehaven_id,
+          });
           this.logger.warn(
             `Could not pre-check SafeHaven subaccount balance for ${senderAccount.safehaven_id}: ${err instanceof Error ? err.message : String(err)}`,
           );
@@ -385,20 +403,37 @@ export class TransfersService {
         bankCode: pendingTx.meta.bank_code as string,
         accountNumber: pendingTx.meta.recipient_account_number as string,
       });
+      this.safeHavenAuditLog.log({
+        user_id: senderId,
+        operation_type: SafeHavenOperationType.NAME_ENQUIRY,
+        request_payload: { bankCode: pendingTx.meta.bank_code, accountNumber: pendingTx.meta.recipient_account_number },
+        raw_response: freshEnquiry as unknown as Record<string, unknown>,
+        outcome: 'success',
+        reference: freshEnquiry.sessionId ?? null,
+      });
 
+      const transferPayload = {
+        nameEnquiryReference: freshEnquiry.sessionId,
+        debitAccountNumber: senderAccount.account_number,
+        beneficiaryAccountNumber: pendingTx.meta.recipient_account_number as string,
+        beneficiaryAccountName: freshEnquiry.accountName,
+        beneficiaryBankCode: pendingTx.meta.bank_code as string,
+        amount: pendingTx.meta.amount_naira as number,
+        narration: pendingTx.description || 'BridgePay Transfer',
+        paymentReference: pendingTx.reference,
+        saveBeneficiary: false,
+      };
       const safeHavenResponse = await this.safeHavenService
         .transfers()
-        .transfer({
-          nameEnquiryReference: freshEnquiry.sessionId,
-          debitAccountNumber: senderAccount.account_number,
-          beneficiaryAccountNumber: pendingTx.meta.recipient_account_number as string,
-          beneficiaryAccountName: freshEnquiry.accountName,
-          beneficiaryBankCode: pendingTx.meta.bank_code as string,
-          amount: pendingTx.meta.amount_naira as number,
-          narration: pendingTx.description || 'BridgePay Transfer',
-          paymentReference: pendingTx.reference,
-          saveBeneficiary: false,
-        });
+        .transfer(transferPayload);
+      this.safeHavenAuditLog.log({
+        user_id: senderId,
+        operation_type: SafeHavenOperationType.TRANSFER,
+        request_payload: transferPayload as unknown as Record<string, unknown>,
+        raw_response: safeHavenResponse as unknown as Record<string, unknown>,
+        outcome: safeHavenResponse.status === 'Failed' ? 'failed' : 'success',
+        reference: pendingTx.reference,
+      });
 
       if (safeHavenResponse.status === 'Failed') {
         throw new CustomException(
@@ -511,8 +546,16 @@ export class TransfersService {
         bankCode,
         accountNumber: recipientAccountNumber,
       });
+      this.safeHavenAuditLog.log({
+        user_id: senderId,
+        operation_type: SafeHavenOperationType.NAME_ENQUIRY,
+        request_payload: { bankCode, accountNumber: recipientAccountNumber },
+        raw_response: enquiry as unknown as Record<string, unknown>,
+        outcome: 'success',
+        reference: enquiry.sessionId ?? null,
+      });
 
-      const safeHavenResponse = await this.safeHavenService.transfers().transfer({
+      const bookTransferPayload = {
         nameEnquiryReference: enquiry.sessionId,
         debitAccountNumber: senderAccount.account_number,
         beneficiaryAccountNumber: recipientAccountNumber,
@@ -520,11 +563,17 @@ export class TransfersService {
         beneficiaryBankCode: bankCode,
         amount: pendingTx.meta.amount_naira as number,
         narration: pendingTx.description || 'BridgePay Transfer',
-        // BPT-DR-<ulid> as paymentReference so the debit webhook confirms this
-        // transaction and the credit webhook derives BPT-CR-<ulid> which matches
-        // the pre-created credit transaction below (idempotent skip).
         paymentReference: pendingTx.reference,
         saveBeneficiary: false,
+      };
+      const safeHavenResponse = await this.safeHavenService.transfers().transfer(bookTransferPayload);
+      this.safeHavenAuditLog.log({
+        user_id: senderId,
+        operation_type: SafeHavenOperationType.TRANSFER,
+        request_payload: bookTransferPayload as unknown as Record<string, unknown>,
+        raw_response: safeHavenResponse as unknown as Record<string, unknown>,
+        outcome: safeHavenResponse.status === 'Failed' ? 'failed' : 'success',
+        reference: pendingTx.reference,
       });
 
       if (safeHavenResponse.status === 'Failed') {

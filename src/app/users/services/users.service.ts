@@ -23,6 +23,7 @@ import { NotificationService } from '../../notifications/notification.service';
 import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
 import { TransactionFiltersDto } from '../dtos/transactions-filter.dto';
 import { UpdateAddressDto } from '../dtos/address.dto';
+import { SafeHavenAuditLogService, SafeHavenOperationType } from '../../audit/safehaven-audit-log.service';
 
 @Injectable()
 export class UsersService {
@@ -39,6 +40,7 @@ export class UsersService {
     private readonly otpService: OtpService,
     private readonly safeHavenService: SafeHavenService,
     private readonly notificationService: NotificationService,
+    private readonly safeHavenAuditLog: SafeHavenAuditLogService,
   ) {}
 
   /**
@@ -70,6 +72,15 @@ export class UsersService {
           .accounts()
           .getAccount(account.safehaven_id);
 
+        this.safeHavenAuditLog.log({
+          user_id: userId,
+          operation_type: SafeHavenOperationType.ACCOUNT_FETCH,
+          request_payload: { accountId: account.safehaven_id },
+          raw_response: liveAccount as unknown as Record<string, unknown>,
+          outcome: 'success',
+          reference: account.safehaven_id,
+        });
+
         accountStatus = liveAccount.status ?? null;
         canDebit = liveAccount.canDebit ?? null;
         canCredit = liveAccount.canCredit ?? null;
@@ -98,6 +109,14 @@ export class UsersService {
             );
         }
       } catch (err) {
+        this.safeHavenAuditLog.log({
+          user_id: userId,
+          operation_type: SafeHavenOperationType.ACCOUNT_FETCH,
+          request_payload: { accountId: account.safehaven_id },
+          outcome: 'failed',
+          error_message: err instanceof Error ? err.message : String(err),
+          reference: account.safehaven_id,
+        });
         this.logger.warn(
           `Failed to fetch SafeHaven account for user ${userId}: ${String(err)}`,
         );

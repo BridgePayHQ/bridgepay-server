@@ -1,3 +1,8 @@
+/**
+ * @deprecated Replaced by SafeHavenAuditLog (src/app/audit/schemas/safehaven-audit-log.schema.ts).
+ * This schema is no longer written to. The collection safehaven_subaccount_logs can be
+ * dropped once historical records are no longer needed.
+ */
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument } from 'mongoose';
 
@@ -9,15 +14,12 @@ export type SafeHavenSubAccountLogDocument =
   collection: 'safehaven_subaccount_logs',
 })
 export class SafeHavenSubAccountLog {
-  /** References User._id (as string). */
   @Prop({ required: false, index: true })
   user_id: string;
 
-  /** References Wallet._id (as string). */
   @Prop({ required: false })
   wallet_id: string;
 
-  /** Matches the `reference` field on the Account record — use this to join them. */
   @Prop({ required: true, unique: true, index: true })
   external_reference: string;
 

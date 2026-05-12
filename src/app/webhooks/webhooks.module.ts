@@ -9,6 +9,7 @@ import {
 import { SafeHavenWebhookController } from './safehaven-webhook.controller';
 import { SafeHavenWebhookService } from './safehaven-webhook.service';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { AuditModule } from '../audit/audit.module';
 
 @Module({
   imports: [
@@ -18,6 +19,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
       { name: Transaction.name, schema: TransactionSchema },
     ]),
     NotificationsModule,
+    AuditModule,
   ],
   controllers: [SafeHavenWebhookController],
   providers: [SafeHavenWebhookService],
