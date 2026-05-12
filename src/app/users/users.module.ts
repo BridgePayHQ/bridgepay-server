@@ -11,6 +11,7 @@ import {
 } from '../transactions/schemas/transaction.schema';
 import { AuthModule } from '../auth/auth.module';
 import { SafeHavenModule } from '../../common/http/safehaven/safehaven.module';
+import { AuditModule } from '../audit/audit.module';
 
 @Module({
   imports: [
@@ -22,6 +23,7 @@ import { SafeHavenModule } from '../../common/http/safehaven/safehaven.module';
     ]),
     AuthModule,
     SafeHavenModule,
+    AuditModule,
   ],
   controllers: [UsersController],
   providers: [UsersService],

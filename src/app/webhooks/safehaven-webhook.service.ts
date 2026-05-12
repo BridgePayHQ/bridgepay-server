@@ -15,6 +15,7 @@ import {
 import { TransactionStatus } from '@common/schemas/status.schema';
 import { NotificationService } from '../notifications/notification.service';
 import { NotificationActivityType } from '../notifications/schemas/notification.schema';
+import { SafeHavenAuditLogService, SafeHavenOperationType } from '../audit/safehaven-audit-log.service';
 
 // ─── Payload types (mirrors the actual SafeHaven webhook schema) ──────────────
 
@@ -102,6 +103,7 @@ export class SafeHavenWebhookService {
     @InjectModel(Transaction.name)
     private readonly transactionModel: Model<TransactionDocument>,
     private readonly notificationService: NotificationService,
+    private readonly safeHavenAuditLog: SafeHavenAuditLogService,
   ) {}
 
   async handleWebhook(payload: SafeHavenWebhookPayload): Promise<void> {
@@ -110,6 +112,13 @@ export class SafeHavenWebhookService {
     this.logger.log(
       `SafeHaven webhook received: eventType=${eventType ?? 'none'}, type=${type ?? 'none'}`,
     );
+
+    this.safeHavenAuditLog.log({
+      operation_type: SafeHavenOperationType.WEBHOOK_RECEIVED,
+      raw_response: payload as unknown as Record<string, unknown>,
+      outcome: 'success',
+      reference: data?.paymentReference ?? data?._id ?? null,
+    });
 
     // SafeHaven uses two different outer shapes depending on how the webhook
     // was triggered:
