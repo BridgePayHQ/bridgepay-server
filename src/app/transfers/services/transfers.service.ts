@@ -25,6 +25,9 @@ import { InitiateTransferDto, ConfirmTransferDto, ResolveRecipientDto } from '..
 import { NotificationService } from '../../notifications/notification.service';
 import { NotificationActivityType } from '../../notifications/schemas/notification.schema';
 import { SafeHavenAuditLogService, SafeHavenOperationType } from '../../audit/safehaven-audit-log.service';
+import { TierService } from '../../master/kyc/services/tier.service';
+import { TierLevel } from '../../master/kyc/schemas/tier.schema';
+import { FeeService, FeeBreakdown } from './fee.service';
 
 @Injectable()
 export class TransfersService {
@@ -42,6 +45,8 @@ export class TransfersService {
     private readonly notificationService: NotificationService,
     private readonly configService: ConfigService,
     private readonly safeHavenAuditLog: SafeHavenAuditLogService,
+    private readonly tierService: TierService,
+    private readonly feeService: FeeService,
   ) {}
 
   // ── Step 0: Bank List ────────────────────────────────────────────────────
@@ -213,7 +218,7 @@ export class TransfersService {
     const pendingTx = await this.transactionModel.create({
       user_id: senderId,
       amount: amountInKobo,
-      fee: 0,
+      fee: { bridgepay_fee: 0, vat: 0, safehaven_fee: 0, safehaven_vat: 0, safehaven_stamp_duty: 0, total_bridgepay: 0 },
       currency_code: 'NGN',
       description: dto.remark || 'BridgePay Transfer',
       reference,
@@ -313,11 +318,42 @@ export class TransfersService {
 
     const amount = pendingTx.amount;
 
-    // 3. Handle by Transfer Type
+    // 3. Tier guards — single-tx limit and weekly volume
+    const [limitCheck, weeklyCheck] = await Promise.all([
+      this.tierService.checkTransactionLimit(sender.tier, amount),
+      this.tierService.checkWeeklyVolume(senderId, amount, sender.tier),
+    ]);
+
+    if (!limitCheck.allowed) {
+      await this.transactionModel.findByIdAndUpdate(pendingTx._id, {
+        $set: { status: TransactionStatus.PENDING },
+      });
+      throw new CustomException(
+        limitCheck.reason ?? 'Transaction limit exceeded. Upgrade your KYC tier to continue.',
+        403,
+        ErrorCodes.TIER_LIMIT_EXCEEDED,
+      );
+    }
+
+    if (!weeklyCheck.allowed) {
+      await this.transactionModel.findByIdAndUpdate(pendingTx._id, {
+        $set: { status: TransactionStatus.PENDING },
+      });
+      throw new CustomException(
+        weeklyCheck.reason ?? 'Weekly transfer limit exceeded. Upgrade your KYC tier to continue.',
+        403,
+        ErrorCodes.TIER_LIMIT_EXCEEDED,
+      );
+    }
+
+    // 4. Calculate BridgePay fee
+    const fees = this.feeService.calculate(sender.tier as TierLevel, pendingTx.type, amount / 100);
+
+    // 5. Handle by Transfer Type
     if (pendingTx.type === TransactionType.BANK_TRANSFER) {
-      return this.confirmBankTransfer(senderId, pendingTx, amount);
+      return this.confirmBankTransfer(senderId, pendingTx, amount, fees);
     } else {
-      return this.confirmBookTransfer(senderId, sender, pendingTx, amount);
+      return this.confirmBookTransfer(senderId, sender, pendingTx, amount, fees);
     }
   }
 
@@ -327,9 +363,11 @@ export class TransfersService {
     senderId: string,
     pendingTx: TransactionDocument,
     amount: number,
+    fees: FeeBreakdown,
   ): Promise<Record<string, unknown>> {
-    // Step A: Debit sender atomically — optimistic, before SafeHaven call
-    const debitResult = await this.walletService.atomicDebit(senderId, amount);
+    // Step A: Debit sender atomically — amount + BridgePay fee (in kobo)
+    const feeKobo = Math.round(fees.total_bridgepay * 100);
+    const debitResult = await this.walletService.atomicDebit(senderId, amount + feeKobo);
     if (!debitResult) {
       throw new CustomException(
         'Insufficient funds',
@@ -449,16 +487,19 @@ export class TransfersService {
       // find a COMPLETED transaction and become a no-op.
       pendingTx.status = TransactionStatus.COMPLETED;
       pendingTx.balance = debitResult.balance;
-      pendingTx.meta = {
-        ...pendingTx.meta,
-        provider_reference: safeHavenResponse.reference,
-        provider_status: safeHavenResponse.status,
-        provider_message: safeHavenResponse.message,
+      const shResp = safeHavenResponse as unknown as Record<string, unknown>;
+      pendingTx.fee = {
+        ...fees,
+        safehaven_fee: (shResp.fees as number) ?? 0,
+        safehaven_vat: (shResp.vat as number) ?? 0,
+        safehaven_stamp_duty: (shResp.stampDuty as number) ?? 0,
       };
+      pendingTx.safehaven_request = transferPayload as unknown as Record<string, unknown>;
+      pendingTx.safehaven_response = shResp;
       await pendingTx.save();
 
       this.logger.log(
-        `External transfer accepted by SafeHaven (COMPLETED): ref=${pendingTx.reference}, provider_ref=${safeHavenResponse.reference}, provider_status=${safeHavenResponse.status}`,
+        `External transfer accepted by SafeHaven (COMPLETED): ref=${pendingTx.reference}, provider_status=${safeHavenResponse.status}, bp_fee=₦${fees.total_bridgepay}`,
       );
 
       await this.notificationService.enqueueNotification({
@@ -472,7 +513,9 @@ export class TransfersService {
 
       return pendingTx.toObject() as Record<string, unknown>;
     } catch (error) {
-      await this.walletService.atomicCredit(senderId, amount);
+      // Re-credit the full debited amount (transfer + fee)
+      const feeKobo = Math.round(fees.total_bridgepay * 100);
+      await this.walletService.atomicCredit(senderId, amount + feeKobo);
       this.logger.error(
         `External transfer failed, sender re-credited: ref=${pendingTx.reference}, error=${error instanceof Error ? error.message : String(error)}`,
       );
@@ -504,6 +547,7 @@ export class TransfersService {
     sender: UserDocument,
     pendingTx: TransactionDocument,
     amount: number,
+    fees: FeeBreakdown,
   ): Promise<Record<string, unknown>> {
     const recipientId = pendingTx.recipient_id;
     if (!recipientId) {
@@ -526,9 +570,9 @@ export class TransfersService {
       );
     }
 
-    // Step A: Debit sender atomically — optimistic, ensures instant balance
-    // feedback and prevents double-spend. SafeHaven debit webhook confirms it.
-    const debitResult = await this.walletService.atomicDebit(senderId, amount);
+    // Step A: Debit sender atomically — amount + BridgePay fee (in kobo)
+    const feeKobo = Math.round(fees.total_bridgepay * 100);
+    const debitResult = await this.walletService.atomicDebit(senderId, amount + feeKobo);
     if (!debitResult) {
       throw new CustomException(
         'Insufficient funds',
@@ -597,12 +641,10 @@ export class TransfersService {
         );
         pendingTx.status = TransactionStatus.COMPLETED;
         pendingTx.balance = debitResult.balance;
-        pendingTx.meta = {
-          ...pendingTx.meta,
-          provider_reference: safeHavenResponse.reference,
-          provider_status: safeHavenResponse.status,
-          reconciliation_needed: true,
-        };
+        pendingTx.fee = { ...fees };
+        pendingTx.meta = { ...pendingTx.meta, reconciliation_needed: true };
+        pendingTx.safehaven_request = bookTransferPayload as unknown as Record<string, unknown>;
+        pendingTx.safehaven_response = safeHavenResponse as unknown as Record<string, unknown>;
         await pendingTx.save();
         return pendingTx.toObject() as Record<string, unknown>;
       }
@@ -610,11 +652,9 @@ export class TransfersService {
       // Step D: Finalise sender's transaction
       pendingTx.status = TransactionStatus.COMPLETED;
       pendingTx.balance = debitResult.balance;
-      pendingTx.meta = {
-        ...pendingTx.meta,
-        provider_reference: safeHavenResponse.reference,
-        provider_status: safeHavenResponse.status,
-      };
+      pendingTx.fee = { ...fees };
+      pendingTx.safehaven_request = bookTransferPayload as unknown as Record<string, unknown>;
+      pendingTx.safehaven_response = safeHavenResponse as unknown as Record<string, unknown>;
       await pendingTx.save();
 
       // Step E: Pre-create recipient's CREDIT transaction.
@@ -623,7 +663,7 @@ export class TransfersService {
       await this.transactionModel.create({
         user_id: recipientId,
         amount,
-        fee: 0,
+        fee: { bridgepay_fee: 0, vat: 0, safehaven_fee: 0, safehaven_vat: 0, safehaven_stamp_duty: 0, total_bridgepay: 0 },
         balance: creditResult.balance,
         currency_code: 'NGN',
         description: pendingTx.description,
@@ -666,7 +706,9 @@ export class TransfersService {
 
       return pendingTx.toObject() as Record<string, unknown>;
     } catch (error) {
-      await this.walletService.atomicCredit(senderId, amount);
+      // Re-credit the full debited amount (transfer + fee)
+      const feeKobo = Math.round(fees.total_bridgepay * 100);
+      await this.walletService.atomicCredit(senderId, amount + feeKobo);
       this.logger.error(
         `Book transfer failed, sender re-credited: ref=${pendingTx.reference}, error=${error instanceof Error ? error.message : String(error)}`,
       );
