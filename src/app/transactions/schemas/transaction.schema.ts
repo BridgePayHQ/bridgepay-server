@@ -80,6 +80,7 @@ export class Transaction {
     unique: true,
     sparse: true,
     index: true,
+    select: false,
   })
   idempotency_key?: string;
 
@@ -101,6 +102,19 @@ export type TransactionDocument = Transaction & Document;
 export const TransactionSchema = SchemaFactory.createForClass(Transaction);
 
 TransactionSchema.plugin(mongoosePaginate);
+
+// Strip idempotency_key from every serialization path.
+// toObject() is used by service return values; toJSON() by JSON.stringify / express res.json.
+// This is defense-in-depth on top of select:false — create() returns the full document
+// even when select:false is set, so the transform is the last line of defense.
+ 
+ 
+const stripSensitive = (_doc: any, ret: any): void => {
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+  delete ret.idempotency_key;
+};
+TransactionSchema.set('toObject', { transform: stripSensitive });
+TransactionSchema.set('toJSON', { transform: stripSensitive });
 
 TransactionSchema.pre('save', function (next) {
   if (this.status) {
