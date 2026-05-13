@@ -51,6 +51,7 @@ export enum ErrorCodes {
   // Account (6xxx)
   ACCOUNT_CREATION_FAILED = 6001,
   MAX_ACCOUNT_LIMIT_REACHED = 6002,
+  TIER_LIMIT_EXCEEDED = 6003,
 
   // Card (7xxx)
   CARD_CREATION_FAILED = 7001,

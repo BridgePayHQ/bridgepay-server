@@ -4,9 +4,12 @@ import { Model, UpdateQuery } from 'mongoose';
 import { CacheService } from '../../../../common/redis/cache.service';
 import { Tier, TierLevel } from '../schemas/tier.schema';
 import { DEFAULT_TIERS } from './tier.defaults';
+import { Transaction, TransactionDocument, TransactionMode } from '@app/transactions/schemas/transaction.schema';
+import { TransactionStatus } from '@common/schemas/status.schema';
 
 interface ITierLimits {
   daily_limit: number;
+  weekly_limit: number;
   monthly_limit: number;
   max_balance: number;
   single_limit: number;
@@ -81,6 +84,7 @@ export class TierService implements OnModuleInit {
 
   constructor(
     @InjectModel(Tier.name) private readonly tierModel: Model<Tier>,
+    @InjectModel(Transaction.name) private readonly transactionModel: Model<TransactionDocument>,
     private readonly cacheService: CacheService,
   ) {}
 
@@ -282,6 +286,54 @@ export class TierService implements OnModuleInit {
       return {
         allowed: false,
         reason: `Amount exceeds single transaction limit of ₦${tier.limits.single_limit / 100}`,
+      };
+    }
+
+    return { allowed: true };
+  }
+
+  /**
+   * Check if adding amountKobo would exceed the user's weekly transfer limit.
+   * weekly_limit = 0 means unlimited (Tier 3, Business).
+   */
+  async checkWeeklyVolume(
+    userId: string,
+    amountKobo: number,
+    userTier: number,
+  ): Promise<{ allowed: boolean; reason?: string }> {
+    const tier = await this.getTier(userTier);
+    if (!tier) return { allowed: false, reason: 'Invalid tier configuration.' };
+
+    const weeklyLimit = tier.limits.weekly_limit ?? 0;
+    if (weeklyLimit === 0) return { allowed: true };
+
+    const now = new Date();
+    const startOfWeek = new Date(now);
+    const dayOfWeek = now.getUTCDay();
+    // Align to Monday 00:00 UTC (ISO week start)
+    const daysSinceMonday = (dayOfWeek + 6) % 7;
+    startOfWeek.setUTCDate(now.getUTCDate() - daysSinceMonday);
+    startOfWeek.setUTCHours(0, 0, 0, 0);
+
+    const [result] = await this.transactionModel.aggregate<{ total: number }>([
+      {
+        $match: {
+          user_id: userId,
+          mode: TransactionMode.DEBIT,
+          status: { $in: [TransactionStatus.COMPLETED, TransactionStatus.PROCESSING, TransactionStatus.PENDING] },
+          created_at: { $gte: startOfWeek },
+        },
+      },
+      { $group: { _id: null, total: { $sum: '$amount' } } },
+    ]);
+
+    const weeklyTotal = result?.total ?? 0;
+    if (weeklyTotal + amountKobo > weeklyLimit) {
+      const limitNaira = weeklyLimit / 100;
+      const usedNaira = weeklyTotal / 100;
+      return {
+        allowed: false,
+        reason: `Weekly transfer limit of ₦${limitNaira.toLocaleString()} reached (₦${usedNaira.toLocaleString()} used). Upgrade your KYC tier to continue.`,
       };
     }
 

@@ -288,7 +288,14 @@ export class SafeHavenWebhookService {
       tx = await this.transactionModel.create({
         user_id: account.user_id,
         amount: amountInKobo,
-        fee: Math.round((data.fees ?? 0) * 100),
+        fee: {
+          bridgepay_fee: 0,
+          vat: 0,
+          total_bridgepay: 0,
+          safehaven_fee: data.fees ?? 0,
+          safehaven_vat: data.vat ?? 0,
+          safehaven_stamp_duty: data.stampDuty ?? 0,
+        },
         balance: null,
         currency_code: 'NGN',
         description: data.narration?.trim() || 'Inbound bank transfer',
@@ -445,7 +452,14 @@ export class SafeHavenWebhookService {
       tx = await this.transactionModel.create({
         user_id: account.user_id,
         amount: amountInKobo,
-        fee: Math.round((data.fees ?? 0) * 100),
+        fee: {
+          bridgepay_fee: 0,
+          vat: 0,
+          total_bridgepay: 0,
+          safehaven_fee: data.fees ?? 0,
+          safehaven_vat: data.vat ?? 0,
+          safehaven_stamp_duty: data.stampDuty ?? 0,
+        },
         balance: null,
         currency_code: 'NGN',
         description: data.narration?.trim() || 'Outbound bank transfer',

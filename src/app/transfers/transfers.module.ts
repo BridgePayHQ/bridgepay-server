@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { TransfersController } from './controllers/transfers.controller';
 import { TransfersService } from './services/transfers.service';
+import { FeeService } from './services/fee.service';
 import { User, UserSchema } from '../users/schemas/user.schema';
 import { WalletsModule } from '../wallets/wallets.module';
 import { Account, AccountSchema } from '../auth/schemas/account.schema';
@@ -13,6 +14,7 @@ import { UsersModule } from '../users/users.module';
 import { SafeHavenModule } from '../../common/http/safehaven/safehaven.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { AuditModule } from '../audit/audit.module';
+import { KYCModule } from '../master/kyc/kyc.module';
 
 @Module({
   imports: [
@@ -26,9 +28,10 @@ import { AuditModule } from '../audit/audit.module';
     SafeHavenModule,
     NotificationsModule,
     AuditModule,
+    KYCModule,
   ],
   controllers: [TransfersController],
-  providers: [TransfersService],
+  providers: [TransfersService, FeeService],
   exports: [TransfersService],
 })
 export class TransfersModule {}

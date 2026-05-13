@@ -26,8 +26,26 @@ export class Transaction {
   @Prop({ required: true, type: Number })
   amount: number;
 
-  @Prop({ required: true, type: Number, default: 0 })
-  fee: number;
+  @Prop({
+    required: true,
+    type: Object,
+    default: () => ({
+      bridgepay_fee: 0,
+      vat: 0,
+      safehaven_fee: 0,
+      safehaven_vat: 0,
+      safehaven_stamp_duty: 0,
+      total_bridgepay: 0,
+    }),
+  })
+  fee: {
+    bridgepay_fee: number;
+    vat: number;
+    safehaven_fee: number;
+    safehaven_vat: number;
+    safehaven_stamp_duty: number;
+    total_bridgepay: number;
+  };
 
   @Prop({ required: false, type: Number, default: null })
   balance?: number;
@@ -67,6 +85,12 @@ export class Transaction {
 
   @Prop({ required: false, type: String, index: true })
   recipient_id?: string;
+
+  @Prop({ type: Object, required: false })
+  safehaven_request?: Record<string, unknown>;
+
+  @Prop({ type: Object, required: false })
+  safehaven_response?: Record<string, unknown>;
 
   /** Managed automatically by Mongoose timestamps option. */
   created_at: Date;
