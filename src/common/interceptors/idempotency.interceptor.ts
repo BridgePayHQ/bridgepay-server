@@ -72,7 +72,7 @@ export class IdempotencyInterceptor implements NestInterceptor {
       | string
       | undefined;
 
-    // 2. Key missing check
+    // 2. Key missing / invalid check
     if (!idempotencyKey) {
       if (options.required) {
         throw new CustomException(
@@ -84,9 +84,20 @@ export class IdempotencyInterceptor implements NestInterceptor {
       return next.handle();
     }
 
+    // Reject keys that are too long (prevents Redis key bloat / DoS) or empty
+    if (idempotencyKey.length < 8 || idempotencyKey.length > 128) {
+      throw new CustomException(
+        'X-Idempotency-Key must be between 8 and 128 characters',
+        400,
+        ErrorCodes.IDEMPOTENCY_KEY_MISSING,
+      );
+    }
+
     const userId = req.user?.id ?? 'anon';
-    const lockKey = `idem:lock:${userId}:${idempotencyKey}`;
-    const cacheKey = `idem:res:${userId}:${idempotencyKey}`;
+    // Hash the raw key so it is never stored in plaintext in Redis key names.
+    const keyHash = createHash('sha256').update(`${userId}:${idempotencyKey}`).digest('hex');
+    const lockKey = `idem:lock:${keyHash}`;
+    const cacheKey = `idem:res:${keyHash}`;
     const fingerprint = this.hashPayload(req.body);
 
     // 3. Acquire lock (SET NX PX 30000)
@@ -119,7 +130,7 @@ export class IdempotencyInterceptor implements NestInterceptor {
         }
 
         this.logger.log(
-          `Idempotency cache hit: key=${idempotencyKey}, user=${userId}`,
+          `Idempotency cache hit: key_hash=${keyHash.slice(0, 16)}…, user=${userId}`,
         );
 
         // Release lock early — response is already stored

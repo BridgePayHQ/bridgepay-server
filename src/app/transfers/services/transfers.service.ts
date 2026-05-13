@@ -215,26 +215,52 @@ export class TransfersService {
       ? createHash('sha256').update(idempotencyKey).digest('hex')
       : undefined;
 
-    const pendingTx = await this.transactionModel.create({
-      user_id: senderId,
-      amount: amountInKobo,
-      fee: { bridgepay_fee: 0, vat: 0, safehaven_fee: 0, safehaven_vat: 0, safehaven_stamp_duty: 0, total_bridgepay: 0 },
-      currency_code: 'NGN',
-      description: dto.remark || 'BridgePay Transfer',
-      reference,
-      type,
-      mode: TransactionMode.DEBIT,
-      status: TransactionStatus.PENDING,
-      idempotency_key: hashedIdempotencyKey,
-      recipient_id: recipient ? recipient._id.toString() : null,
-      meta,
-    });
+    let pendingTx: TransactionDocument;
+    try {
+      pendingTx = await this.transactionModel.create({
+        user_id: senderId,
+        amount: amountInKobo,
+        fee: { bridgepay_fee: 0, vat: 0, safehaven_fee: 0, safehaven_vat: 0, safehaven_stamp_duty: 0, total_bridgepay: 0 },
+        currency_code: 'NGN',
+        description: dto.remark || 'BridgePay Transfer',
+        reference,
+        type,
+        mode: TransactionMode.DEBIT,
+        status: TransactionStatus.PENDING,
+        idempotency_key: hashedIdempotencyKey,
+        recipient_id: recipient ? recipient._id.toString() : null,
+        meta,
+      });
+    } catch (err) {
+      // Duplicate idempotency_key — Redis cache miss after TTL expiry or a
+      // rare cache-write failure. Return the original transaction so the
+      // client gets an identical response and can safely proceed to confirm.
+      const isMongoDuplicate =
+        typeof err === 'object' &&
+        err !== null &&
+        'code' in err &&
+        (err as { code: unknown }).code === 11000;
+
+      if (isMongoDuplicate && hashedIdempotencyKey) {
+        const existing = await this.transactionModel
+          .findOne({ user_id: senderId, idempotency_key: hashedIdempotencyKey })
+          .select('+idempotency_key');
+
+        if (existing) {
+          this.logger.warn(
+            `Duplicate idempotency key resolved from DB: sender=${senderId}, ref=${existing.reference}`,
+          );
+          return existing.toObject() as unknown as Record<string, unknown>;
+        }
+      }
+      throw err;
+    }
 
     this.logger.log(
       `Pending ${type} created: ref=${reference}, sender=${senderId}, recipient=${dto.identifier}, amount=₦${dto.amount}`,
     );
 
-    return pendingTx.toObject();
+    return pendingTx.toObject() as Record<string, unknown>;
   }
 
   // ── Step 3: Confirm Transfer (PIN → Execute) ──────────────────────────────
