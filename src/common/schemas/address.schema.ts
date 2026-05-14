@@ -1,6 +1,9 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
+import { HydratedDocument } from 'mongoose';
 
-@Schema({ _id: false })
+export type AddressDocument = HydratedDocument<Address>;
+
+@Schema({ timestamps: true })
 export class Address {
   @Prop({ required: false, default: '' })
   street: string;
@@ -14,7 +17,7 @@ export class Address {
   @Prop({ required: false, default: '' })
   state: string;
 
-  @Prop({ required: false, default: 'NG' })
+  @Prop({ required: false, default: 'Nigeria' })
   country: string;
 
   @Prop({ required: false, default: '' })

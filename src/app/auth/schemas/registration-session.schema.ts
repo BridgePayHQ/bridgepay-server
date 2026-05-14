@@ -23,6 +23,11 @@ export enum IdentityType {
   NIN = 'NIN',
 }
 
+export enum AccountType {
+  PERSONAL = 'PERSONAL',
+  BUSINESS = 'BUSINESS',
+}
+
 /** Identity data returned by SafeHaven after successful OTP validation. */
 export interface VerifiedIdentity {
   firstName: string;
@@ -32,6 +37,8 @@ export interface VerifiedIdentity {
   dob: string;
   /** Phone number linked to the BVN/NIN. */
   phone: string;
+  /** Mapped from SafeHaven gender ("m" → "MALE", "f" → "FEMALE"). */
+  gender?: string;
   address?: {
     street?: string;
     city?: string;
@@ -67,6 +74,9 @@ export class RegistrationSession {
   step: RegistrationStep;
 
   // ─── Step 3: Identity submission ────────────────────────────────────────────
+
+  @Prop({ type: String, enum: Object.values(AccountType) })
+  account_type?: AccountType;
 
   @Prop({ type: String, enum: Object.values(IdentityType) })
   identity_type?: IdentityType;

@@ -129,6 +129,7 @@ export class RegistrationController {
   ): Promise<null> {
     await this.registrationService.submitIdentity(
       req.registrationSession,
+      dto.account_type,
       dto.identity_type,
       dto.identity_number,
       dto.dob,

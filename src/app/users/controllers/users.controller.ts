@@ -15,7 +15,7 @@ import { Request } from 'express';
 import { ResponseMessage, HateoasLinks } from '@common/decorators';
 import { UsersService } from '../services/users.service';
 
-import { SetUsernameDto } from '../dtos/users.dto';
+import { SetUsernameDto, UpdateProfileDto } from '../dtos/users.dto';
 import { UpdateAddressDto } from '../dtos/address.dto';
 import { TransactionFiltersDto } from '../dtos/transactions-filter.dto';
 import { CreatePinDto, ChangePinDto, ResetPinDto } from '../dtos/security.dto';
@@ -126,6 +126,23 @@ export class UsersController {
   ) {
     const userId = req.user.id;
     return await this.usersService.setUsername(userId, dto.username);
+  }
+
+  @Patch('profile')
+  @ApiOperation({ summary: 'Update editable profile fields (employment status)' })
+  @HateoasLinks((_, req) => ({
+    profile: {
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/profile`,
+      method: 'GET',
+      title: 'Get Profile',
+    },
+  }))
+  @ResponseMessage('Profile updated successfully')
+  async updateProfile(
+    @NestRequest() req: AuthenticatedRequest,
+    @Body() dto: UpdateProfileDto,
+  ) {
+    return await this.usersService.updateProfile(req.user.id, dto);
   }
 
   @Patch('address')

@@ -9,7 +9,7 @@ import {
   Matches,
   MinLength,
 } from 'class-validator';
-import { IdentityType } from '../schemas/registration-session.schema';
+import { AccountType, IdentityType } from '../schemas/registration-session.schema';
 
 // ─── Step 1 ───────────────────────────────────────────────────────────────────
 
@@ -41,6 +41,10 @@ export class VerifyEmailDto {
 // ─── Step 3 ───────────────────────────────────────────────────────────────────
 
 export class SubmitIdentityDto {
+  @ApiProperty({ enum: AccountType, description: 'Personal or Business account', example: AccountType.PERSONAL })
+  @IsEnum(AccountType)
+  account_type: AccountType;
+
   @ApiProperty({ enum: IdentityType, description: 'BVN or NIN' })
   @IsEnum(IdentityType)
   identity_type: IdentityType;

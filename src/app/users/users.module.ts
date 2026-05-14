@@ -5,6 +5,7 @@ import { UsersService } from './services/users.service';
 import { User, UserSchema } from './schemas/user.schema';
 import { Wallet, WalletSchema } from '../wallets/schemas/wallet.schema';
 import { Account, AccountSchema } from '../auth/schemas/account.schema';
+import { Address, AddressSchema } from '@common/schemas/address.schema';
 import {
   Transaction,
   TransactionSchema,
@@ -20,6 +21,7 @@ import { AuditModule } from '../audit/audit.module';
       { name: Wallet.name, schema: WalletSchema },
       { name: Account.name, schema: AccountSchema },
       { name: Transaction.name, schema: TransactionSchema },
+      { name: Address.name, schema: AddressSchema },
     ]),
     AuthModule,
     SafeHavenModule,

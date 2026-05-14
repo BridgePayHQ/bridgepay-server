@@ -59,6 +59,8 @@ export interface IdentityVerificationRecord {
   /** Phone number linked to the BVN/NIN (sandbox). */
   phoneNumber?: string;
   type?: string;
+  /** Gender code returned by SafeHaven ("m" or "f"). */
+  gender?: string;
   // Address fields — BVN variants
   residentialAddress?: string;
   stateOfResidence?: string;
@@ -74,6 +76,8 @@ export interface IdentityVerificationRecord {
     middleName?: string;
     lastName?: string;
     dateOfBirth?: string;
+    /** Gender code ("m" = male, "f" = female). */
+    gender?: string;
     /** Sandbox environments use phoneNumber; production uses phoneNumber1/phoneNumber2. */
     phoneNumber?: string;
     phoneNumber1?: string;

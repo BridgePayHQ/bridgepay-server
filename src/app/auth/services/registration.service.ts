@@ -20,9 +20,11 @@ import {
   RegistrationSessionDocument,
   RegistrationStep,
   IdentityType,
+  AccountType,
   VerifiedIdentity,
 } from '../schemas/registration-session.schema';
 import { User, UserDocument, UserPhone } from '../../users/schemas/user.schema';
+import { Address, AddressDocument } from '@common/schemas/address.schema';
 import { WalletService } from '../../wallets/services/wallet.service';
 import { Account, AccountDocument } from '../schemas/account.schema';
 import { SafeHavenAuditLogService, SafeHavenOperationType } from '../../audit/safehaven-audit-log.service';
@@ -40,6 +42,8 @@ export class RegistrationService {
     private readonly userModel: Model<UserDocument>,
     @InjectModel(Account.name)
     private readonly accountModel: Model<AccountDocument>,
+    @InjectModel(Address.name)
+    private readonly addressModel: Model<AddressDocument>,
     private readonly walletService: WalletService,
     private readonly otpService: OtpService,
     private readonly safeHavenService: SafeHavenService,
@@ -158,6 +162,7 @@ export class RegistrationService {
    */
   async submitIdentity(
     session: RegistrationSessionDocument,
+    accountType: AccountType,
     identityType: IdentityType,
     identityNumber: string,
     dob: string,
@@ -238,6 +243,7 @@ export class RegistrationService {
       );
     }
 
+    session.account_type = accountType;
     session.identity_type = identityType;
     session.identity_number = identityNumber;
     session.entered_dob = dob;
@@ -337,6 +343,10 @@ export class RegistrationService {
         );
       }
 
+      const genderRaw = record.gender || record.providerResponse?.gender;
+      const gender =
+        genderRaw === 'm' ? 'MALE' : genderRaw === 'f' ? 'FEMALE' : genderRaw ? 'OTHER' : undefined;
+
       verifiedIdentity = {
         firstName: firstName,
         middleName:
@@ -348,6 +358,7 @@ export class RegistrationService {
           record.providerResponse?.phoneNumber ||
           record.providerResponse?.phoneNumber1 ||
           '',
+        gender,
         address: {
           street:
             record.residentialAddress ||
@@ -424,7 +435,7 @@ export class RegistrationService {
     ipAddress?: string,
     userAgent?: string,
   ) {
-    const { email, identity_type, identity_number, safehaven_identity_id } =
+    const { email, account_type, identity_type, identity_number, safehaven_identity_id } =
       session;
 
     // At IDENTITY_VERIFIED, all of these are guaranteed to be set
@@ -436,6 +447,15 @@ export class RegistrationService {
     // ── User ──────────────────────────────────────────────────────────────
     const hashedPassword = await bcrypt.hash(password, this.BCRYPT_ROUNDS);
 
+    const address = await this.addressModel.create({
+      street: identity.address?.street ?? '',
+      city: identity.address?.city ?? '',
+      lga: identity.address?.lga ?? '',
+      state: identity.address?.state ?? '',
+      country: 'Nigeria',
+      postal_code: '',
+    });
+
     const user = (await this.userModel.create({
       email,
       password: hashedPassword,
@@ -443,16 +463,10 @@ export class RegistrationService {
       middlename: identity.middleName,
       lastname: identity.lastName,
       dob: this.formatDobLegacy(identity.dob),
-      gender: null, // SafeHaven doesn't always provide gender, default to null
+      gender: identity.gender ?? null,
       phone: this.parsePhone(identity.phone),
-      address: {
-        street: identity.address?.street ?? '',
-        city: identity.address?.city ?? '',
-        lga: identity.address?.lga ?? '',
-        state: identity.address?.state ?? '',
-        country: 'NG',
-        postal_code: '',
-      },
+      address_id: address._id.toString(),
+      account_type: account_type ?? AccountType.PERSONAL,
       identity_type: idType,
       identity_number: idNumber,
       safehaven_identity_id: idSafehavenId,

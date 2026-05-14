@@ -3,7 +3,6 @@ import { HydratedDocument } from 'mongoose';
 import { UserRole } from '@common/enums/roles.enum';
 import { UserStatus } from '@common/enums/status.enum';
 
-import { Address, AddressSchema } from '@common/schemas/address.schema';
 
 export type UserDocument = HydratedDocument<User>;
 
@@ -18,6 +17,11 @@ export enum EmploymentStatus {
   UNEMPLOYED = 'UNEMPLOYED',
   UNKNOWN = 'UNKNOWN',
   RETIRED = 'RETIRED',
+}
+
+export enum AccountType {
+  PERSONAL = 'PERSONAL',
+  BUSINESS = 'BUSINESS',
 }
 
 @Schema({
@@ -67,8 +71,8 @@ export class User {
   @Prop({ type: Object, required: false })
   phone: UserPhone;
 
-  @Prop({ required: false, type: AddressSchema, default: {} })
-  address: Address;
+  @Prop({ required: false, type: String, nullable: true, default: null })
+  address_id?: string;
 
   /** The identity type used during registration (BVN or NIN). */
   @Prop({ required: false, enum: ['BVN', 'NIN'] })
@@ -93,6 +97,14 @@ export class User {
     enum: Object.values(EmploymentStatus),
   })
   employment_status: EmploymentStatus;
+
+  @Prop({
+    required: false,
+    nullable: true,
+    default: AccountType.PERSONAL,
+    enum: Object.values(AccountType),
+  })
+  account_type: AccountType;
 
   @Prop({ required: false, type: String, nullable: true, default: null })
   next_of_kin_id?: string;

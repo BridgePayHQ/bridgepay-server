@@ -1,5 +1,6 @@
-import { ApiProperty } from '@nestjs/swagger';
-import { IsString, Matches, MinLength } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsString, Matches, MinLength, IsOptional, IsEnum } from 'class-validator';
+import { EmploymentStatus } from '../schemas/user.schema';
 
 export class SetUsernameDto {
   @ApiProperty({
@@ -12,4 +13,15 @@ export class SetUsernameDto {
     message: 'Username can only contain letters, numbers, and underscores',
   })
   username: string;
+}
+
+export class UpdateProfileDto {
+  @ApiPropertyOptional({
+    enum: EmploymentStatus,
+    description: 'Employment status',
+    example: EmploymentStatus.EMPLOYED,
+  })
+  @IsOptional()
+  @IsEnum(EmploymentStatus)
+  employment_status?: EmploymentStatus;
 }
