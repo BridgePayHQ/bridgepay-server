@@ -761,6 +761,45 @@ Paginated history of alerts.
   }
   ```
 
+### 2.34 Notifications: Update Preferences
+
+Update notification delivery preferences. All fields are optional — send only the ones you want to change.
+
+- **URL**: `/users/notifications/preferences`
+- **Method**: `PATCH`
+- **Auth Required**: Yes (JWT)
+- **Request Body** (all fields optional):
+  ```json
+  {
+    "push_enabled": true,
+    "email_enabled": false,
+    "product_updates": true,
+    "transaction_alerts": false
+  }
+  ```
+  | Field | Type | Description |
+  |---|---|---|
+  | `push_enabled` | boolean | Enable/disable real-time WebSocket (push) notifications |
+  | `email_enabled` | boolean | Enable/disable all email notifications |
+  | `product_updates` | boolean | Enable/disable feature releases, KYC, and account event alerts |
+  | `transaction_alerts` | boolean | Enable/disable credit and debit/transfer alerts |
+
+  > **Note:** `SECURITY` notifications (login alerts, password/PIN changes) always reach the user and cannot be disabled.
+
+- **Success Response**:
+  ```json
+  {
+    "status": "success",
+    "message": "Notification preferences updated successfully",
+    "data": {
+      "push_enabled": true,
+      "email_enabled": false,
+      "product_updates": true,
+      "transaction_alerts": false
+    }
+  }
+  ```
+
 ---
 
 ## 🛡️ 3. Admin

@@ -24,6 +24,8 @@ import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
 import { TransactionFiltersDto } from '../dtos/transactions-filter.dto';
 import { UpdateAddressDto } from '../dtos/address.dto';
 import { UpdateProfileDto } from '../dtos/users.dto';
+import { UpdateNotificationPreferencesDto } from '../dtos/update-notification-preferences.dto';
+import { NotificationPreferences } from '../schemas/user.schema';
 import { Address, AddressDocument } from '@common/schemas/address.schema';
 import { SafeHavenAuditLogService, SafeHavenOperationType } from '../../audit/safehaven-audit-log.service';
 
@@ -525,5 +527,27 @@ export class UsersService {
   async getUserTier(userId: string): Promise<number> {
     const user = await this.userModel.findById(userId);
     return user?.tier ?? 0;
+  }
+
+  async updateNotificationPreferences(
+    userId: string,
+    dto: UpdateNotificationPreferencesDto,
+  ): Promise<NotificationPreferences> {
+    const update: Record<string, boolean> = {};
+    for (const [key, val] of Object.entries(dto)) {
+      if (val !== undefined) {
+        update[`notification_preferences.${key}`] = val as boolean;
+      }
+    }
+
+    const user = await this.userModel.findOneAndUpdate(
+      { _id: userId },
+      { $set: update },
+      { new: true },
+    );
+
+    if (!user) throw new NotFoundException('User not found');
+
+    return user.notification_preferences;
   }
 }
