@@ -16,6 +16,7 @@ import { ResponseMessage, HateoasLinks } from '@common/decorators';
 import { UsersService } from '../services/users.service';
 
 import { SetUsernameDto, UpdateProfileDto } from '../dtos/users.dto';
+import { UpdateNotificationPreferencesDto } from '../dtos/update-notification-preferences.dto';
 import { UpdateAddressDto } from '../dtos/address.dto';
 import { TransactionFiltersDto } from '../dtos/transactions-filter.dto';
 import { CreatePinDto, ChangePinDto, ResetPinDto } from '../dtos/security.dto';
@@ -213,6 +214,23 @@ export class UsersController {
   async forgotPin(@NestRequest() req: AuthenticatedRequest) {
     await this.usersService.initiatePinReset(req.user.id);
     return null;
+  }
+
+  @Patch('notifications/preferences')
+  @ApiOperation({ summary: 'Update notification preferences' })
+  @HateoasLinks((_, req) => ({
+    profile: {
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/profile`,
+      method: 'GET',
+      title: 'Get Profile',
+    },
+  }))
+  @ResponseMessage('Notification preferences updated successfully')
+  async updateNotificationPreferences(
+    @NestRequest() req: AuthenticatedRequest,
+    @Body() dto: UpdateNotificationPreferencesDto,
+  ) {
+    return this.usersService.updateNotificationPreferences(req.user.id, dto);
   }
 
   @Post('pin/reset')

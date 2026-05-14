@@ -11,6 +11,13 @@ export interface UserPhone {
   phone_number: string;
 }
 
+export interface NotificationPreferences {
+  push_enabled: boolean;
+  email_enabled: boolean;
+  product_updates: boolean;
+  transaction_alerts: boolean;
+}
+
 export enum EmploymentStatus {
   EMPLOYED = 'EMPLOYED',
   SELF_EMPLOYED = 'SELF_EMPLOYED',
@@ -172,15 +179,6 @@ export class User {
   created_at: Date;
   updated_at: Date;
 
-  @Prop({ required: true, default: false })
-  mail_support: boolean;
-
-  @Prop({ required: false, type: Boolean, default: false })
-  is_product_notification_enabled: boolean;
-
-  @Prop({ required: false, type: Boolean, default: false })
-  is_alert_notification_enabled: boolean;
-
   @Prop({ required: false, nullable: true, default: null })
   account_officer?: string;
 
@@ -193,6 +191,22 @@ export class User {
   /** List of trusted/successful login IP addresses. */
   @Prop({ type: [String], default: [] })
   ip_addresses: string[];
+
+  @Prop({
+    type: {
+      push_enabled: { type: Boolean, default: true },
+      email_enabled: { type: Boolean, default: true },
+      product_updates: { type: Boolean, default: true },
+      transaction_alerts: { type: Boolean, default: true },
+    },
+    default: () => ({
+      push_enabled: true,
+      email_enabled: true,
+      product_updates: true,
+      transaction_alerts: true,
+    }),
+  })
+  notification_preferences: NotificationPreferences;
 }
 
 export const UserSchema = SchemaFactory.createForClass(User);

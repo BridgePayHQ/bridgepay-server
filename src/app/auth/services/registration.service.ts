@@ -479,7 +479,6 @@ export class RegistrationService {
       active_cards_count: 0,
       frozen_cards_count: 0,
       deleted_cards_count: 0,
-      mail_support: false,
     })) as UserDocument;
 
     const userId = user._id.toString();
