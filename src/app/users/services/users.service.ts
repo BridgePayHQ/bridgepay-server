@@ -23,6 +23,8 @@ import { NotificationService } from '../../notifications/notification.service';
 import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
 import { TransactionFiltersDto } from '../dtos/transactions-filter.dto';
 import { UpdateAddressDto } from '../dtos/address.dto';
+import { UpdateProfileDto } from '../dtos/users.dto';
+import { Address, AddressDocument } from '@common/schemas/address.schema';
 import { SafeHavenAuditLogService, SafeHavenOperationType } from '../../audit/safehaven-audit-log.service';
 
 @Injectable()
@@ -37,6 +39,8 @@ export class UsersService {
     private readonly accountModel: Model<AccountDocument>,
     @InjectModel(Transaction.name)
     private readonly transactionModel: PaginateModel<TransactionDocument>,
+    @InjectModel(Address.name)
+    private readonly addressModel: Model<AddressDocument>,
     private readonly otpService: OtpService,
     private readonly safeHavenService: SafeHavenService,
     private readonly notificationService: NotificationService,
@@ -429,20 +433,36 @@ export class UsersService {
   }
 
   /**
-   * Updates the user's address.
+   * Updates the user's address in the shared addresses collection.
    */
   async updateAddress(
     userId: string,
     addressDto: UpdateAddressDto,
-  ): Promise<UserDocument> {
-    const user = await this.userModel.findOneAndUpdate(
-      { _id: userId },
-      { address: addressDto },
-      { new: true },
-    );
-
+  ): Promise<object> {
+    const user = await this.userModel.findById(userId);
     if (!user) {
       throw new NotFoundException('User not found');
+    }
+
+    let address: AddressDocument | null = null;
+
+    if (user.address_id) {
+      address = await this.addressModel.findByIdAndUpdate(
+        user.address_id,
+        { $set: { ...addressDto, country: addressDto.country ?? 'Nigeria' } },
+        { new: true },
+      );
+    }
+
+    if (!address) {
+      address = await this.addressModel.create({
+        ...addressDto,
+        country: addressDto.country ?? 'Nigeria',
+      });
+      await this.userModel.updateOne(
+        { _id: userId },
+        { address_id: address._id.toString() },
+      );
     }
 
     this.logger.log(`Address updated for user ${userId}`);
@@ -454,7 +474,7 @@ export class UsersService {
       message: 'Your address has been successfully updated.',
     });
 
-    return user.toObject();
+    return address.toObject();
   }
 
   /**
@@ -466,6 +486,10 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
 
+    const address = user.address_id
+      ? await this.addressModel.findById(user.address_id)
+      : null;
+
     return {
       id: user._id.toString(),
       email: user.email,
@@ -475,13 +499,28 @@ export class UsersService {
       lastname: user.lastname,
       fullname: `${user.firstname} ${user.middlename ? user.middlename + ' ' : ''}${user.lastname}`.trim().toUpperCase(),
       phone: user.phone ? `${user.phone.phone_country_code}${user.phone.phone_number}` : null,
-      address: user.address,
+      address: address ? address.toObject() : null,
       gender: user.gender || null,
       employment_status: user.employment_status || null,
       tier: user.tier,
       is_verified: user.is_verified,
       created_at: user.created_at,
     };
+  }
+
+  /**
+   * Updates editable profile fields (employment_status).
+   */
+  async updateProfile(userId: string, dto: UpdateProfileDto): Promise<object> {
+    const user = await this.userModel.findOneAndUpdate(
+      { _id: userId },
+      { $set: dto },
+      { new: true },
+    );
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+    return this.getProfile(userId);
   }
   async getUserTier(userId: string): Promise<number> {
     const user = await this.userModel.findById(userId);

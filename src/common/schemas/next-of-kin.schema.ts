@@ -1,4 +1,7 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
+import { HydratedDocument } from 'mongoose';
+
+export type NextOfKinDocument = HydratedDocument<NextOfKin>;
 
 @Schema({ timestamps: true })
 export class NextOfKin {
@@ -20,6 +23,10 @@ export class NextOfKin {
 
   @Prop({ required: false })
   email?: string;
+
+  /** References Address._id (as string). */
+  @Prop({ required: false, type: String, nullable: true, default: null })
+  address_id?: string;
 }
 
 export const NextOfKinSchema = SchemaFactory.createForClass(NextOfKin);

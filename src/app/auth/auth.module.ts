@@ -7,6 +7,7 @@ import {
 } from './schemas/registration-session.schema';
 import { Account, AccountSchema } from './schemas/account.schema';
 import { User, UserSchema } from '../users/schemas/user.schema';
+import { Address, AddressSchema } from '@common/schemas/address.schema';
 import { WalletsModule } from '../wallets/wallets.module';
 import { OtpService } from './services/otp.service';
 import { RegistrationService } from './services/registration.service';
@@ -23,6 +24,7 @@ import { AuditModule } from '../audit/audit.module';
       { name: RegistrationSession.name, schema: RegistrationSessionSchema },
       { name: Account.name, schema: AccountSchema },
       { name: User.name, schema: UserSchema },
+      { name: Address.name, schema: AddressSchema },
     ]),
     SafeHavenModule,
     WalletsModule,

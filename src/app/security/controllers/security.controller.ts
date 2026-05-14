@@ -1,8 +1,10 @@
 import {
+  Body,
   Controller,
   Get,
   Delete,
   Param,
+  Patch,
   UseGuards,
   Request as NestRequest,
   HttpCode,
@@ -12,8 +14,10 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Request } from 'express';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { SessionService } from '../services/session.service';
+import { NextOfKinService } from '../services/next-of-kin.service';
 import { ResponseMessage } from '@common/decorators';
 import { Session } from '../schemas/session.schema';
+import { UpdateNextOfKinDto } from '../dtos/next-of-kin.dto';
 
 interface AuthenticatedRequest extends Request {
   user: {
@@ -27,7 +31,10 @@ interface AuthenticatedRequest extends Request {
 @UseGuards(JwtAuthGuard)
 @Controller('users/security')
 export class SecurityController {
-  constructor(private readonly sessionService: SessionService) {}
+  constructor(
+    private readonly sessionService: SessionService,
+    private readonly nextOfKinService: NextOfKinService,
+  ) {}
 
   @Get('sessions')
   @ApiOperation({
@@ -69,5 +76,28 @@ export class SecurityController {
     const userId = req.user.id;
     await this.sessionService.revokeSession(userId, sessionId);
     return null;
+  }
+
+  @Get('next-of-kin')
+  @ApiOperation({
+    summary: 'Get Next of Kin',
+    description: 'Returns the next of kin details for the authenticated user.',
+  })
+  @ResponseMessage('Next of kin retrieved successfully')
+  async getNextOfKin(@NestRequest() req: AuthenticatedRequest) {
+    return this.nextOfKinService.getNextOfKin(req.user.id);
+  }
+
+  @Patch('next-of-kin')
+  @ApiOperation({
+    summary: 'Update Next of Kin',
+    description: 'Creates or updates the next of kin for the authenticated user.',
+  })
+  @ResponseMessage('Next of kin updated successfully')
+  async updateNextOfKin(
+    @NestRequest() req: AuthenticatedRequest,
+    @Body() dto: UpdateNextOfKinDto,
+  ) {
+    return this.nextOfKinService.updateNextOfKin(req.user.id, dto);
   }
 }

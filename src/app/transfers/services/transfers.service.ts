@@ -201,8 +201,16 @@ export class TransfersService {
 
     const amountInKobo = Math.round(dto.amount * 100);
 
+    const sender = await this.userModel.findById(senderId);
+    if (!sender) {
+      throw new NotFoundException('Sender not found');
+    }
+
+    const fees = this.feeService.calculate(sender.tier as TierLevel, type, dto.amount);
+    const feeKobo = Math.round(fees.total_bridgepay * 100);
+
     const senderWallet = await this.walletService.findByUserId(senderId);
-    if (!senderWallet || senderWallet.balance < amountInKobo) {
+    if (!senderWallet || senderWallet.balance < amountInKobo + feeKobo) {
       throw new CustomException(
         'Insufficient funds',
         400,
@@ -220,7 +228,7 @@ export class TransfersService {
       pendingTx = await this.transactionModel.create({
         user_id: senderId,
         amount: amountInKobo,
-        fee: { bridgepay_fee: 0, vat: 0, safehaven_fee: 0, safehaven_vat: 0, safehaven_stamp_duty: 0, total_bridgepay: 0 },
+        fee: fees,
         currency_code: 'NGN',
         description: dto.remark || 'BridgePay Transfer',
         reference,
@@ -250,7 +258,7 @@ export class TransfersService {
           this.logger.warn(
             `Duplicate idempotency key resolved from DB: sender=${senderId}, ref=${existing.reference}`,
           );
-          return existing.toObject() as unknown as Record<string, unknown>;
+          return this.formatTxResponse(existing);
         }
       }
       throw err;
@@ -260,7 +268,7 @@ export class TransfersService {
       `Pending ${type} created: ref=${reference}, sender=${senderId}, recipient=${dto.identifier}, amount=₦${dto.amount}`,
     );
 
-    return pendingTx.toObject() as Record<string, unknown>;
+    return this.formatTxResponse(pendingTx);
   }
 
   // ── Step 3: Confirm Transfer (PIN → Execute) ──────────────────────────────
@@ -292,7 +300,7 @@ export class TransfersService {
 
       if (existingTx.status === TransactionStatus.COMPLETED) {
         this.logger.log(`Transfer already completed (idempotent re-call): ref=${existingTx.reference}`);
-        return existingTx.toObject() as unknown as Record<string, unknown>;
+        return this.formatTxResponse(existingTx);
       }
 
       if (existingTx.status === TransactionStatus.PROCESSING) {
@@ -537,7 +545,7 @@ export class TransfersService {
         reference_type: 'transaction',
       });
 
-      return pendingTx.toObject() as Record<string, unknown>;
+      return this.formatTxResponse(pendingTx);
     } catch (error) {
       // Re-credit the full debited amount (transfer + fee)
       const feeKobo = Math.round(fees.total_bridgepay * 100);
@@ -564,6 +572,26 @@ export class TransfersService {
 
       throw error;
     }
+  }
+
+  // ─── Response formatter ───────────────────────────────────────────────────
+
+  private formatTxResponse(tx: TransactionDocument | Record<string, unknown>): Record<string, unknown> {
+    const obj = ('toObject' in tx && typeof (tx as TransactionDocument).toObject === 'function')
+      ? ((tx as TransactionDocument).toObject() as Record<string, unknown>)
+      : (tx as Record<string, unknown>);
+
+    const amountKobo = obj.amount as number;
+    const balanceKobo = obj.balance as number | null | undefined;
+    const fee = (obj.fee ?? {}) as Record<string, unknown>;
+    const totalBridgepayFee = (fee.total_bridgepay as number) ?? 0;
+
+    return {
+      ...obj,
+      amount: amountKobo / 100,
+      balance: (balanceKobo != null && balanceKobo !== undefined) ? balanceKobo / 100 : null,
+      total_deductible: amountKobo / 100 + totalBridgepayFee,
+    };
   }
 
   // ─── Book Transfer (SafeHaven intra-bank NIP under the hood) ─────────────
@@ -672,7 +700,7 @@ export class TransfersService {
         pendingTx.safehaven_request = bookTransferPayload as unknown as Record<string, unknown>;
         pendingTx.safehaven_response = safeHavenResponse as unknown as Record<string, unknown>;
         await pendingTx.save();
-        return pendingTx.toObject() as Record<string, unknown>;
+        return this.formatTxResponse(pendingTx);
       }
 
       // Step D: Finalise sender's transaction
@@ -730,7 +758,7 @@ export class TransfersService {
         reference_type: 'transaction',
       });
 
-      return pendingTx.toObject() as Record<string, unknown>;
+      return this.formatTxResponse(pendingTx);
     } catch (error) {
       // Re-credit the full debited amount (transfer + fee)
       const feeKobo = Math.round(fees.total_bridgepay * 100);

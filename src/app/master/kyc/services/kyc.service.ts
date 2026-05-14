@@ -129,7 +129,7 @@ export class KYCService {
 
     let newTier = TierLevel.TIER_0;
 
-    const hasAddress = !!(user?.address?.street && user?.address?.city && user?.address?.state);
+    const hasAddress = !!user?.address_id;
     const hasProfile = !!(user?.identity_number && user?.phone?.phone_number && user?.dob && hasAddress);
 
     const hasGovId = [
