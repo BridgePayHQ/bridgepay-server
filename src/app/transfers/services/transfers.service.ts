@@ -352,10 +352,22 @@ export class TransfersService {
 
     const amount = pendingTx.amount;
 
-    // 3. Tier guards — single-tx limit and weekly volume
-    const [limitCheck, weeklyCheck] = await Promise.all([
+    // 3a. TIER_0 block — no transfers until KYC is started
+    if ((sender.tier as TierLevel) === TierLevel.TIER_0) {
+      await this.transactionModel.findByIdAndUpdate(pendingTx._id, {
+        $set: { status: TransactionStatus.PENDING },
+      });
+      throw new CustomException(
+        'Complete your KYC verification to initiate transfers.',
+        403,
+        ErrorCodes.TIER_LIMIT_EXCEEDED,
+      );
+    }
+
+    // 3b. Tier guards — single-tx limit and daily volume
+    const [limitCheck, dailyCheck] = await Promise.all([
       this.tierService.checkTransactionLimit(sender.tier, amount),
-      this.tierService.checkWeeklyVolume(senderId, amount, sender.tier),
+      this.tierService.checkDailyVolume(senderId, amount, sender.tier),
     ]);
 
     if (!limitCheck.allowed) {
@@ -369,12 +381,12 @@ export class TransfersService {
       );
     }
 
-    if (!weeklyCheck.allowed) {
+    if (!dailyCheck.allowed) {
       await this.transactionModel.findByIdAndUpdate(pendingTx._id, {
         $set: { status: TransactionStatus.PENDING },
       });
       throw new CustomException(
-        weeklyCheck.reason ?? 'Weekly transfer limit exceeded. Upgrade your KYC tier to continue.',
+        dailyCheck.reason ?? 'Daily transfer limit exceeded. Upgrade your KYC tier to continue.',
         403,
         ErrorCodes.TIER_LIMIT_EXCEEDED,
       );
@@ -382,8 +394,23 @@ export class TransfersService {
 
     // 4. Calculate BridgePay fee
     const fees = this.feeService.calculate(sender.tier as TierLevel, pendingTx.type, amount / 100);
+    const feeKobo = Math.round(fees.total_bridgepay * 100);
+    const totalDebit = amount + feeKobo;
 
-    // 5. Handle by Transfer Type
+    // 5. Balance sufficiency check — fail fast before any external calls
+    const wallet = await this.walletService.findByUserId(senderId);
+    if (!wallet || wallet.balance < totalDebit) {
+      await this.transactionModel.findByIdAndUpdate(pendingTx._id, {
+        $set: { status: TransactionStatus.PENDING },
+      });
+      throw new CustomException(
+        'Insufficient balance to complete this transfer.',
+        400,
+        ErrorCodes.INSUFFICIENT_FUNDS,
+      );
+    }
+
+    // 6. Handle by Transfer Type
     if (pendingTx.type === TransactionType.BANK_TRANSFER) {
       return this.confirmBankTransfer(senderId, pendingTx, amount, fees);
     } else {

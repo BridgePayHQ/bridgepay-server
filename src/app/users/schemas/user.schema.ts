@@ -81,6 +81,9 @@ export class User {
   @Prop({ required: false, type: String, nullable: true, default: null })
   address_id?: string;
 
+  @Prop({ required: false, default: 'Nigeria' })
+  nationality: string;
+
   /** The identity type used during registration (BVN or NIN). */
   @Prop({ required: false, enum: ['BVN', 'NIN'] })
   identity_type: string;

@@ -54,7 +54,9 @@ export class FeeService {
           return 10;
 
         case TierLevel.TIER_3:
-        case TierLevel.BUSINESS:
+        case TierLevel.BUSINESS_1:
+        case TierLevel.BUSINESS_2:
+        case TierLevel.BUSINESS_3:
           return 15;
 
         default:
