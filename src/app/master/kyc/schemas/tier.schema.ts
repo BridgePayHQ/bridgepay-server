@@ -6,7 +6,14 @@ export enum TierLevel {
   TIER_1 = 1,
   TIER_2 = 2,
   TIER_3 = 3,
-  BUSINESS = 4,
+  BUSINESS_1 = 4,
+  BUSINESS_2 = 5,
+  BUSINESS_3 = 6,
+}
+
+export enum TierAccountType {
+  INDIVIDUAL = 'INDIVIDUAL',
+  BUSINESS = 'BUSINESS',
 }
 
 @Schema({ collection: 'account_tiers', timestamps: true })
@@ -30,6 +37,9 @@ export class Tier extends Document {
     card_single_limit_usd: number; // Max card txn ($)
     card_balance_limit_usd: number; // Max card balance ($)
   };
+
+  @Prop({ required: true, enum: TierAccountType })
+  account_type: TierAccountType;
 
   @Prop({ required: true, type: [{ label: String, is_met: Boolean }] })
   requirements: { label: string; is_met?: boolean }[];

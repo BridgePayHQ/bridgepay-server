@@ -2,10 +2,11 @@ import { Injectable, OnModuleInit, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, UpdateQuery } from 'mongoose';
 import { CacheService } from '../../../../common/redis/cache.service';
-import { Tier, TierLevel } from '../schemas/tier.schema';
+import { Tier, TierAccountType, TierLevel } from '../schemas/tier.schema';
 import { DEFAULT_TIERS } from './tier.defaults';
 import { Transaction, TransactionDocument, TransactionMode } from '@app/transactions/schemas/transaction.schema';
 import { TransactionStatus } from '@common/schemas/status.schema';
+import { AccountType } from '../../../users/schemas/user.schema';
 
 interface ITierLimits {
   daily_limit: number;
@@ -26,6 +27,7 @@ interface LeanTier {
   level: number;
   name: string;
   description: string;
+  account_type: TierAccountType;
   is_active: boolean;
   limits: ITierLimits;
   requirements: ITierRequirement[];
@@ -36,6 +38,7 @@ interface IUserKYCFields {
   phone?: { phone_number?: string };
   dob?: string;
   address?: { street?: string; city?: string; state?: string; country?: string };
+  account_type?: string;
 }
 
 interface IKYCDocumentLean {
@@ -48,6 +51,7 @@ export interface IFormattedTier {
   level: number;
   name: string;
   description: string;
+  account_type: TierAccountType;
   is_active: boolean;
   limits: {
     maximum_account_limit: string;
@@ -65,6 +69,7 @@ interface IStaticTier {
   level: number;
   name: string;
   description: string;
+  account_type: TierAccountType;
   is_active: boolean;
   limits: {
     maximum_account_limit: string;
@@ -107,8 +112,8 @@ export class TierService implements OnModuleInit {
         await this.tierModel.create(defaultTier);
         this.logger.log(`Tier Level ${defaultTier.level} created.`);
       } else {
-        // Always update missing limit fields and requirements
-        const updatedLimits = { ...defaultTier.limits, ...existing.limits };
+        // Default values take precedence; existing fields not in defaults are preserved
+        const updatedLimits = { ...existing.limits, ...defaultTier.limits };
         await this.tierModel.updateOne(
           { level: defaultTier.level },
           {
@@ -116,6 +121,7 @@ export class TierService implements OnModuleInit {
               limits: updatedLimits,
               requirements: defaultTier.requirements,
               description: defaultTier.description,
+              account_type: defaultTier.account_type,
             },
             $unset: { required_documents: 1 },
           },
@@ -189,6 +195,7 @@ export class TierService implements OnModuleInit {
           level: tier.level,
           name: tier.name,
           description: tier.description,
+          account_type: tier.account_type,
           is_active: tier.is_active,
           limits: {
             maximum_account_limit:
@@ -211,8 +218,16 @@ export class TierService implements OnModuleInit {
       3600,
     );
 
+    const userAccountType =
+      u.account_type === AccountType.BUSINESS
+        ? TierAccountType.BUSINESS
+        : TierAccountType.INDIVIDUAL;
+
+    // Filter to only the tiers that match the user's account type
+    const relevantTiers = staticTiers.filter((t) => t.account_type === userAccountType);
+
     // Map user-specific completion status (is_met)
-    return staticTiers.map((tier) => {
+    return relevantTiers.map((tier) => {
       const requirements = tier.requirements.map((req) => ({
         label: req.label,
         is_met: this.checkRequirementMet(req.label, u, docs),
@@ -224,7 +239,8 @@ export class TierService implements OnModuleInit {
         level: tier.level,
         name: tier.name,
         description: tier.description,
-        is_active: allMet, // Now active only if all requirements are met
+        account_type: tier.account_type,
+        is_active: allMet,
         limits: tier.limits,
         requirements,
       };
@@ -267,10 +283,26 @@ export class TierService implements OnModuleInit {
       );
     }
 
-    // Business
+    // Business — Level 1
+    if (l.includes('business information')) return true;
+    if (l.includes('proof of address') && l.includes('utility')) return approved('UTILITY_BILL') || approved('UTILITY_BILL_BUSINESS');
+
+    // Business — Level 2
+    if (l.includes('business registration')) return approved('BUSINESS_REGISTRATION');
+    if (l.includes('tin')) return approved('TIN');
+    if (l.includes('two recent passport')) {
+      const passportDocs = documents.filter(d => d.type === 'PASSPORT' && d.status === 'APPROVED');
+      return passportDocs.length >= 2 || (passportDocs.length === 1 && (passportDocs[0].files?.length ?? 0) >= 2);
+    }
+    if (l.includes('all level 1')) return true;
+
+    // Business — Level 3
     if (l.includes('cac certificate')) return approved('CAC_CERTIFICATE');
     if (l.includes('memorandum')) return approved('MEMORANDUM_AND_ARTICLES');
+    if (l.includes('board resolution')) return approved('BOARD_RESOLUTION');
     if (l.includes("director")) return approved('DIRECTORS_ID');
+    if (l.includes('reference letter')) return approved('REFERENCE_LETTER');
+    if (l.includes('all level 1 & 2')) return true;
 
     return false;
   }
@@ -293,10 +325,10 @@ export class TierService implements OnModuleInit {
   }
 
   /**
-   * Check if adding amountKobo would exceed the user's weekly transfer limit.
-   * weekly_limit = 0 means unlimited (Tier 3, Business).
+   * Check if adding amountKobo would exceed the user's daily transfer limit.
+   * daily_limit = 0 means unlimited.
    */
-  async checkWeeklyVolume(
+  async checkDailyVolume(
     userId: string,
     amountKobo: number,
     userTier: number,
@@ -304,16 +336,11 @@ export class TierService implements OnModuleInit {
     const tier = await this.getTier(userTier);
     if (!tier) return { allowed: false, reason: 'Invalid tier configuration.' };
 
-    const weeklyLimit = tier.limits.weekly_limit ?? 0;
-    if (weeklyLimit === 0) return { allowed: true };
+    const dailyLimit = tier.limits.daily_limit ?? 0;
+    if (dailyLimit === 0) return { allowed: true };
 
-    const now = new Date();
-    const startOfWeek = new Date(now);
-    const dayOfWeek = now.getUTCDay();
-    // Align to Monday 00:00 UTC (ISO week start)
-    const daysSinceMonday = (dayOfWeek + 6) % 7;
-    startOfWeek.setUTCDate(now.getUTCDate() - daysSinceMonday);
-    startOfWeek.setUTCHours(0, 0, 0, 0);
+    const startOfDay = new Date();
+    startOfDay.setUTCHours(0, 0, 0, 0);
 
     const [result] = await this.transactionModel.aggregate<{ total: number }>([
       {
@@ -321,22 +348,23 @@ export class TierService implements OnModuleInit {
           user_id: userId,
           mode: TransactionMode.DEBIT,
           status: { $in: [TransactionStatus.COMPLETED, TransactionStatus.PROCESSING, TransactionStatus.PENDING] },
-          created_at: { $gte: startOfWeek },
+          created_at: { $gte: startOfDay },
         },
       },
       { $group: { _id: null, total: { $sum: '$amount' } } },
     ]);
 
-    const weeklyTotal = result?.total ?? 0;
-    if (weeklyTotal + amountKobo > weeklyLimit) {
-      const limitNaira = weeklyLimit / 100;
-      const usedNaira = weeklyTotal / 100;
+    const dailyTotal = result?.total ?? 0;
+    if (dailyTotal + amountKobo > dailyLimit) {
+      const limitNaira = dailyLimit / 100;
+      const usedNaira = dailyTotal / 100;
       return {
         allowed: false,
-        reason: `Weekly transfer limit of ₦${limitNaira.toLocaleString()} reached (₦${usedNaira.toLocaleString()} used). Upgrade your KYC tier to continue.`,
+        reason: `Daily transfer limit of ₦${limitNaira.toLocaleString()} reached (₦${usedNaira.toLocaleString()} used today). Upgrade your KYC tier to continue.`,
       };
     }
 
     return { allowed: true };
   }
+
 }

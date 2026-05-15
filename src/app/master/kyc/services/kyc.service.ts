@@ -2,7 +2,7 @@ import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { KYCDocument, VerificationStatus, KYCDocumentType } from '../schemas/kyc-document.schema';
-import { User, UserDocument } from '../../../users/schemas/user.schema';
+import { AccountType, User, UserDocument } from '../../../users/schemas/user.schema';
 import { TierLevel } from '../schemas/tier.schema';
 import { NotificationService } from '../../../notifications/notification.service';
 import { NotificationActivityType } from '../../../notifications/schemas/notification.schema';
@@ -115,6 +115,7 @@ export class KYCService {
 
   /**
    * Recalculate user tier based on approved documents.
+   * Individual and business accounts follow separate tier ladders.
    */
   async evaluateUserTier(userId: string) {
     const approvedDocs = await this.documentModel.find({
@@ -127,32 +128,63 @@ export class KYCService {
     const user = await this.userModel.findById(userId);
     const oldTier = user?.tier;
 
-    let newTier = TierLevel.TIER_0;
-
     const hasAddress = !!user?.address_id;
     const hasProfile = !!(user?.identity_number && user?.phone?.phone_number && user?.dob && hasAddress);
 
-    const hasGovId = [
+    const GOV_ID_TYPES = [
       KYCDocumentType.PASSPORT,
       KYCDocumentType.DRIVERS_LICENSE,
       KYCDocumentType.VOTERS_CARD,
       KYCDocumentType.NIN,
-    ].some(type => docTypes.has(type));
+    ];
+    const hasGovId = GOV_ID_TYPES.some(type => docTypes.has(type));
     const hasBothIdentities = docTypes.has(KYCDocumentType.BVN) && docTypes.has(KYCDocumentType.NIN);
     const hasUtility = docTypes.has(KYCDocumentType.UTILITY_BILL);
     const hasPhoto = approvedDocs.some(
-      d => [KYCDocumentType.PASSPORT, KYCDocumentType.DRIVERS_LICENSE, KYCDocumentType.VOTERS_CARD, KYCDocumentType.NIN].includes(d.type) &&
-        (d.files?.length ?? 0) >= 2,
+      d => GOV_ID_TYPES.includes(d.type) && (d.files?.length ?? 0) >= 2,
     );
 
-    const hasBusinessDocs =
-      docTypes.has(KYCDocumentType.CAC_CERTIFICATE) &&
-      docTypes.has(KYCDocumentType.MEMORANDUM_AND_ARTICLES) &&
-      docTypes.has(KYCDocumentType.DIRECTORS_ID);
+    let newTier: TierLevel;
 
-    if (hasProfile) newTier = TierLevel.TIER_1;
-    if (hasProfile && hasBothIdentities && hasGovId && hasUtility && hasPhoto) newTier = TierLevel.TIER_2;
-    if (hasBusinessDocs) newTier = TierLevel.BUSINESS;
+    if (user?.account_type === AccountType.BUSINESS) {
+      // ── Business ladder ──────────────────────────────────────────────────────
+      const hasBvn = docTypes.has(KYCDocumentType.BVN);
+      const hasBusinessUtility =
+        docTypes.has(KYCDocumentType.UTILITY_BILL) ||
+        docTypes.has(KYCDocumentType.UTILITY_BILL_BUSINESS);
+
+      // Level 1: BVN + any gov ID + proof of address
+      const qualifiesB1 = hasBvn && hasGovId && hasBusinessUtility;
+
+      // Level 2: all Level 1 + business registration + TIN + ≥2 passport photos
+      const hasBusinessReg = docTypes.has(KYCDocumentType.BUSINESS_REGISTRATION);
+      const hasTin = docTypes.has(KYCDocumentType.TIN);
+      const passportDocs = approvedDocs.filter(d => d.type === KYCDocumentType.PASSPORT);
+      const hasTwoPassports =
+        passportDocs.length >= 2 ||
+        (passportDocs.length === 1 && (passportDocs[0].files?.length ?? 0) >= 2);
+      const qualifiesB2 = qualifiesB1 && hasBusinessReg && hasTin && hasTwoPassports;
+
+      // Level 3: all Level 2 + CAC + MEMART + Board Resolution + Directors' IDs + Reference Letter
+      const qualifiesB3 =
+        qualifiesB2 &&
+        docTypes.has(KYCDocumentType.CAC_CERTIFICATE) &&
+        docTypes.has(KYCDocumentType.MEMORANDUM_AND_ARTICLES) &&
+        docTypes.has(KYCDocumentType.BOARD_RESOLUTION) &&
+        docTypes.has(KYCDocumentType.DIRECTORS_ID) &&
+        docTypes.has(KYCDocumentType.REFERENCE_LETTER);
+
+      if (qualifiesB3) newTier = TierLevel.BUSINESS_3;
+      else if (qualifiesB2) newTier = TierLevel.BUSINESS_2;
+      else if (qualifiesB1) newTier = TierLevel.BUSINESS_1;
+      else newTier = TierLevel.TIER_0;
+    } else {
+      // ── Individual ladder ────────────────────────────────────────────────────
+      newTier = TierLevel.TIER_0;
+      if (hasProfile) newTier = TierLevel.TIER_1;
+      if (hasProfile && hasBothIdentities && hasGovId && hasUtility && hasPhoto) newTier = TierLevel.TIER_2;
+      // TIER_3 is promoted manually by admin (Enhanced Due Diligence + Proof of Funds)
+    }
 
     if (oldTier !== newTier) {
       await this.userModel.findOneAndUpdate(

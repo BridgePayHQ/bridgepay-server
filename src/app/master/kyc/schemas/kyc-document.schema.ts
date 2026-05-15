@@ -16,10 +16,17 @@ export enum KYCDocumentType {
   VOTERS_CARD = 'VOTERS_CARD',
   // Address proof
   UTILITY_BILL = 'UTILITY_BILL',
-  // Business
+  // Business — Level 1
+  UTILITY_BILL_BUSINESS = 'UTILITY_BILL_BUSINESS',
+  // Business — Level 2
+  BUSINESS_REGISTRATION = 'BUSINESS_REGISTRATION',
+  TIN = 'TIN',
+  // Business — Level 3
   CAC_CERTIFICATE = 'CAC_CERTIFICATE',
   MEMORANDUM_AND_ARTICLES = 'MEMORANDUM_AND_ARTICLES',
+  BOARD_RESOLUTION = 'BOARD_RESOLUTION',
   DIRECTORS_ID = 'DIRECTORS_ID',
+  REFERENCE_LETTER = 'REFERENCE_LETTER',
 }
 
 @Schema({ collection: 'kyc_documents', timestamps: true })
