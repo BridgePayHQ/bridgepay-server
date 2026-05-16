@@ -550,4 +550,30 @@ export class UsersService {
 
     return user.notification_preferences;
   }
+
+  /**
+   * Deactivates the user's account (soft delete).
+   */
+  async deactivateAccount(userId: string): Promise<void> {
+    const result = await this.userModel.updateOne(
+      { _id: userId },
+      {
+        is_deactivated: true,
+        deactivated_at: new Date(),
+      },
+    );
+
+    if (result.matchedCount === 0) {
+      throw new NotFoundException('User not found');
+    }
+
+    this.logger.log(`Account deactivated for user ${userId}`);
+
+    await this.notificationService.enqueueNotification({
+      receiver_id: userId,
+      activity_type: NotificationActivityType.ACCOUNT,
+      title: 'Account Deactivated',
+      message: 'Your account has been successfully deactivated as per your request.',
+    });
+  }
 }

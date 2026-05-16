@@ -74,6 +74,13 @@ export class RegistrationService {
   ): Promise<void> {
     const existingUser = await this.userModel.findOne({ email });
     if (existingUser) {
+      if (existingUser.is_deactivated) {
+        throw new AuthException(
+          'Your account has been deactivated. Please contact support for assistance.',
+          ErrorCodes.ACCOUNT_DISABLED,
+        );
+      }
+
       throw new ValidationException(
         'An account with this email already exists.',
         { email: ['This email address is already registered.'] },

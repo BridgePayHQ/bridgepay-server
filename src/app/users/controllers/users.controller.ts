@@ -256,4 +256,13 @@ export class UsersController {
     await this.usersService.resetPin(req.user.id, dto.otp, dto.new_pin);
     return null;
   }
+
+  @HttpCode(HttpStatus.OK)
+  @Post('deactivate')
+  @ApiOperation({ summary: 'Deactivate user account (soft delete)' })
+  @ResponseMessage('Your account has been deactivated successfully')
+  async deactivateAccount(@NestRequest() req: AuthenticatedRequest) {
+    await this.usersService.deactivateAccount(req.user.id);
+    return null;
+  }
 }

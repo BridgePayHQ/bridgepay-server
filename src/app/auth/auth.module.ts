@@ -13,6 +13,7 @@ import { OtpService } from './services/otp.service';
 import { RegistrationService } from './services/registration.service';
 import { AuthService } from './services/auth.service';
 import { RegistrationSessionGuard } from './guards/registration-session.guard';
+import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { RegistrationController } from './controllers/registration.controller';
 import { AuthController } from './controllers/auth.controller';
 import { SecurityModule } from '../security/security.module';
@@ -36,8 +37,9 @@ import { AuditModule } from '../audit/audit.module';
     RegistrationService,
     AuthService,
     RegistrationSessionGuard,
+    JwtAuthGuard,
   ],
   controllers: [RegistrationController, AuthController],
-  exports: [AuthService, OtpService],
+  exports: [AuthService, OtpService, JwtAuthGuard],
 })
 export class AuthModule {}
