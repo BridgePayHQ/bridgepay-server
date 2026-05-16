@@ -142,16 +142,23 @@ export class ReferralService {
     );
 
     return {
-      data: result.docs.map((e) => ({
+      earnings: result.docs.map((e) => ({
         ...e,
         commission_naira: e.commission_kobo / 100,
         bridgepay_fee_naira: e.bridgepay_fee_kobo / 100,
         transaction_amount_naira: e.transaction_amount_kobo / 100,
       })),
-      total: result.totalDocs,
-      page: result.page,
-      limit: result.limit,
-      total_pages: result.totalPages,
+      meta: {
+        totalDocs: result.totalDocs,
+        limit: result.limit,
+        totalPages: result.totalPages,
+        page: result.page,
+        pagingCounter: result.pagingCounter,
+        hasPrevPage: result.hasPrevPage,
+        hasNextPage: result.hasNextPage,
+        prevPage: result.prevPage,
+        nextPage: result.nextPage,
+      },
     };
   }
 
