@@ -1,8 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
-import { NotificationActivityType } from './schemas/notification.schema';
+import { NotificationActivityType, Notification, NotificationDocument } from './schemas/notification.schema';
 import { NotificationGateway } from './notification.gateway';
+import { Model } from 'mongoose';
+import { InjectModel } from '@nestjs/mongoose';
 
 export interface NotificationPayload {
   receiver_id: string;
@@ -20,6 +22,8 @@ export class NotificationService {
 
   constructor(
     @InjectQueue('notifications') private readonly notificationQueue: Queue,
+    @InjectModel(Notification.name)
+    private readonly notificationModel: Model<NotificationDocument>,
     private readonly notificationGateway: NotificationGateway,
   ) {}
 
@@ -70,5 +74,26 @@ export class NotificationService {
       this.logger.error(`Failed to enqueue notification: ${errorMessage}`);
       // Fallback: we might want to log this to a persistent error store
     }
+  }
+
+  /**
+   * Marks a single notification as read
+   */
+  async markAsRead(notificationId: string, userId: string) {
+    return await this.notificationModel.findOneAndUpdate(
+      { _id: notificationId, receiver_id: userId },
+      { is_read: true },
+      { new: true },
+    );
+  }
+
+  /**
+   * Marks all notifications for a user as read
+   */
+  async markAllAsRead(userId: string) {
+    return await this.notificationModel.updateMany(
+      { receiver_id: userId, is_read: false },
+      { is_read: true },
+    );
   }
 }
