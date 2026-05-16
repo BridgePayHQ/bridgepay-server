@@ -10,7 +10,9 @@ import {
   Transaction,
   TransactionSchema,
 } from '../transactions/schemas/transaction.schema';
+import { Account, AccountSchema } from '../auth/schemas/account.schema';
 import { WalletsModule } from '../wallets/wallets.module';
+import { SafeHavenModule } from '@common/http/safehaven/safehaven.module';
 import { ReferralService } from './services/referral.service';
 import { CommissionService } from './services/commission.service';
 import { ReferralListener } from './listeners/referral.listener';
@@ -23,8 +25,10 @@ import { ReferralController } from './controllers/referral.controller';
       { name: ReferralEarning.name, schema: ReferralEarningSchema },
       { name: User.name, schema: UserSchema },
       { name: Transaction.name, schema: TransactionSchema },
+      { name: Account.name, schema: AccountSchema },
     ]),
     WalletsModule,
+    SafeHavenModule,
   ],
   controllers: [ReferralController],
   providers: [ReferralService, CommissionService, ReferralListener],
