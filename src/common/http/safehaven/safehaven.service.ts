@@ -155,14 +155,18 @@ export class SafeHavenService {
         // SafeHaven occasionally returns HTTP 200/201 but with an internal error
         // statusCode in the payload (e.g. { "statusCode": 400, "message": "Invalid Account" }).
         // We must catch these and treat them as real errors.
-        const body = response.data as Record<string, unknown>;
+        const body = response.data as {
+          statusCode?: string | number;
+          message?: string;
+        };
+
         if (
           body &&
           body.statusCode &&
-          !['200', '201', 200, 201].includes(body.statusCode as number | string)
+          !['200', '201', 200, 201].includes(body.statusCode)
         ) {
           this.logger.warn(
-            `SafeHaven returned internal error [${body.statusCode}] on ${response.config.method?.toUpperCase()} ${response.config.url}: ${body.message}`,
+            `SafeHaven returned internal error [${body.statusCode}] on ${response.config.method?.toUpperCase()} ${response.config.url}: ${body.message || 'No message'}`,
           );
           throw new BadRequestException(
             body.message || 'SafeHaven rejected the request with an internal error',
