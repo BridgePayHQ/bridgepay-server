@@ -210,8 +210,11 @@ export class UsersService {
 
     const result = await this.transactionModel.paginate(query, options);
 
+    const metrics = await this.getTransactionsMetrics(userId, filters);
+
     return {
       transactions: result.docs,
+      metrics,
       meta: {
         totalDocs: result.totalDocs,
         limit: result.limit,
@@ -223,6 +226,52 @@ export class UsersService {
         prevPage: result.prevPage,
         nextPage: result.nextPage,
       },
+    };
+  }
+
+  /**
+   * Calculates total inflow and outflow for a user based on filters.
+   */
+  async getTransactionsMetrics(userId: string, filters: TransactionFiltersDto) {
+    const query: FilterQuery<TransactionDocument> = { 
+      user_id: userId,
+      status: 'completed', // Only count successful transactions
+    };
+
+    if (filters.from || filters.to) {
+      const dateFilter: { $gte?: Date; $lte?: Date } = {};
+      if (filters.from) dateFilter.$gte = new Date(filters.from);
+      if (filters.to) {
+        const toDate = new Date(filters.to);
+        toDate.setHours(23, 59, 59, 999);
+        dateFilter.$lte = toDate;
+      }
+      query.created_at = dateFilter;
+    }
+
+    const aggregation = await this.transactionModel.aggregate<{
+      _id: string;
+      total: number;
+    }>([
+      { $match: query },
+      {
+        $group: {
+          _id: '$mode',
+          total: {
+            $sum: {
+              $add: ['$amount', { $ifNull: ['$fee.total_bridgepay', 0] }],
+            },
+          },
+        },
+      },
+    ]);
+
+    const inflow = aggregation.find((a) => a._id === 'CREDIT')?.total || 0;
+    const outflow = aggregation.find((a) => a._id === 'DEBIT')?.total || 0;
+
+    return {
+      total_inflow: inflow / 100,
+      total_outflow: outflow / 100,
     };
   }
 
