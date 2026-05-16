@@ -1054,27 +1054,3 @@ Returns a paginated list of individual commission credits.
     }
   }
   ```
-
-### Referral — Withdraw Commission
-
-Moves commission balance into the user's main wallet. Creates a `commission-withdrawal` transaction record.
-
-- **URL**: `/api/v1/referral/withdraw`
-- **Method**: `POST`
-- **Auth Required**: Yes (JWT)
-- **Request Body**:
-  ```json
-  { "amount": 50 }
-  ```
-- **Success Response**:
-  ```json
-  {
-    "status": "success",
-    "message": "Commission withdrawn successfully",
-    "data": {
-      "commission_balance_naira": 0,
-      "wallet_balance_naira": 1050.00,
-      "reference": "BPT-CW-01J..."
-    }
-  }
-  ```

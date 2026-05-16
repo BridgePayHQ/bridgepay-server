@@ -38,6 +38,12 @@ export class ReferralController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get paginated commission earnings history' })
   @ResponseMessage('Earnings retrieved successfully')
+  @HateoasLinks((_, req) => ({
+    self: {
+      href: `${req.protocol}://${req.get('host')}/api/v1/referral/earnings`,
+      method: 'GET',
+    },
+  }))
   async getEarnings(
     @CurrentUser('id') userId: string,
     @Query() query: GetEarningsQueryDto,
