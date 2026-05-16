@@ -2,6 +2,7 @@ import { randomBytes } from 'crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
+import type { PaginateModel } from 'mongoose';
 import { TransactionStatus } from '@common/schemas/status.schema';
 import { User, UserDocument } from '../../users/schemas/user.schema';
 import { WalletService } from '../../wallets/services/wallet.service';
@@ -41,7 +42,7 @@ export class ReferralService {
     @InjectModel(Referral.name)
     private readonly referralModel: Model<ReferralDocument>,
     @InjectModel(ReferralEarning.name)
-    private readonly earningModel: Model<ReferralEarningDocument>,
+    private readonly earningModel: PaginateModel<ReferralEarningDocument>,
     @InjectModel(Transaction.name)
     private readonly transactionModel: Model<TransactionDocument>,
     private readonly walletService: WalletService,
@@ -130,28 +131,27 @@ export class ReferralService {
     page = 1,
     limit = 20,
   ): Promise<Record<string, any>> {
-    const skip = (page - 1) * limit;
-    const [data, total] = await Promise.all([
-      this.earningModel
-        .find({ referrer_id: userId })
-        .sort({ created_at: -1 })
-        .skip(skip)
-        .limit(limit)
-        .lean(),
-      this.earningModel.countDocuments({ referrer_id: userId }),
-    ]);
+    const result = await this.earningModel.paginate(
+      { referrer_id: userId },
+      {
+        page,
+        limit,
+        sort: { created_at: -1 },
+        lean: true,
+      },
+    );
 
     return {
-      data: data.map((e) => ({
+      data: result.docs.map((e) => ({
         ...e,
         commission_naira: e.commission_kobo / 100,
         bridgepay_fee_naira: e.bridgepay_fee_kobo / 100,
         transaction_amount_naira: e.transaction_amount_kobo / 100,
       })),
-      total,
-      page,
-      limit,
-      total_pages: Math.ceil(total / limit),
+      total: result.totalDocs,
+      page: result.page,
+      limit: result.limit,
+      total_pages: result.totalPages,
     };
   }
 

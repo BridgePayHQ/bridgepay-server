@@ -1,12 +1,11 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
-import { HydratedDocument } from 'mongoose';
+import { Document } from 'mongoose';
+import mongoosePaginate from 'mongoose-paginate-v2';
 
 export enum CommissionPeriod {
   HOT = 'hot',
   LOYALTY = 'loyalty',
 }
-
-export type ReferralEarningDocument = HydratedDocument<ReferralEarning>;
 
 @Schema({
   timestamps: { createdAt: 'created_at' },
@@ -45,4 +44,7 @@ export class ReferralEarning {
   created_at: Date;
 }
 
+export type ReferralEarningDocument = ReferralEarning & Document;
 export const ReferralEarningSchema = SchemaFactory.createForClass(ReferralEarning);
+
+ReferralEarningSchema.plugin(mongoosePaginate);
