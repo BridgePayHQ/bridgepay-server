@@ -24,6 +24,7 @@ import {
   ReferralEarningDocument,
   CommissionPeriod,
 } from '../schemas/referral-earning.schema';
+import { NotificationService } from '@app/notifications/notification.service';
 
 @Injectable()
 export class CommissionService {
@@ -43,6 +44,7 @@ export class CommissionService {
     private readonly walletService: WalletService,
     private readonly safeHavenService: SafeHavenService,
     private readonly configService: ConfigService,
+    private readonly notificationService: NotificationService,
   ) {}
 
   /**
@@ -68,7 +70,7 @@ export class CommissionService {
     }
 
     const rate =
-      referral.referrer_tier === ReferrerTier.INSTITUTION ? 0.15 : 0.10;
+      referral.referrer_tier === ReferrerTier.INSTITUTION ? 0.15 : 0.1;
     return { rate, period: CommissionPeriod.HOT };
   }
 
@@ -93,56 +95,77 @@ export class CommissionService {
     if (commissionKobo <= 0) return;
 
     // 1. Check for duplicate to ensure idempotency before external calls
-    const existing = await this.earningModel.exists({ transaction_id: transactionId });
+    const existing = await this.earningModel.exists({
+      transaction_id: transactionId,
+    });
     if (existing) {
-      this.logger.warn(`Commission already processed for transaction ${transactionId} — skipping`);
+      this.logger.warn(
+        `Commission already processed for transaction ${transactionId} — skipping`,
+      );
       return;
     }
 
     // 2. Fetch referrer's SafeHaven account and name for the transfer
     const [referrerAccount, refereeUser] = await Promise.all([
       this.accountModel.findOne({ user_id: referral.referrer_id }).lean(),
-      this.userModel.findById(referral.referee_id).select('firstname lastname').lean(),
+      this.userModel
+        .findById(referral.referee_id)
+        .select('firstname lastname')
+        .lean(),
     ]);
 
     if (!referrerAccount?.account_number) {
-      this.logger.error(`Referrer ${referral.referrer_id} has no virtual account — payout failed`);
+      this.logger.error(
+        `Referrer ${referral.referrer_id} has no virtual account — payout failed`,
+      );
       return;
     }
 
-    const refereeName = refereeUser ? `${refereeUser.firstname} ${refereeUser.lastname}`.trim() : 'BridgePay User';
-    const narration = `Commission: Ref ${refereeName} - ${transactionId}`.substring(0, 100);
+    const refereeName = refereeUser
+      ? `${refereeUser.firstname} ${refereeUser.lastname}`.trim()
+      : 'BridgePay User';
+    const narration =
+      `Commission: Ref ${refereeName} - ${transactionId}`.substring(0, 100);
 
     // 3. Initiate SafeHaven Intra-bank Transfer
-    const debitAccount = this.configService.get<string>('SAFEHAVEN_DEBIT_ACCOUNT');
+    const debitAccount = this.configService.get<string>(
+      'SAFEHAVEN_DEBIT_ACCOUNT',
+    );
     if (!debitAccount) {
-      this.logger.error('SAFEHAVEN_DEBIT_ACCOUNT not configured — payout failed');
+      this.logger.error(
+        'SAFEHAVEN_DEBIT_ACCOUNT not configured — payout failed',
+      );
       return;
     }
 
     try {
       // First resolve the name at SafeHaven to get a sessionId
-      const bankCode = this.configService.get<string>('SAFEHAVEN_BANK_CODE') || '999240';
+      const bankCode =
+        this.configService.get<string>('SAFEHAVEN_BANK_CODE') || '999240';
       const enquiry = await this.safeHavenService.transfers().nameEnquiry({
         bankCode,
         accountNumber: referrerAccount.account_number,
       });
 
       const payoutReference = `BPT-COM-${transactionId}`;
-      const safeHavenResponse = await this.safeHavenService.transfers().transfer({
-        nameEnquiryReference: enquiry.sessionId,
-        debitAccountNumber: debitAccount,
-        beneficiaryAccountNumber: referrerAccount.account_number,
-        beneficiaryAccountName: enquiry.accountName,
-        beneficiaryBankCode: bankCode,
-        amount: commissionKobo / 100,
-        narration,
-        paymentReference: payoutReference,
-        saveBeneficiary: false,
-      });
+      const safeHavenResponse = await this.safeHavenService
+        .transfers()
+        .transfer({
+          nameEnquiryReference: enquiry.sessionId,
+          debitAccountNumber: debitAccount,
+          beneficiaryAccountNumber: referrerAccount.account_number,
+          beneficiaryAccountName: enquiry.accountName,
+          beneficiaryBankCode: bankCode,
+          amount: commissionKobo / 100,
+          narration,
+          paymentReference: payoutReference,
+          saveBeneficiary: false,
+        });
 
       if (safeHavenResponse.status === 'Failed') {
-        throw new Error(safeHavenResponse.message || 'SafeHaven transfer rejected');
+        throw new Error(
+          safeHavenResponse.message || 'SafeHaven transfer rejected',
+        );
       }
 
       // 4. Record the earning record
@@ -159,13 +182,23 @@ export class CommissionService {
       });
 
       // 5. Update balances and create internal transaction record
-      const creditResult = await this.walletService.atomicCredit(referral.referrer_id, commissionKobo);
-      
+      const creditResult = await this.walletService.atomicCredit(
+        referral.referrer_id,
+        commissionKobo,
+      );
+
       if (creditResult) {
         await this.transactionModel.create({
           user_id: referral.referrer_id,
           amount: commissionKobo,
-          fee: { bridgepay_fee: 0, vat: 0, safehaven_fee: 0, safehaven_vat: 0, safehaven_stamp_duty: 0, total_bridgepay: 0 },
+          fee: {
+            bridgepay_fee: 0,
+            vat: 0,
+            safehaven_fee: 0,
+            safehaven_vat: 0,
+            safehaven_stamp_duty: 0,
+            total_bridgepay: 0,
+          },
           balance: creditResult.balance,
           currency_code: 'NGN',
           description: narration,
@@ -175,22 +208,31 @@ export class CommissionService {
           status: TransactionStatus.COMPLETED,
           meta: { original_transaction_id: transactionId },
         });
+
+        // Immediate balance update for the referrer
+        this.notificationService.emitBalanceUpdate(
+          referral.referrer_id,
+          creditResult.balance,
+        );
       }
 
       await Promise.all([
         this.referralModel.findByIdAndUpdate(referral._id, {
           $inc: { total_earnings_kobo: commissionKobo },
         }),
-        this.walletService.incrementTotalCommissionEarned(referral.referrer_id, commissionKobo),
+        this.walletService.incrementTotalCommissionEarned(
+          referral.referrer_id,
+          commissionKobo,
+        ),
       ]);
 
       this.logger.log(
         `Instant commission payout successful: referrer=${referral.referrer_id}, ` +
-        `commission=₦${(commissionKobo / 100).toFixed(2)}, ref=${payoutReference}`
+          `commission=₦${(commissionKobo / 100).toFixed(2)}, ref=${payoutReference}`,
       );
     } catch (err) {
       this.logger.error(
-        `Instant commission payout failed for transaction ${transactionId}: ${err instanceof Error ? err.message : String(err)}`
+        `Instant commission payout failed for transaction ${transactionId}: ${err instanceof Error ? err.message : String(err)}`,
       );
       // We don't throw here to avoid crashing the event listener, but it's logged for manual reconciliation
     }

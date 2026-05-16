@@ -144,73 +144,74 @@ export class SafeHavenWebhookService {
       return;
     }
 
-    // Replay attack prevention: use SET NX with a 24-hour TTL so that
-    // re-delivered payloads (e.g. SafeHaven retries) are silently discarded.
-    const eventId = data?.paymentReference ?? data?.sessionId ?? data?._id;
-    if (eventId) {
-      const direction = isCreditEvent ? 'credit' : 'debit';
-      const dedupKey = `webhook:sh:${direction}:${eventId}`;
-      const acquired = await this.cacheService.set(dedupKey, '1', 'EX', 86_400, 'NX');
-      if (acquired === null) {
-        this.logger.warn(`Webhook replay detected and skipped: key=${dedupKey}`);
-        return;
-      }
-    }
-
     if (!data) {
       this.logger.warn('SafeHaven webhook received with no data payload');
       return;
     }
 
-    if (data.isReversed) {
-      this.logger.warn(
-        `SafeHaven webhook skipped — transaction is reversed (paymentReference=${data.paymentReference})`,
-      );
-      return;
-    }
+    const payloadData = data;
 
-    if (!data.amount || data.amount <= 0) {
-      this.logger.warn(`SafeHaven webhook has invalid amount=${data.amount}`);
-      return;
-    }
+    // ── Idempotency / Replay Prevention ──────────────────────────────────────
+    const eventId = payloadData.paymentReference ?? payloadData.sessionId ?? payloadData._id;
+    const direction = isCreditEvent ? 'credit' : 'debit';
+    const dedupKey = `webhook:sh:${direction}:${eventId}`;
 
     if (isCreditEvent) {
       // Credits: only act on fully-completed credits to avoid partial-state bugs.
-      if (data.status?.toLowerCase() !== 'completed') {
+      if (payloadData.status?.toLowerCase() !== 'completed') {
         this.logger.debug(
-          `SafeHaven credit webhook skipped — status=${data.status} (not completed)`,
+          `SafeHaven credit webhook skipped — status=${payloadData.status} (not completed)`,
         );
         return;
       }
 
       // null/undefined responseCode is acceptable (virtualAccount.transfer omits it on success).
       if (
-        data.responseCode !== null &&
-        data.responseCode !== undefined &&
-        data.responseCode !== '00'
+        payloadData.responseCode !== null &&
+        payloadData.responseCode !== undefined &&
+        payloadData.responseCode !== '00'
       ) {
         this.logger.warn(
-          `SafeHaven credit webhook skipped — responseCode=${data.responseCode} (not 00)`,
+          `SafeHaven credit webhook skipped — responseCode=${payloadData.responseCode} (not 00)`,
         );
         return;
       }
 
-      await this.handleCreditEvent(eventType, data);
+      // Deduplicate only after we are sure it's a "Completed" event.
+      if (eventId) {
+        const acquired = await this.cacheService.set(dedupKey, '1', 'EX', 86_400, 'NX');
+        if (acquired === null) {
+          this.logger.warn(`Webhook replay detected and skipped: key=${dedupKey}`);
+          return;
+        }
+      }
+
+      await this.handleCreditEvent(eventType, payloadData);
     } else {
       // Debits: SafeHaven sends status "Created" on initiation and "Completed"
-      // on settlement — both are non-failure states and we want to confirm the
-      // BridgePay PENDING transaction in either case. Hard-skip only explicit
-      // failure/cancellation statuses.
+      // on settlement. We deduplicate these differently or handle the state transition.
+      // For debits, we can allow both but handle them idempotently in the handler.
       const debitFailureStatuses = new Set(['failed', 'canceled', 'cancelled', 'reversed']);
-      const statusLower = data.status?.toLowerCase();
+      const statusLower = payloadData.status?.toLowerCase();
       if (statusLower && debitFailureStatuses.has(statusLower)) {
         this.logger.warn(
-          `SafeHaven debit webhook skipped — terminal failure status=${data.status} (paymentReference=${data.paymentReference})`,
+          `SafeHaven debit webhook skipped — terminal failure status=${payloadData.status} (paymentReference=${payloadData.paymentReference})`,
         );
         return;
       }
 
-      await this.handleDebitEvent(data);
+      if (eventId) {
+        // For debits, we include the status in the key so we can process both "Created" and "Completed" if needed,
+        // although handleDebitEvent is already idempotent.
+        const debitDedupKey = `${dedupKey}:${statusLower}`;
+        const acquired = await this.cacheService.set(debitDedupKey, '1', 'EX', 86_400, 'NX');
+        if (acquired === null) {
+          this.logger.debug(`Debit webhook status replay skipped: key=${debitDedupKey}`);
+          return;
+        }
+      }
+
+      await this.handleDebitEvent(payloadData);
     }
   }
 
@@ -380,6 +381,9 @@ export class SafeHavenWebhookService {
       reference_type: 'transaction',
     });
 
+    // Immediate balance update for UI refresh
+    this.notificationService.emitBalanceUpdate(String(account.user_id), updatedWallet.balance);
+
     this.logger.log(
       `SafeHaven credit webhook: credited ₦${data.amount} to user ${account.user_id} (account ${account.account_number}) — new balance ${updatedWallet.balance} kobo`,
     );
@@ -431,6 +435,12 @@ export class SafeHavenWebhookService {
           this.logger.log(
             `SafeHaven debit confirmed via webhook: ref=${data.paymentReference}, account=${account.account_number}`,
           );
+
+          // Get updated wallet for balance emission
+          const wallet = await this.walletModel.findOne({ user_id: account.user_id, currency_code: 'NGN' });
+          if (wallet) {
+            this.notificationService.emitBalanceUpdate(String(account.user_id), wallet.balance);
+          }
         } else {
           this.logger.log(
             `SafeHaven debit webhook: tx already ${existingTx.status} (ref=${data.paymentReference}) — skipping`,
@@ -534,6 +544,18 @@ export class SafeHavenWebhookService {
       transaction_status: TransactionStatus.COMPLETED,
       balance: updatedWallet.balance,
     });
+
+    await this.notificationService.enqueueNotification({
+      receiver_id: String(account.user_id),
+      activity_type: NotificationActivityType.TRANSFER,
+      title: 'Wallet Debited',
+      message: `Your wallet has been debited with ₦${data.amount!.toLocaleString()}.`,
+      reference_id: tx._id.toString(),
+      reference_type: 'transaction',
+    });
+
+    // Immediate balance update for UI refresh
+    this.notificationService.emitBalanceUpdate(String(account.user_id), updatedWallet.balance);
 
     this.logger.log(
       `SafeHaven external debit webhook: ₦${data.amount} debited from user ${account.user_id} (account ${account.account_number}) — new balance ${updatedWallet.balance} kobo`,

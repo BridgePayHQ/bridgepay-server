@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { NotificationActivityType } from './schemas/notification.schema';
+import { NotificationGateway } from './notification.gateway';
 
 export interface NotificationPayload {
   receiver_id: string;
@@ -19,7 +20,35 @@ export class NotificationService {
 
   constructor(
     @InjectQueue('notifications') private readonly notificationQueue: Queue,
+    private readonly notificationGateway: NotificationGateway,
   ) {}
+
+  /**
+   * Emits a balance update event directly via WebSockets for real-time UI refresh.
+   */
+  emitBalanceUpdate(userId: string, balanceKobo: number) {
+    try {
+      this.logger.debug(`Emitting balance_update for user: ${userId}`);
+      this.notificationGateway.sendToUser(userId, 'balance_update', {
+        balance: balanceKobo,
+        currency_code: 'NGN', // Defaulting to NGN for now as per current wallet logic
+        updatedAt: new Date().toISOString(),
+      });
+    } catch (error: unknown) {
+      this.logger.warn(`Failed to emit balance_update: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /**
+   * Sends a socket event directly to a user.
+   */
+  emitSocketEvent(userId: string, event: string, payload: any) {
+    try {
+      this.notificationGateway.sendToUser(userId, event, payload);
+    } catch (error: unknown) {
+      this.logger.warn(`Failed to emit socket event ${event}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
 
   /**
    * Enqueues a notification to be processed in the background

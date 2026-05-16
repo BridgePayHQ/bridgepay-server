@@ -26,10 +26,17 @@ import { AuthException } from '@common/exceptions/auth.exception';
 import { CustomException } from '@common/exceptions/custom.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
-import { InitiateTransferDto, ConfirmTransferDto, ResolveRecipientDto } from '../dtos/transfers.dto';
+import {
+  InitiateTransferDto,
+  ConfirmTransferDto,
+  ResolveRecipientDto,
+} from '../dtos/transfers.dto';
 import { NotificationService } from '../../notifications/notification.service';
 import { NotificationActivityType } from '../../notifications/schemas/notification.schema';
-import { SafeHavenAuditLogService, SafeHavenOperationType } from '../../audit/safehaven-audit-log.service';
+import {
+  SafeHavenAuditLogService,
+  SafeHavenOperationType,
+} from '../../audit/safehaven-audit-log.service';
 import { TierService } from '../../master/kyc/services/tier.service';
 import { TierLevel } from '../../master/kyc/schemas/tier.schema';
 import { FeeService, FeeBreakdown } from './fee.service';
@@ -95,7 +102,9 @@ export class TransfersService {
       throw new NotFoundException('Recipient not found');
     }
 
-    const account = await this.accountModel.findOne({ user_id: user._id.toString() });
+    const account = await this.accountModel.findOne({
+      user_id: user._id.toString(),
+    });
 
     return {
       user_id: user._id.toString(),
@@ -144,7 +153,9 @@ export class TransfersService {
           this.safeHavenService.transfers().getBanks(),
         ]);
         recipientName = enquiry.accountName;
-        const matched = banks.find(b => b.bankCode === dto.bank_code || b.code === dto.bank_code);
+        const matched = banks.find(
+          (b) => b.bankCode === dto.bank_code || b.code === dto.bank_code,
+        );
         bankName = matched?.name ?? null;
       } else if (!recipientName) {
         const enquiry = await this.safeHavenService.transfers().nameEnquiry({
@@ -154,7 +165,9 @@ export class TransfersService {
         recipientName = enquiry.accountName;
       } else if (!bankName) {
         const banks = await this.safeHavenService.transfers().getBanks();
-        const matched = banks.find(b => b.bankCode === dto.bank_code || b.code === dto.bank_code);
+        const matched = banks.find(
+          (b) => b.bankCode === dto.bank_code || b.code === dto.bank_code,
+        );
         bankName = matched?.name ?? null;
       }
 
@@ -183,7 +196,9 @@ export class TransfersService {
         );
       }
 
-      const recipientAccount = await this.accountModel.findOne({ user_id: recipientId });
+      const recipientAccount = await this.accountModel.findOne({
+        user_id: recipientId,
+      });
 
       if (!recipientAccount?.account_number) {
         throw new CustomException(
@@ -212,7 +227,11 @@ export class TransfersService {
       throw new NotFoundException('Sender not found');
     }
 
-    const fees = this.feeService.calculate(sender.tier as TierLevel, type, dto.amount);
+    const fees = this.feeService.calculate(
+      sender.tier as TierLevel,
+      type,
+      dto.amount,
+    );
     const feeKobo = Math.round(fees.total_bridgepay * 100);
 
     const senderWallet = await this.walletService.findByUserId(senderId);
@@ -289,7 +308,11 @@ export class TransfersService {
     // Concurrent or duplicate confirm calls will find no PENDING row and take
     // the fallback path below.
     const pendingTx = await this.transactionModel.findOneAndUpdate(
-      { _id: transactionId, user_id: senderId, status: TransactionStatus.PENDING },
+      {
+        _id: transactionId,
+        user_id: senderId,
+        status: TransactionStatus.PENDING,
+      },
       { $set: { status: TransactionStatus.PROCESSING } },
       { new: true },
     );
@@ -305,7 +328,9 @@ export class TransfersService {
       }
 
       if (existingTx.status === TransactionStatus.COMPLETED) {
-        this.logger.log(`Transfer already completed (idempotent re-call): ref=${existingTx.reference}`);
+        this.logger.log(
+          `Transfer already completed (idempotent re-call): ref=${existingTx.reference}`,
+        );
         return this.formatTxResponse(existingTx);
       }
 
@@ -328,7 +353,9 @@ export class TransfersService {
     // the user can retry with the correct PIN.
     let sender: UserDocument | null;
     try {
-      sender = await this.userModel.findById(senderId).select('+transaction_pin');
+      sender = await this.userModel
+        .findById(senderId)
+        .select('+transaction_pin');
 
       if (!sender) {
         throw new NotFoundException('Sender not found');
@@ -381,7 +408,8 @@ export class TransfersService {
         $set: { status: TransactionStatus.PENDING },
       });
       throw new CustomException(
-        limitCheck.reason ?? 'Transaction limit exceeded. Upgrade your KYC tier to continue.',
+        limitCheck.reason ??
+          'Transaction limit exceeded. Upgrade your KYC tier to continue.',
         403,
         ErrorCodes.TIER_LIMIT_EXCEEDED,
       );
@@ -392,14 +420,19 @@ export class TransfersService {
         $set: { status: TransactionStatus.PENDING },
       });
       throw new CustomException(
-        dailyCheck.reason ?? 'Daily transfer limit exceeded. Upgrade your KYC tier to continue.',
+        dailyCheck.reason ??
+          'Daily transfer limit exceeded. Upgrade your KYC tier to continue.',
         403,
         ErrorCodes.TIER_LIMIT_EXCEEDED,
       );
     }
 
     // 4. Calculate BridgePay fee
-    const fees = this.feeService.calculate(sender.tier as TierLevel, pendingTx.type, amount / 100);
+    const fees = this.feeService.calculate(
+      sender.tier as TierLevel,
+      pendingTx.type,
+      amount / 100,
+    );
     const feeKobo = Math.round(fees.total_bridgepay * 100);
     const totalDebit = amount + feeKobo;
 
@@ -420,7 +453,13 @@ export class TransfersService {
     if (pendingTx.type === TransactionType.BANK_TRANSFER) {
       return this.confirmBankTransfer(senderId, pendingTx, amount, fees);
     } else {
-      return this.confirmBookTransfer(senderId, sender, pendingTx, amount, fees);
+      return this.confirmBookTransfer(
+        senderId,
+        sender,
+        pendingTx,
+        amount,
+        fees,
+      );
     }
   }
 
@@ -434,7 +473,10 @@ export class TransfersService {
   ): Promise<Record<string, unknown>> {
     // Step A: Debit sender atomically — amount + BridgePay fee (in kobo)
     const feeKobo = Math.round(fees.total_bridgepay * 100);
-    const debitResult = await this.walletService.atomicDebit(senderId, amount + feeKobo);
+    const debitResult = await this.walletService.atomicDebit(
+      senderId,
+      amount + feeKobo,
+    );
     if (!debitResult) {
       throw new CustomException(
         'Insufficient funds',
@@ -445,7 +487,9 @@ export class TransfersService {
 
     try {
       // Step B: Use sender's own subaccount as the debit source
-      const senderAccount = await this.accountModel.findOne({ user_id: senderId });
+      const senderAccount = await this.accountModel.findOne({
+        user_id: senderId,
+      });
       if (!senderAccount?.account_number) {
         throw new CustomException(
           'No virtual account found for sender',
@@ -472,7 +516,9 @@ export class TransfersService {
             outcome: 'success',
             reference: senderAccount.safehaven_id,
           });
-          const shBalanceKobo = Math.round((shAccount.accountBalance ?? 0) * 100);
+          const shBalanceKobo = Math.round(
+            (shAccount.accountBalance ?? 0) * 100,
+          );
           if (shBalanceKobo < amount) {
             throw new CustomException(
               'Your virtual account balance at SafeHaven is insufficient for this transfer. ' +
@@ -511,7 +557,10 @@ export class TransfersService {
       this.safeHavenAuditLog.log({
         user_id: senderId,
         operation_type: SafeHavenOperationType.NAME_ENQUIRY,
-        request_payload: { bankCode: pendingTx.meta.bank_code, accountNumber: pendingTx.meta.recipient_account_number },
+        request_payload: {
+          bankCode: pendingTx.meta.bank_code,
+          accountNumber: pendingTx.meta.recipient_account_number,
+        },
         raw_response: freshEnquiry as unknown as Record<string, unknown>,
         outcome: 'success',
         reference: freshEnquiry.sessionId ?? null,
@@ -520,7 +569,8 @@ export class TransfersService {
       const transferPayload = {
         nameEnquiryReference: freshEnquiry.sessionId,
         debitAccountNumber: senderAccount.account_number,
-        beneficiaryAccountNumber: pendingTx.meta.recipient_account_number as string,
+        beneficiaryAccountNumber: pendingTx.meta
+          .recipient_account_number as string,
         beneficiaryAccountName: freshEnquiry.accountName,
         beneficiaryBankCode: pendingTx.meta.bank_code as string,
         amount: pendingTx.meta.amount_naira as number,
@@ -561,7 +611,10 @@ export class TransfersService {
         safehaven_vat: (shResp.vat as number) ?? 0,
         safehaven_stamp_duty: (shResp.stampDuty as number) ?? 0,
       };
-      pendingTx.safehaven_request = transferPayload as unknown as Record<string, unknown>;
+      pendingTx.safehaven_request = transferPayload as unknown as Record<
+        string,
+        unknown
+      >;
       pendingTx.safehaven_response = shResp;
       await pendingTx.save();
 
@@ -578,8 +631,16 @@ export class TransfersService {
 
       // Step D: Sweep the BridgePay fee to the master revenue account
       if (fees.total_bridgepay > 0) {
-        this.executeFeeSweep(senderId, senderAccount.account_number, fees.total_bridgepay, pendingTx.reference)
-          .catch(err => this.logger.error(`Critical: Fee sweep failed for ref=${pendingTx.reference}: ${err instanceof Error ? err.message : String(err)}`));
+        this.executeFeeSweep(
+          senderId,
+          senderAccount.account_number,
+          fees.total_bridgepay,
+          pendingTx.reference,
+        ).catch((err) =>
+          this.logger.error(
+            `Critical: Fee sweep failed for ref=${pendingTx.reference}: ${err instanceof Error ? err.message : String(err)}`,
+          ),
+        );
       }
 
       await this.notificationService.enqueueNotification({
@@ -590,6 +651,9 @@ export class TransfersService {
         reference_id: pendingTx._id.toString(),
         reference_type: 'transaction',
       });
+
+      // Immediate balance update for sender
+      this.notificationService.emitBalanceUpdate(senderId, pendingTx.balance);
 
       return this.formatTxResponse(pendingTx);
     } catch (error) {
@@ -629,8 +693,11 @@ export class TransfersService {
     feeNaira: number,
     originalRef: string,
   ): Promise<void> {
-    const revenueAccount = this.configService.get<string>('SAFEHAVEN_DEBIT_ACCOUNT');
-    const bankCode = this.configService.get<string>('SAFEHAVEN_BANK_CODE') || '999240';
+    const revenueAccount = this.configService.get<string>(
+      'SAFEHAVEN_DEBIT_ACCOUNT',
+    );
+    const bankCode =
+      this.configService.get<string>('SAFEHAVEN_BANK_CODE') || '999240';
 
     if (!revenueAccount) {
       throw new Error('SAFEHAVEN_DEBIT_ACCOUNT not configured');
@@ -661,27 +728,39 @@ export class TransfersService {
       this.safeHavenAuditLog.log({
         user_id: senderId,
         operation_type: SafeHavenOperationType.TRANSFER,
-        request_payload: { amount: feeNaira, debit: senderAccountNumber, credit: revenueAccount },
+        request_payload: {
+          amount: feeNaira,
+          debit: senderAccountNumber,
+          credit: revenueAccount,
+        },
         raw_response: response as unknown as Record<string, unknown>,
         outcome: response.status === 'Failed' ? 'failed' : 'success',
         reference,
       });
 
       if (response.status !== 'Failed') {
-        this.logger.log(`Fee sweep successful: ref=${reference}, amount=₦${feeNaira}`);
+        this.logger.log(
+          `Fee sweep successful: ref=${reference}, amount=₦${feeNaira}`,
+        );
       }
     } catch (err) {
-      this.logger.error(`Fee sweep failed for ${originalRef}: ${err instanceof Error ? err.message : String(err)}`);
+      this.logger.error(
+        `Fee sweep failed for ${originalRef}: ${err instanceof Error ? err.message : String(err)}`,
+      );
       throw err;
     }
   }
 
   // ─── Response formatter ───────────────────────────────────────────────────
 
-  private formatTxResponse(tx: TransactionDocument | Record<string, unknown>): Record<string, unknown> {
-    const obj = ('toObject' in tx && typeof (tx as TransactionDocument).toObject === 'function')
-      ? ((tx as TransactionDocument).toObject() as Record<string, unknown>)
-      : (tx as Record<string, unknown>);
+  private formatTxResponse(
+    tx: TransactionDocument | Record<string, unknown>,
+  ): Record<string, unknown> {
+    const obj =
+      'toObject' in tx &&
+      typeof (tx as TransactionDocument).toObject === 'function'
+        ? ((tx as TransactionDocument).toObject() as Record<string, unknown>)
+        : (tx as Record<string, unknown>);
 
     const amountKobo = obj.amount as number;
     const balanceKobo = obj.balance as number | null | undefined;
@@ -691,7 +770,10 @@ export class TransfersService {
     return {
       ...obj,
       amount: amountKobo / 100,
-      balance: (balanceKobo != null && balanceKobo !== undefined) ? balanceKobo / 100 : null,
+      balance:
+        balanceKobo != null && balanceKobo !== undefined
+          ? balanceKobo / 100
+          : null,
       total_deductible: amountKobo / 100 + totalBridgepayFee,
     };
   }
@@ -714,9 +796,13 @@ export class TransfersService {
       );
     }
 
-    const recipientAccountNumber = pendingTx.meta.recipient_account_number as string | null;
+    const recipientAccountNumber = pendingTx.meta.recipient_account_number as
+      | string
+      | null;
 
-    const senderAccount = await this.accountModel.findOne({ user_id: senderId });
+    const senderAccount = await this.accountModel.findOne({
+      user_id: senderId,
+    });
 
     if (!senderAccount?.account_number || !recipientAccountNumber) {
       throw new CustomException(
@@ -728,7 +814,10 @@ export class TransfersService {
 
     // Step A: Debit sender atomically — amount + BridgePay fee (in kobo)
     const feeKobo = Math.round(fees.total_bridgepay * 100);
-    const debitResult = await this.walletService.atomicDebit(senderId, amount + feeKobo);
+    const debitResult = await this.walletService.atomicDebit(
+      senderId,
+      amount + feeKobo,
+    );
     if (!debitResult) {
       throw new CustomException(
         'Insufficient funds',
@@ -740,7 +829,8 @@ export class TransfersService {
     try {
       // Step B: Intra-bank SafeHaven NIP — sender subaccount → recipient subaccount.
       // SAFEHAVEN_BANK_CODE is 999240 (sandbox) or 090286 (production).
-      const bankCode = this.configService.get<string>('SAFEHAVEN_BANK_CODE') ?? '999240';
+      const bankCode =
+        this.configService.get<string>('SAFEHAVEN_BANK_CODE') ?? '999240';
 
       const enquiry = await this.safeHavenService.transfers().nameEnquiry({
         bankCode,
@@ -766,11 +856,16 @@ export class TransfersService {
         paymentReference: pendingTx.reference,
         saveBeneficiary: false,
       };
-      const safeHavenResponse = await this.safeHavenService.transfers().transfer(bookTransferPayload);
+      const safeHavenResponse = await this.safeHavenService
+        .transfers()
+        .transfer(bookTransferPayload);
       this.safeHavenAuditLog.log({
         user_id: senderId,
         operation_type: SafeHavenOperationType.TRANSFER,
-        request_payload: bookTransferPayload as unknown as Record<string, unknown>,
+        request_payload: bookTransferPayload as unknown as Record<
+          string,
+          unknown
+        >,
         raw_response: safeHavenResponse as unknown as Record<string, unknown>,
         outcome: safeHavenResponse.status === 'Failed' ? 'failed' : 'success',
         reference: pendingTx.reference,
@@ -787,7 +882,10 @@ export class TransfersService {
       // Step C: Credit recipient immediately — gives instant UX on both sides.
       // The credit webhook will arrive shortly and hit the 11000 idempotency
       // guard (BPT-CR-<ulid> already exists), so no double-credit.
-      const creditResult = await this.walletService.atomicCredit(recipientId, amount);
+      const creditResult = await this.walletService.atomicCredit(
+        recipientId,
+        amount,
+      );
 
       if (!creditResult) {
         // Recipient wallet is missing — extremely unusual. SafeHaven transfer
@@ -799,8 +897,14 @@ export class TransfersService {
         pendingTx.balance = debitResult.balance;
         pendingTx.fee = { ...fees };
         pendingTx.meta = { ...pendingTx.meta, reconciliation_needed: true };
-        pendingTx.safehaven_request = bookTransferPayload as unknown as Record<string, unknown>;
-        pendingTx.safehaven_response = safeHavenResponse as unknown as Record<string, unknown>;
+        pendingTx.safehaven_request = bookTransferPayload as unknown as Record<
+          string,
+          unknown
+        >;
+        pendingTx.safehaven_response = safeHavenResponse as unknown as Record<
+          string,
+          unknown
+        >;
         await pendingTx.save();
         return this.formatTxResponse(pendingTx);
       }
@@ -809,8 +913,14 @@ export class TransfersService {
       pendingTx.status = TransactionStatus.COMPLETED;
       pendingTx.balance = debitResult.balance;
       pendingTx.fee = { ...fees };
-      pendingTx.safehaven_request = bookTransferPayload as unknown as Record<string, unknown>;
-      pendingTx.safehaven_response = safeHavenResponse as unknown as Record<string, unknown>;
+      pendingTx.safehaven_request = bookTransferPayload as unknown as Record<
+        string,
+        unknown
+      >;
+      pendingTx.safehaven_response = safeHavenResponse as unknown as Record<
+        string,
+        unknown
+      >;
       await pendingTx.save();
 
       this.eventEmitter.emit(ReferralEvents.TRANSACTION_COMPLETED, {
@@ -826,7 +936,14 @@ export class TransfersService {
       await this.transactionModel.create({
         user_id: recipientId,
         amount,
-        fee: { bridgepay_fee: 0, vat: 0, safehaven_fee: 0, safehaven_vat: 0, safehaven_stamp_duty: 0, total_bridgepay: 0 },
+        fee: {
+          bridgepay_fee: 0,
+          vat: 0,
+          safehaven_fee: 0,
+          safehaven_vat: 0,
+          safehaven_stamp_duty: 0,
+          total_bridgepay: 0,
+        },
         balance: creditResult.balance,
         currency_code: 'NGN',
         description: pendingTx.description,
@@ -840,7 +957,8 @@ export class TransfersService {
           sender_name:
             `${sender.firstname ?? ''} ${sender.lastname ?? ''}`.trim() ||
             'BridgePay User',
-          amount_naira: (pendingTx.meta as Record<string, unknown>)?.amount_naira as number,
+          amount_naira: (pendingTx.meta as Record<string, unknown>)
+            ?.amount_naira as number,
           original_reference: pendingTx.reference,
         },
       });
@@ -851,8 +969,16 @@ export class TransfersService {
 
       // Step F: Sweep the BridgePay fee to the master revenue account
       if (fees.total_bridgepay > 0) {
-        this.executeFeeSweep(senderId, senderAccount.account_number, fees.total_bridgepay, pendingTx.reference)
-          .catch(err => this.logger.error(`Critical: Fee sweep failed for ref=${pendingTx.reference}: ${err instanceof Error ? err.message : String(err)}`));
+        this.executeFeeSweep(
+          senderId,
+          senderAccount.account_number,
+          fees.total_bridgepay,
+          pendingTx.reference,
+        ).catch((err) =>
+          this.logger.error(
+            `Critical: Fee sweep failed for ref=${pendingTx.reference}: ${err instanceof Error ? err.message : String(err)}`,
+          ),
+        );
       }
 
       await this.notificationService.enqueueNotification({
@@ -872,6 +998,13 @@ export class TransfersService {
         reference_id: pendingTx._id.toString(),
         reference_type: 'transaction',
       });
+
+      // Immediate balance updates for both parties
+      this.notificationService.emitBalanceUpdate(senderId, pendingTx.balance);
+      this.notificationService.emitBalanceUpdate(
+        recipientId,
+        creditResult.balance,
+      );
 
       return this.formatTxResponse(pendingTx);
     } catch (error) {
