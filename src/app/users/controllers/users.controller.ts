@@ -7,6 +7,7 @@ import {
   Patch,
   Post,
   Query,
+  Param,
   UseGuards,
   Request as NestRequest,
 } from '@nestjs/common';
@@ -109,6 +110,17 @@ export class UsersController {
   ) {
     const userId = req.user.id;
     return this.usersService.getFilteredTransactions(userId, query);
+  }
+
+  @Get('transactions/:id')
+  @ApiOperation({ summary: 'Get a single transaction by ID' })
+  @ResponseMessage('Transaction retrieved successfully')
+  async getTransaction(
+    @NestRequest() req: AuthenticatedRequest,
+    @Param('id') id: string,
+  ) {
+    const userId = req.user.id;
+    return this.usersService.getTransactionById(userId, id);
   }
 
   @Patch('username')

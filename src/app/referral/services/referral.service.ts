@@ -3,14 +3,11 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import type { PaginateModel } from 'mongoose';
-import { TransactionStatus } from '@common/schemas/status.schema';
 import { User, UserDocument } from '../../users/schemas/user.schema';
 import { WalletService } from '../../wallets/services/wallet.service';
 import {
   Transaction,
   TransactionDocument,
-  TransactionType,
-  TransactionMode,
 } from '../../transactions/schemas/transaction.schema';
 import {
   Referral,
@@ -23,14 +20,6 @@ import {
   ReferralEarningDocument,
 } from '../schemas/referral-earning.schema';
 
-const ZERO_FEE = {
-  bridgepay_fee: 0,
-  vat: 0,
-  total_bridgepay: 0,
-  safehaven_fee: 0,
-  safehaven_vat: 0,
-  safehaven_stamp_duty: 0,
-};
 
 @Injectable()
 export class ReferralService {
