@@ -5,6 +5,11 @@ import { ConfigService } from '@nestjs/config';
 import { Model } from 'mongoose';
 import * as bcrypt from 'bcrypt';
 import { ulid } from 'ulid';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import {
+  ReferralEvents,
+  ReferralTransactionCompletedPayload,
+} from '../../referral/events/referral.events';
 
 import { User, UserDocument } from '../../users/schemas/user.schema';
 import { WalletService } from '../../wallets/services/wallet.service';
@@ -47,6 +52,7 @@ export class TransfersService {
     private readonly safeHavenAuditLog: SafeHavenAuditLogService,
     private readonly tierService: TierService,
     private readonly feeService: FeeService,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
 
   // ── Step 0: Bank List ────────────────────────────────────────────────────
@@ -563,6 +569,19 @@ export class TransfersService {
         `External transfer accepted by SafeHaven (COMPLETED): ref=${pendingTx.reference}, provider_status=${safeHavenResponse.status}, bp_fee=₦${fees.total_bridgepay}`,
       );
 
+      this.eventEmitter.emit(ReferralEvents.TRANSACTION_COMPLETED, {
+        user_id: senderId,
+        transaction_id: pendingTx._id.toString(),
+        bridgepay_fee_naira: fees.total_bridgepay,
+        amount_kobo: amount,
+      } satisfies ReferralTransactionCompletedPayload);
+
+      // Step D: Sweep the BridgePay fee to the master revenue account
+      if (fees.total_bridgepay > 0) {
+        this.executeFeeSweep(senderId, senderAccount.account_number, fees.total_bridgepay, pendingTx.reference)
+          .catch(err => this.logger.error(`Critical: Fee sweep failed for ref=${pendingTx.reference}: ${err instanceof Error ? err.message : String(err)}`));
+      }
+
       await this.notificationService.enqueueNotification({
         receiver_id: senderId,
         activity_type: NotificationActivityType.TRANSFER,
@@ -598,6 +617,62 @@ export class TransfersService {
       });
 
       throw error;
+    }
+  }
+
+  /**
+   * Move the BridgePay fee from the user's virtual account to the central revenue account.
+   */
+  private async executeFeeSweep(
+    senderId: string,
+    senderAccountNumber: string,
+    feeNaira: number,
+    originalRef: string,
+  ): Promise<void> {
+    const revenueAccount = this.configService.get<string>('SAFEHAVEN_DEBIT_ACCOUNT');
+    const bankCode = this.configService.get<string>('SAFEHAVEN_BANK_CODE') || '999240';
+
+    if (!revenueAccount) {
+      throw new Error('SAFEHAVEN_DEBIT_ACCOUNT not configured');
+    }
+
+    const reference = `BPT-SWP-${originalRef}`;
+
+    try {
+      // 1. Resolve master account to get session ID
+      const enquiry = await this.safeHavenService.transfers().nameEnquiry({
+        bankCode,
+        accountNumber: revenueAccount,
+      });
+
+      // 2. Transfer from user sub-account to revenue account
+      const response = await this.safeHavenService.transfers().transfer({
+        nameEnquiryReference: enquiry.sessionId,
+        debitAccountNumber: senderAccountNumber,
+        beneficiaryAccountNumber: revenueAccount,
+        beneficiaryAccountName: enquiry.accountName,
+        beneficiaryBankCode: bankCode,
+        amount: feeNaira,
+        narration: `BridgePay Fee Sweep: ${originalRef}`,
+        paymentReference: reference,
+        saveBeneficiary: false,
+      });
+
+      this.safeHavenAuditLog.log({
+        user_id: senderId,
+        operation_type: SafeHavenOperationType.TRANSFER,
+        request_payload: { amount: feeNaira, debit: senderAccountNumber, credit: revenueAccount },
+        raw_response: response as unknown as Record<string, unknown>,
+        outcome: response.status === 'Failed' ? 'failed' : 'success',
+        reference,
+      });
+
+      if (response.status !== 'Failed') {
+        this.logger.log(`Fee sweep successful: ref=${reference}, amount=₦${feeNaira}`);
+      }
+    } catch (err) {
+      this.logger.error(`Fee sweep failed for ${originalRef}: ${err instanceof Error ? err.message : String(err)}`);
+      throw err;
     }
   }
 
@@ -738,6 +813,13 @@ export class TransfersService {
       pendingTx.safehaven_response = safeHavenResponse as unknown as Record<string, unknown>;
       await pendingTx.save();
 
+      this.eventEmitter.emit(ReferralEvents.TRANSACTION_COMPLETED, {
+        user_id: senderId,
+        transaction_id: pendingTx._id.toString(),
+        bridgepay_fee_naira: fees.total_bridgepay,
+        amount_kobo: amount,
+      } satisfies ReferralTransactionCompletedPayload);
+
       // Step E: Pre-create recipient's CREDIT transaction.
       // Reference BPT-CR-<ulid> aligns with what the credit webhook's
       // toCreditRef() derives, making the webhook arrival a no-op.
@@ -766,6 +848,12 @@ export class TransfersService {
       this.logger.log(
         `Book transfer completed: ref=${pendingTx.reference}, sender=${senderId}, amount=${amount} kobo`,
       );
+
+      // Step F: Sweep the BridgePay fee to the master revenue account
+      if (fees.total_bridgepay > 0) {
+        this.executeFeeSweep(senderId, senderAccount.account_number, fees.total_bridgepay, pendingTx.reference)
+          .catch(err => this.logger.error(`Critical: Fee sweep failed for ref=${pendingTx.reference}: ${err instanceof Error ? err.message : String(err)}`));
+      }
 
       await this.notificationService.enqueueNotification({
         receiver_id: senderId,

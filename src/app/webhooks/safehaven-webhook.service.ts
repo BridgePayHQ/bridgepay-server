@@ -4,6 +4,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { ulid } from 'ulid';
+import { CacheService } from '@common/redis/cache.service';
 import { Account, AccountDocument } from '../auth/schemas/account.schema';
 import { Wallet, WalletDocument } from '../wallets/schemas/wallet.schema';
 import {
@@ -104,6 +105,7 @@ export class SafeHavenWebhookService {
     private readonly transactionModel: Model<TransactionDocument>,
     private readonly notificationService: NotificationService,
     private readonly safeHavenAuditLog: SafeHavenAuditLogService,
+    private readonly cacheService: CacheService,
   ) {}
 
   async handleWebhook(payload: SafeHavenWebhookPayload): Promise<void> {
@@ -140,6 +142,19 @@ export class SafeHavenWebhookService {
         `SafeHaven webhook ignored (eventType=${eventType}, type=${type}, data.type=${data?.type ?? 'N/A'})`,
       );
       return;
+    }
+
+    // Replay attack prevention: use SET NX with a 24-hour TTL so that
+    // re-delivered payloads (e.g. SafeHaven retries) are silently discarded.
+    const eventId = data?.paymentReference ?? data?.sessionId ?? data?._id;
+    if (eventId) {
+      const direction = isCreditEvent ? 'credit' : 'debit';
+      const dedupKey = `webhook:sh:${direction}:${eventId}`;
+      const acquired = await this.cacheService.set(dedupKey, '1', 'EX', 86_400, 'NX');
+      if (acquired === null) {
+        this.logger.warn(`Webhook replay detected and skipped: key=${dedupKey}`);
+        return;
+      }
     }
 
     if (!data) {

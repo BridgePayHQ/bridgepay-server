@@ -1,9 +1,11 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import * as Joi from 'joi';
 import { MongooseModule } from '@nestjs/mongoose';
 import { JwtModule } from '@nestjs/jwt';
 import { EventEmitterModule } from '@nestjs/event-emitter';
-import configuration from './config/configuration';
+import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { RedisModule } from './common/redis/redis.module';
 import { MailModule } from './app/modules/mail/mail.module';
 import { AuthModule } from './app/auth/auth.module';
@@ -16,6 +18,7 @@ import { BullModule } from '@nestjs/bullmq';
 import { NotificationsModule } from './app/notifications/notifications.module';
 import { SecurityModule } from './app/security/security.module';
 import { StorageModule } from './common/storage/storage.module';
+import { ReferralModule } from './app/referral/referral.module';
 import { AppController } from './app.controller';
 
 /**
@@ -31,8 +34,31 @@ import { AppController } from './app.controller';
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
-      load: [configuration],
+      validationSchema: Joi.object({
+        NODE_ENV: Joi.string()
+          .valid('development', 'staging', 'production')
+          .required(),
+        MONGO_URL: Joi.string().uri().required(),
+        JWT_SECRET: Joi.string().min(32).required(),
+        ADMIN_SECRET: Joi.string().min(16).required(),
+        // Redis: either a connection URL or individual host/port
+        REDIS_URL: Joi.string().optional(),
+        REDIS_HOST: Joi.string().optional(),
+        REDIS_PORT: Joi.number().integer().min(1).max(65535).optional(),
+      }).or('REDIS_URL', 'REDIS_HOST'),
+      validationOptions: {
+        allowUnknown: true,
+        abortEarly: false,
+      },
     }),
+
+    // Global rate limiting — 100 requests per minute per IP by default.
+    // Sensitive endpoints override this with tighter @Throttle() decorators.
+    ThrottlerModule.forRoot([{
+      name: 'default',
+      ttl: 60_000,
+      limit: 100,
+    }]),
 
     EventEmitterModule.forRoot(),
 
@@ -75,12 +101,19 @@ import { AppController } from './app.controller';
     JwtModule.registerAsync({
       global: true,
       inject: [ConfigService],
-      useFactory: (configService: ConfigService) => ({
-        secret: configService.get<string>('JWT_SECRET'),
-        signOptions: {
-          expiresIn: configService.get<string>('JWT_EXPIRATION', '7d'),
-        },
-      }),
+      useFactory: (configService: ConfigService) => {
+        const secret = configService.get<string>('JWT_SECRET');
+        if (!secret || secret.length < 32) {
+          throw new Error('JWT_SECRET must be set and at least 32 characters long');
+        }
+        return {
+          secret,
+          signOptions: {
+            expiresIn: configService.get<string>('JWT_EXPIRATION', '7d'),
+            algorithm: 'HS256',
+          },
+        };
+      },
     }),
 
     MailModule,
@@ -100,7 +133,13 @@ import { AppController } from './app.controller';
     KYCModule,
     SecurityModule,
     StorageModule,
+
+    // ── Phase 5 ──────────────────────────────────────────────────────────────
+    ReferralModule,
   ],
   controllers: [AppController],
+  providers: [
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
+  ],
 })
 export class AppModule {}

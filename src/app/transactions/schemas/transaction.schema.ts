@@ -11,6 +11,8 @@ export enum TransactionType {
   BANK_TRANSFER = 'bank-transfer',
   BOOK_TRANSFER = 'book-transfer',
   REFUND = 'refund',
+  COMMISSION_WITHDRAWAL = 'commission-withdrawal',
+  REFERRAL_COMMISSION = 'referral-commission',
 }
 
 export enum TransactionMode {

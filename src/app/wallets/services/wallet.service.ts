@@ -69,6 +69,22 @@ export class WalletService {
     );
   }
 
+  /**
+   * Atomically increment the total_commission_earned counter (record-keeping).
+   */
+  async incrementTotalCommissionEarned(
+    userId: string,
+    amountKobo: number,
+    currencyCode = 'NGN',
+  ): Promise<WalletDocument | null> {
+    return this.walletModel.findOneAndUpdate(
+      { user_id: userId, currency_code: currencyCode },
+      { $inc: { total_commission_earned: amountKobo } },
+      { new: true },
+    );
+  }
+
+
   async deleteByUserId(userId: string): Promise<void> {
     await this.walletModel.deleteOne({ user_id: userId });
   }

@@ -8,6 +8,7 @@ import {
   UseGuards,
   Request as NestRequest,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { ResponseMessage, HateoasLinks } from '@common/decorators';
@@ -39,6 +40,7 @@ export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   @Post('login/check')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Login Step 1 — Check Identity',
@@ -57,6 +59,7 @@ export class AuthController {
   }
 
   @Post('login/authenticate')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Login Step 2 — Authenticate',
@@ -80,6 +83,7 @@ export class AuthController {
   }
 
   @Post('login/otp-verify')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Login Step 3 — Verify OTP',
@@ -100,6 +104,7 @@ export class AuthController {
   }
 
   @Post('password/forgot')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Initiate password reset' })
   @HateoasLinks((_, req) => ({
@@ -116,6 +121,7 @@ export class AuthController {
   }
 
   @Post('password/reset')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Reset password with OTP' })
   @HateoasLinks((_, req) => ({

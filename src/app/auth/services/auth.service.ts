@@ -104,6 +104,18 @@ export class AuthService {
     }
 
     if (!user.login_otp || user.login_otp !== otp) {
+      const attempts = (user.login_otp_attempts ?? 0) + 1;
+      if (attempts >= 5) {
+        await this.userModel.updateOne(
+          { _id: user._id },
+          { $unset: { login_otp: 1, login_otp_expires_at: 1 }, $set: { login_otp_attempts: 0 } },
+        );
+        throw new AuthException(
+          'Too many incorrect OTP attempts. Please request a new code.',
+          ErrorCodes.OTP_ATTEMPTS_EXCEEDED,
+        );
+      }
+      await this.userModel.updateOne({ _id: user._id }, { $set: { login_otp_attempts: attempts } });
       throw new AuthException('Incorrect OTP.', ErrorCodes.INVALID_CREDENTIALS);
     }
 
@@ -115,7 +127,7 @@ export class AuthService {
     const isNewIp = !!(ipAddress && !user.ip_addresses?.includes(ipAddress));
     const updateOps: UpdateQuery<UserDocument> = {
       $unset: { login_otp: 1, login_otp_expires_at: 1 },
-      $set: { last_login: new Date() },
+      $set: { last_login: new Date(), login_otp_attempts: 0 },
     };
 
     if (isNewIp) {
@@ -253,7 +265,7 @@ export class AuthService {
 
     const selections: string[] = [];
     if (includePassword) selections.push('+password');
-    if (includeOtp) selections.push('+login_otp', '+login_otp_expires_at');
+    if (includeOtp) selections.push('+login_otp', '+login_otp_expires_at', '+login_otp_attempts');
 
     if (selections.length > 0) {
       dbQuery.select(selections.join(' '));
@@ -304,13 +316,25 @@ export class AuthService {
   ): Promise<void> {
     const user = await this.userModel
       .findOne({ email: email.toLowerCase() })
-      .select('+security_otp +security_otp_expires_at');
+      .select('+security_otp +security_otp_expires_at +security_otp_attempts');
 
     if (!user) {
       throw new NotFoundException('User not found');
     }
 
     if (!user.security_otp || user.security_otp !== otp) {
+      const attempts = (user.security_otp_attempts ?? 0) + 1;
+      if (attempts >= 5) {
+        await this.userModel.updateOne(
+          { _id: user._id },
+          { $unset: { security_otp: 1, security_otp_expires_at: 1 }, $set: { security_otp_attempts: 0 } },
+        );
+        throw new AuthException(
+          'Too many incorrect OTP attempts. Please request a new code.',
+          ErrorCodes.OTP_ATTEMPTS_EXCEEDED,
+        );
+      }
+      await this.userModel.updateOne({ _id: user._id }, { $set: { security_otp_attempts: attempts } });
       throw new AuthException('Incorrect OTP.', ErrorCodes.INVALID_CREDENTIALS);
     }
 
@@ -325,6 +349,7 @@ export class AuthService {
       {
         password: hashedPassword,
         $unset: { security_otp: 1, security_otp_expires_at: 1 },
+        $set: { security_otp_attempts: 0 },
       },
     );
 

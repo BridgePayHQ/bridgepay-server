@@ -156,11 +156,17 @@ export class User {
   @Prop({ select: false })
   login_otp_expires_at?: Date;
 
+  @Prop({ select: false, default: 0 })
+  login_otp_attempts?: number;
+
   @Prop({ select: false })
   security_otp?: string;
 
   @Prop({ select: false })
   security_otp_expires_at?: Date;
+
+  @Prop({ select: false, default: 0 })
+  security_otp_attempts?: number;
 
   @Prop()
   last_login?: Date;
@@ -194,6 +200,18 @@ export class User {
   /** List of trusted/successful login IP addresses. */
   @Prop({ type: [String], default: [] })
   ip_addresses: string[];
+
+  /** Unique shareable referral code assigned at registration (e.g. bp3x9k). */
+  @Prop({ required: false, unique: true, sparse: true, index: true })
+  referral_code?: string;
+
+  /** _id of the user whose referral code was used during signup. */
+  @Prop({ required: false, nullable: true, default: null })
+  referred_by_id?: string;
+
+  /** The referral code string that was entered during signup. */
+  @Prop({ required: false, nullable: true, default: null })
+  referred_by_code?: string;
 
   @Prop({
     type: {

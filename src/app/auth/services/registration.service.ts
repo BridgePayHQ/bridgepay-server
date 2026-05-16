@@ -1,10 +1,16 @@
+import { randomBytes } from 'crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import * as bcrypt from 'bcrypt';
 import { ulid } from 'ulid';
+import {
+  ReferralEvents,
+  ReferralCodeAppliedPayload,
+} from '../../referral/events/referral.events';
 import { AuthException } from '@common/exceptions/auth.exception';
 import { ValidationException } from '@common/exceptions/validation.exception';
 import { ProviderException } from '@common/exceptions/provider.exception';
@@ -52,6 +58,7 @@ export class RegistrationService {
     private readonly notificationService: NotificationService,
     private readonly sessionService: SessionService,
     private readonly safeHavenAuditLog: SafeHavenAuditLogService,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
 
   // ─── Step 1: Initiate email verification ──────────────────────────────────
@@ -483,6 +490,19 @@ export class RegistrationService {
 
     const userId = user._id.toString();
 
+    // ── Referral code + attribution ───────────────────────────────────────
+    // Generate the user's own shareable code immediately (synchronous update).
+    // Attribution to the referrer is handled async by the ReferralListener.
+    const referralCode = this.generateReferralCode();
+    await this.userModel.updateOne({ _id: userId }, { referral_code: referralCode });
+
+    if (session.referral_code) {
+      this.eventEmitter.emit(ReferralEvents.CODE_APPLIED, {
+        new_user_id: userId,
+        referral_code: session.referral_code,
+      } satisfies ReferralCodeAppliedPayload);
+    }
+
     // ── Wallet ────────────────────────────────────────────────────────────
     const wallet = await this.walletService.createWallet(userId);
 
@@ -772,6 +792,14 @@ export class RegistrationService {
 
     this.logger.log(`SafeHaven sub-account created for user ${userId}`);
     return account;
+  }
+
+  private generateReferralCode(): string {
+    const bytes = randomBytes(4);
+    const chars = Array.from(bytes)
+      .map((b) => (b % 36).toString(36))
+      .join('');
+    return 'bp' + chars;
   }
 
   private isBvnBypassEnabled(): boolean {

@@ -1,6 +1,8 @@
-import { IsOptional, IsInt, Min, Max, IsString } from 'class-validator';
+import { IsOptional, IsInt, Min, Max, IsIn } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+
+export const ALLOWED_SORT_FIELDS = ['created_at', 'updated_at', 'amount', 'status', 'type'] as const;
 
 /**
  * Shared pagination DTO.
@@ -38,8 +40,8 @@ export class PaginationDto {
   @Max(100)
   limit?: number = 10;
 
-  @ApiPropertyOptional({ default: 'created_at', description: 'Sort field' })
+  @ApiPropertyOptional({ default: 'created_at', description: 'Sort field', enum: ALLOWED_SORT_FIELDS })
   @IsOptional()
-  @IsString()
+  @IsIn(ALLOWED_SORT_FIELDS)
   sort?: string = 'created_at';
 }
