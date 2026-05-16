@@ -10,6 +10,7 @@ import { Request } from 'express';
 import { IS_PUBLIC_KEY } from '../../../common/decorators';
 
 import { UserRole } from '../../../common/enums/roles.enum';
+import { UserStatus } from '../../../common/enums/status.enum';
 import { SessionService } from '../../security/services/session.service';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
@@ -70,8 +71,8 @@ export class JwtAuthGuard implements CanActivate {
       }
 
       // Check if user is deactivated
-      const user = await this.userModel.findById(payload.sub).select('is_deactivated');
-      if (user?.is_deactivated) {
+      const user = await this.userModel.findById(payload.sub).select('is_deactivated status');
+      if (user?.is_deactivated || user?.status === UserStatus.DEACTIVATED) {
         throw new UnauthorizedException('Your account has been deactivated. Please contact support for assistance.');
       }
 

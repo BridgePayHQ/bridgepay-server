@@ -7,6 +7,7 @@ import {
 import * as bcrypt from 'bcrypt';
 import { AuthException } from '@common/exceptions/auth.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
+import { UserStatus } from '@common/enums/status.enum';
 import { OtpService } from '../../auth/services/otp.service';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, FilterQuery, isValidObjectId } from 'mongoose';
@@ -504,6 +505,7 @@ export class UsersService {
       address: address ? address.toObject() : null,
       gender: user.gender || null,
       employment_status: user.employment_status || null,
+      status: user.status,
       tier: user.tier,
       is_verified: user.is_verified,
       created_at: user.created_at,
@@ -559,6 +561,7 @@ export class UsersService {
       { _id: userId },
       {
         is_deactivated: true,
+        status: UserStatus.DEACTIVATED,
         deactivated_at: new Date(),
       },
     );

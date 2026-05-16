@@ -16,6 +16,7 @@ import { ValidationException } from '@common/exceptions/validation.exception';
 import { ProviderException } from '@common/exceptions/provider.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { UserRole } from '@common/enums/roles.enum';
+import { UserStatus } from '@common/enums/status.enum';
 import { SafeHavenService } from '../../../common/http/safehaven/safehaven.service';
 import { SubAccountResponse } from '../../../common/http/safehaven/resources/accounts/accounts.resource';
 import { OtpService } from './otp.service';
@@ -74,7 +75,7 @@ export class RegistrationService {
   ): Promise<void> {
     const existingUser = await this.userModel.findOne({ email });
     if (existingUser) {
-      if (existingUser.is_deactivated) {
+      if (existingUser.is_deactivated || existingUser.status === UserStatus.DEACTIVATED) {
         throw new AuthException(
           'Your account has been deactivated. Please contact support for assistance.',
           ErrorCodes.ACCOUNT_DISABLED,
