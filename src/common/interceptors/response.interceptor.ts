@@ -163,21 +163,29 @@ export class ResponseInterceptor<T>
         // Instead, we'll keep data as an array and include links at the top level of the response.
         const isArray = Array.isArray(data);
         
-        let finalData = data;
+        let finalData: any = data;
         let topLevelLinks: HateoasLinksMap | undefined;
 
         if (links && data !== null && data !== undefined) {
           if (isArray) {
             topLevelLinks = links;
-          } else if (typeof data === 'object') {
-            finalData = { ...data, _links: links };
+          } else if (typeof data === 'object' && data !== null) {
+            // If it's a Mongoose document, we MUST convert to a plain object
+            // before spreading, otherwise we lose all schema-defined fields.
+            const plainData =
+              'toObject' in data &&
+              typeof (data as { toObject: unknown }).toObject === 'function'
+                ? (data as { toObject: () => Record<string, unknown> }).toObject()
+                : data;
+
+            finalData = { ...(plainData as Record<string, unknown>), _links: links };
           }
         }
 
         return {
           status: 'success',
           message,
-          data: finalData,
+          data: finalData as T,
           ...(topLevelLinks ? { _links: topLevelLinks } : {}),
         } as unknown as ApiResponse<T>;
       }),
