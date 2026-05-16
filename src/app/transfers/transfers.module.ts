@@ -16,6 +16,8 @@ import { NotificationsModule } from '../notifications/notifications.module';
 import { AuditModule } from '../audit/audit.module';
 import { KYCModule } from '../master/kyc/kyc.module';
 
+import { TransactionCleanupService } from './services/transaction-cleanup.service';
+
 @Module({
   imports: [
     MongooseModule.forFeature([
@@ -31,7 +33,7 @@ import { KYCModule } from '../master/kyc/kyc.module';
     KYCModule,
   ],
   controllers: [TransfersController],
-  providers: [TransfersService, FeeService],
+  providers: [TransfersService, FeeService, TransactionCleanupService],
   exports: [TransfersService],
 })
 export class TransfersModule {}
