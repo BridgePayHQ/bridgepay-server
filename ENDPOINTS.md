@@ -1037,7 +1037,7 @@ Returns a paginated list of individual commission credits.
     "status": "success",
     "message": "Earnings retrieved successfully",
     "data": {
-      "data": [
+      "earnings": [
         {
           "transaction_id": "...",
           "commission_naira": 0.50,
@@ -1047,10 +1047,23 @@ Returns a paginated list of individual commission credits.
           "created_at": "2026-05-01T10:00:00Z"
         }
       ],
-      "total": 12,
-      "page": 1,
-      "limit": 20,
-      "total_pages": 1
+      "meta": {
+        "totalDocs": 12,
+        "limit": 20,
+        "totalPages": 1,
+        "page": 1,
+        "pagingCounter": 1,
+        "hasPrevPage": false,
+        "hasNextPage": false,
+        "prevPage": null,
+        "nextPage": null
+      },
+      "_links": {
+        "self": {
+          "href": "https://api.bridgepay.com.ng/api/v1/referral/earnings",
+          "method": "GET"
+        }
+      }
     }
   }
   ```
