@@ -112,6 +112,16 @@ export class UsersController {
     return this.usersService.getFilteredTransactions(userId, query);
   }
 
+  @Get('transactions/metrics')
+  @ApiOperation({ summary: 'Get transaction metrics (inflow/outflow)' })
+  async getTransactionMetrics(
+    @NestRequest() req: AuthenticatedRequest,
+    @Query() query: TransactionFiltersDto,
+  ) {
+    const userId = req.user.id;
+    return this.usersService.getTransactionsMetrics(userId, query);
+  }
+
   @Get('transactions/:id')
   @ApiOperation({ summary: 'Get a single transaction by ID' })
   @ResponseMessage('Transaction retrieved successfully')
