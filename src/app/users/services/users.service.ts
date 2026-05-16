@@ -227,6 +227,23 @@ export class UsersService {
   }
 
   /**
+   * Fetches a single transaction by ID.
+   * Ensures the transaction belongs to the requesting user.
+   */
+  async getTransactionById(userId: string, transactionId: string): Promise<TransactionDocument> {
+    const transaction = await this.transactionModel.findOne({
+      _id: transactionId,
+      user_id: userId,
+    });
+
+    if (!transaction) {
+      throw new NotFoundException('Transaction not found');
+    }
+
+    return transaction;
+  }
+
+  /**
    * Updates the user's username.
    */
   async setUsername(userId: string, username: string): Promise<UserDocument> {

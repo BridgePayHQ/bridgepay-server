@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsNumber, IsPositive, Min } from 'class-validator';
+import { IsNumber, Min } from 'class-validator';
 
 export class GetEarningsQueryDto {
   @ApiProperty({ required: false, default: 1, minimum: 1 })
