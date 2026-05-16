@@ -22,8 +22,9 @@ export enum EmploymentStatus {
   EMPLOYED = 'EMPLOYED',
   SELF_EMPLOYED = 'SELF_EMPLOYED',
   UNEMPLOYED = 'UNEMPLOYED',
-  UNKNOWN = 'UNKNOWN',
+  STUDENT = 'STUDENT',
   RETIRED = 'RETIRED',
+  UNKNOWN = 'UNKNOWN',
 }
 
 export enum AccountType {
