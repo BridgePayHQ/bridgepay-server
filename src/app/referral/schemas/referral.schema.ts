@@ -47,15 +47,15 @@ export class Referral {
   status: ReferralStatus;
 
   /** Set when the referee completes their first transaction. */
-  @Prop({ required: false, nullable: true, default: null })
+  @Prop({ type: Date, required: false, nullable: true, default: null })
   activated_at: Date | null;
 
   /** activated_at + 12 months — rate steps down after this. */
-  @Prop({ required: false, nullable: true, default: null })
+  @Prop({ type: Date, required: false, nullable: true, default: null })
   step_down_at: Date | null;
 
   /** activated_at + 24 months — commissions stop after this. */
-  @Prop({ required: false, nullable: true, default: null })
+  @Prop({ type: Date, required: false, nullable: true, default: null })
   expires_at: Date | null;
 
   /** Running total of all commissions credited to the referrer (in kobo). */
