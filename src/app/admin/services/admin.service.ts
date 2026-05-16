@@ -1,3 +1,4 @@
+import { timingSafeEqual, randomBytes, createHash } from 'crypto';
 import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, UpdateQuery } from 'mongoose';
@@ -26,7 +27,13 @@ export class AdminService {
 
   async coldInviteAdmin(dto: ColdInviteAdminDto) {
     const adminSecret = this.configService.get<string>('ADMIN_SECRET');
-    if (dto.secret !== adminSecret) {
+    if (!adminSecret) {
+      throw new UnauthorizedException('Admin bootstrapping is not configured');
+    }
+    // Hash both values to equal length before comparing to prevent timing attacks
+    const expected = createHash('sha256').update(adminSecret).digest();
+    const received = createHash('sha256').update(dto.secret).digest();
+    if (!timingSafeEqual(expected, received)) {
       throw new UnauthorizedException('Invalid admin secret');
     }
 
@@ -48,7 +55,7 @@ export class AdminService {
       );
     }
 
-    const tempPassword = Math.random().toString(36).slice(-10);
+    const tempPassword = randomBytes(16).toString('base64url').slice(0, 20);
     const hashedPassword = await bcrypt.hash(tempPassword, 10);
 
     const admin = await this.adminModel.create({
@@ -149,6 +156,18 @@ export class AdminService {
     }
 
     if (!admin.login_otp || admin.login_otp !== otp) {
+      const attempts = (admin.login_otp_attempts ?? 0) + 1;
+      if (attempts >= 5) {
+        await this.adminModel.updateOne(
+          { _id: admin._id },
+          { $unset: { login_otp: 1, login_otp_expires_at: 1 }, $set: { login_otp_attempts: 0 } },
+        );
+        throw new AuthException(
+          'Too many incorrect OTP attempts. Please request a new code.',
+          ErrorCodes.OTP_ATTEMPTS_EXCEEDED,
+        );
+      }
+      await this.adminModel.updateOne({ _id: admin._id }, { $set: { login_otp_attempts: attempts } });
       throw new AuthException('Incorrect OTP.', ErrorCodes.INVALID_CREDENTIALS);
     }
 
@@ -158,11 +177,11 @@ export class AdminService {
 
     const updateData: UpdateQuery<AdminDocument> = {
       $unset: { login_otp: 1, login_otp_expires_at: 1 },
-      last_login: new Date(),
+      $set: { last_login: new Date(), login_otp_attempts: 0 },
     };
 
     if (admin.status === UserStatus.INVITED) {
-      updateData.status = UserStatus.ACTIVE;
+      (updateData.$set as Record<string, unknown>).status = UserStatus.ACTIVE;
     }
 
     await this.adminModel.updateOne({ _id: admin._id }, updateData);
@@ -201,7 +220,7 @@ export class AdminService {
     const dbQuery = this.adminModel.findOne(query);
     const selections: string[] = [];
     if (includePassword) selections.push('+password');
-    if (includeOtp) selections.push('+login_otp', '+login_otp_expires_at');
+    if (includeOtp) selections.push('+login_otp', '+login_otp_expires_at', '+login_otp_attempts');
 
     if (selections.length > 0) dbQuery.select(selections.join(' '));
     return dbQuery.exec();

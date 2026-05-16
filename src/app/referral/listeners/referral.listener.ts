@@ -1,0 +1,105 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { OnEvent } from '@nestjs/event-emitter';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
+import {
+  Referral,
+  ReferralDocument,
+  ReferralStatus,
+} from '../schemas/referral.schema';
+import { CommissionService } from '../services/commission.service';
+import type {
+  ReferralCodeAppliedPayload,
+  ReferralTransactionCompletedPayload,
+} from '../events/referral.events';
+import { ReferralEvents } from '../events/referral.events';
+import { ReferralService } from '../services/referral.service';
+
+@Injectable()
+export class ReferralListener {
+  private readonly logger = new Logger(ReferralListener.name);
+
+  constructor(
+    @InjectModel(Referral.name)
+    private readonly referralModel: Model<ReferralDocument>,
+    private readonly referralService: ReferralService,
+    private readonly commissionService: CommissionService,
+  ) {}
+
+  @OnEvent(ReferralEvents.CODE_APPLIED, { async: true })
+  async handleCodeApplied(payload: ReferralCodeAppliedPayload): Promise<void> {
+    try {
+      await this.referralService.setupReferral(
+        payload.new_user_id,
+        payload.referral_code,
+      );
+    } catch (err) {
+      this.logger.error(
+        `Failed to set up referral for user ${payload.new_user_id}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  @OnEvent(ReferralEvents.TRANSACTION_COMPLETED, { async: true })
+  async handleTransactionCompleted(
+    payload: ReferralTransactionCompletedPayload,
+  ): Promise<void> {
+    try {
+      const referral = await this.referralModel.findOne({
+        referee_id: payload.user_id,
+      });
+
+      if (!referral) return;
+      if (referral.status === ReferralStatus.EXPIRED) return;
+
+      const now = new Date();
+
+      // Activate on first transaction
+      if (referral.status === ReferralStatus.PENDING) {
+        const stepDownAt = new Date(now);
+        stepDownAt.setMonth(stepDownAt.getMonth() + 12);
+
+        const expiresAt = new Date(now);
+        expiresAt.setMonth(expiresAt.getMonth() + 24);
+
+        referral.status = ReferralStatus.ACTIVE;
+        referral.activated_at = now;
+        referral.step_down_at = stepDownAt;
+        referral.expires_at = expiresAt;
+        await referral.save();
+
+        this.logger.log(
+          `Referral activated: referrer=${referral.referrer_id}, referee=${referral.referee_id}`,
+        );
+      }
+
+      // Transition to stepped_down if past the 12-month mark
+      if (
+        referral.status === ReferralStatus.ACTIVE &&
+        referral.step_down_at != null &&
+        now >= referral.step_down_at
+      ) {
+        referral.status = ReferralStatus.STEPPED_DOWN;
+        await referral.save();
+      }
+
+      // Check expiry
+      if (referral.expires_at != null && now >= referral.expires_at) {
+        referral.status = ReferralStatus.EXPIRED;
+        await referral.save();
+        return;
+      }
+
+      await this.commissionService.processTransactionCommission(
+        referral,
+        payload.transaction_id,
+        payload.bridgepay_fee_naira,
+        payload.amount_kobo,
+      );
+    } catch (err) {
+      this.logger.error(
+        `Error processing referral commission for tx ${payload.transaction_id}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+}

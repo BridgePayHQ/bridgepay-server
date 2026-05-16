@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsEmail, IsString, MinLength, IsNotEmpty } from 'class-validator';
+import { IsString, MinLength, IsNotEmpty, Length, Matches } from 'class-validator';
 
 /**
  * Step 1: Identity Check
@@ -41,18 +41,7 @@ export class LoginOtpVerifyDto {
 
   @ApiProperty({ example: '123456' })
   @IsString()
-  @IsNotEmpty()
+  @Length(6, 6)
+  @Matches(/^\d{6}$/, { message: 'otp must be a 6-digit number' })
   otp: string;
-}
-
-/** @deprecated Use LoginAuthenticateDto instead */
-export class LoginDto {
-  @ApiProperty({ example: 'user@example.com' })
-  @IsEmail()
-  email: string;
-
-  @ApiProperty({ example: 'MyS3cureP@ss' })
-  @IsString()
-  @MinLength(1)
-  password: string;
 }

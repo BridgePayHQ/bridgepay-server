@@ -6,6 +6,7 @@ import {
   HttpStatus,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { AdminService } from '../services/admin.service';
 import { ColdInviteAdminDto, InviteAdminDto } from '../dtos/admin.dto';
@@ -25,6 +26,7 @@ export class AdminController {
   constructor(private readonly adminService: AdminService) {}
 
   @Post('invite/cold')
+  @Throttle({ default: { limit: 3, ttl: 60_000 } })
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({
     summary: 'Cold invite an admin',
@@ -37,7 +39,7 @@ export class AdminController {
 
   @Post('invite')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)
+  @Roles(UserRole.SUPER_ADMIN)
   @ApiBearerAuth()
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({
@@ -50,6 +52,7 @@ export class AdminController {
   }
 
   @Post('auth/login/check')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Admin Login Step 1 — Identity Check',
@@ -61,6 +64,7 @@ export class AdminController {
   }
 
   @Post('auth/login/authenticate')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Admin Login Step 2 — Password Authentication',
@@ -73,6 +77,7 @@ export class AdminController {
   }
 
   @Post('auth/login/otp-verify')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Admin Login Step 3 — Final Verification',

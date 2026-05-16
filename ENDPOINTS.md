@@ -992,3 +992,89 @@ Update an existing KYC tier by its level number.
   ```json
   { "status": "success", "message": "Tier updated successfully", "data": { ... } }
   ```
+
+---
+
+## 🟡 Referral & Commission
+
+### Referral — Get Dashboard
+
+Returns the user's referral code, stats, and current commission balance.
+
+- **URL**: `/api/v1/referral/dashboard`
+- **Method**: `GET`
+- **Auth Required**: Yes (JWT)
+- **Success Response**:
+  ```json
+  {
+    "status": "success",
+    "message": "Referral dashboard retrieved successfully",
+    "data": {
+      "referral_code": "bp3x9k",
+      "total_referrals": 5,
+      "active_transactors": 3,
+      "total_commissions_earned_naira": 125.50,
+      "commission_balance_naira": 45.00,
+      "_links": {
+        "earnings": { "href": "/api/v1/referral/earnings", "method": "GET" },
+        "withdraw": { "href": "/api/v1/referral/withdraw", "method": "POST" }
+      }
+    }
+  }
+  ```
+
+### Referral — Get Earnings History
+
+Returns a paginated list of individual commission credits.
+
+- **URL**: `/api/v1/referral/earnings`
+- **Method**: `GET`
+- **Auth Required**: Yes (JWT)
+- **Query Params**: `page` (default: 1), `limit` (default: 20)
+- **Success Response**:
+  ```json
+  {
+    "status": "success",
+    "message": "Earnings retrieved successfully",
+    "data": {
+      "data": [
+        {
+          "transaction_id": "...",
+          "commission_naira": 0.50,
+          "bridgepay_fee_naira": 5.00,
+          "rate": 0.10,
+          "period": "hot",
+          "created_at": "2026-05-01T10:00:00Z"
+        }
+      ],
+      "total": 12,
+      "page": 1,
+      "limit": 20,
+      "total_pages": 1
+    }
+  }
+  ```
+
+### Referral — Withdraw Commission
+
+Moves commission balance into the user's main wallet. Creates a `commission-withdrawal` transaction record.
+
+- **URL**: `/api/v1/referral/withdraw`
+- **Method**: `POST`
+- **Auth Required**: Yes (JWT)
+- **Request Body**:
+  ```json
+  { "amount": 50 }
+  ```
+- **Success Response**:
+  ```json
+  {
+    "status": "success",
+    "message": "Commission withdrawn successfully",
+    "data": {
+      "commission_balance_naira": 0,
+      "wallet_balance_naira": 1050.00,
+      "reference": "BPT-CW-01J..."
+    }
+  }
+  ```

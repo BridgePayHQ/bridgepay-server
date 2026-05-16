@@ -23,6 +23,14 @@ export class Wallet {
   @Prop({ required: true, default: 0 })
   balance: number;
 
+  /** Accumulated referral commissions (kobo). Withdrawn separately to main balance. */
+  @Prop({ required: true, default: 0 })
+  commission_balance: number;
+
+  /** Total lifetime commission earned (kobo) — for record-keeping. */
+  @Prop({ required: true, default: 0 })
+  total_commission_earned: number;
+
   /** SafeHaven account_id linked to this wallet (if provisioned). */
   @Prop({ required: false, nullable: true, default: null })
   account_id?: string;

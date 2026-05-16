@@ -8,6 +8,7 @@ import {
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { getUserIpAddress } from '@common/utils/request.util';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ResponseMessage, HateoasLinks } from '@common/decorators';
@@ -50,6 +51,7 @@ export class RegistrationController {
   // ─── Step 1 ────────────────────────────────────────────────────────────────
 
   @Post()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Step 1 — Initiate registration',
@@ -78,6 +80,7 @@ export class RegistrationController {
   // ─── Step 2 ────────────────────────────────────────────────────────────────
 
   @Post('verify-email')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Step 2 — Verify email OTP',

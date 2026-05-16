@@ -31,16 +31,22 @@ async function bootstrap() {
     exclude: ['/', 'docs'],
   });
 
-  // Body parser — 15MB limit for KYC document uploads
-  app.use(bodyParser.json({ limit: '15mb' }));
-  app.use(bodyParser.urlencoded({ limit: '15mb', extended: true }));
+  // File uploads use multipart/form-data (multer) and enforce their own per-route
+  // limits. This JSON limit covers all non-file API bodies — 500 KB is generous
+  // for any legitimate JSON payload in this API.
+  app.use(bodyParser.json({ limit: '500kb' }));
+  app.use(bodyParser.urlencoded({ limit: '500kb', extended: true }));
 
   // CORS
-  const rawOrigins = process.env.CORS_ORIGIN || '*';
+  const rawOrigins = process.env.CORS_ORIGIN || '';
   const allowedOrigins = rawOrigins
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
+
+  if (!isProd && allowedOrigins.length === 0) {
+    mainLogger.warn('CORS_ORIGIN is not set — all cross-origin requests will be blocked in non-development mode');
+  }
 
   if (process.env.NODE_ENV === 'development') {
     mainLogger.warn(
@@ -68,9 +74,6 @@ async function bootstrap() {
         callback: (err: Error | null, allow?: boolean) => void,
       ) => {
         if (!origin) { callback(null, true); return; }
-        if (allowedOrigins.length === 1 && allowedOrigins[0] === '*') {
-          callback(null, true); return;
-        }
         if (allowedOrigins.includes(origin)) {
           callback(null, true); return;
         }
@@ -93,14 +96,39 @@ async function bootstrap() {
   }
 
   // Security & middleware
-  app.use(helmet());
+  app.use(
+    helmet({
+      hsts: {
+        maxAge: 31_536_000,
+        includeSubDomains: true,
+        preload: true,
+      },
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'"],
+          styleSrc: ["'self'"],
+          imgSrc: ["'self'", 'data:'],
+          objectSrc: ["'none'"],
+          frameAncestors: ["'none'"],
+          upgradeInsecureRequests: [],
+        },
+      },
+      crossOriginEmbedderPolicy: true,
+      crossOriginOpenerPolicy: { policy: 'same-origin' },
+      crossOriginResourcePolicy: { policy: 'same-origin' },
+      referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+      permittedCrossDomainPolicies: { permittedPolicies: 'none' },
+    }),
+  );
   app.use(cookieParser());
   app.use(compression());
 
   // API versioning
+  const defaultVersion = configService.get<string>('DEFAULT_API_VERSION') || '1';
   app.enableVersioning({
     type: VersioningType.URI,
-    defaultVersion: '1',
+    defaultVersion: defaultVersion.replace(/^v/, ''),
   });
 
   // Global pipes, filters, interceptors

@@ -1,3 +1,4 @@
+import { randomInt } from 'crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { MailService } from '../../modules/mail/mail.service';
@@ -17,12 +18,13 @@ export class OtpService {
     private readonly configService: ConfigService,
   ) {}
 
-  /** Generate a cryptographically sufficient 6-digit numeric OTP. */
+  /** Generate a 6-digit OTP. Returns a fixed value in dev/staging for easy testing. */
   generate(): string {
-    if (this.configService.get<string>('NODE_ENV') === 'development') {
+    const env = this.configService.get<string>('NODE_ENV');
+    if (env === 'development' || env === 'staging') {
       return '123456';
     }
-    return Math.floor(100_000 + Math.random() * 900_000).toString();
+    return randomInt(100_000, 1_000_000).toString();
   }
 
   /** Returns the timestamp at which a newly generated OTP expires. */
@@ -44,10 +46,9 @@ export class OtpService {
     otp: string,
     metadata?: { isNewIp?: boolean; ipAddress?: string },
   ): Promise<void> {
-    if (this.configService.get<string>('NODE_ENV') === 'development') {
-      this.logger.log(
-        `[DEV MODE] Skipping email verification for ${email}. OTP is ${otp}`,
-      );
+    const env = this.configService.get<string>('NODE_ENV');
+    if (env === 'development' || env === 'staging') {
+      this.logger.log(`[${env?.toUpperCase()}] Skipping email send for ${email}`);
       return;
     }
 
