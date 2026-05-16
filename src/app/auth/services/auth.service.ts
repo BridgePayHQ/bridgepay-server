@@ -9,6 +9,7 @@ import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import { AuthException } from '@common/exceptions/auth.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
+import { UserStatus } from '@common/enums/status.enum';
 import { User, UserDocument } from '../../users/schemas/user.schema';
 import { OtpService } from './otp.service';
 import { NotificationService } from '../../notifications/notification.service';
@@ -42,6 +43,13 @@ export class AuthService {
         ErrorCodes.RESOURCE_NOT_FOUND,
       );
     }
+
+    if (user.is_deactivated || user.status === UserStatus.DEACTIVATED) {
+      throw new AuthException(
+        'Your account has been deactivated. Please contact support for assistance.',
+        ErrorCodes.ACCOUNT_DISABLED,
+      );
+    }
     return { exists: true };
   }
 
@@ -55,6 +63,13 @@ export class AuthService {
       throw new AuthException(
         'Invalid identity or password.',
         ErrorCodes.INVALID_CREDENTIALS,
+      );
+    }
+
+    if (user.is_deactivated || user.status === UserStatus.DEACTIVATED) {
+      throw new AuthException(
+        'Your account has been deactivated. Please contact support for assistance.',
+        ErrorCodes.ACCOUNT_DISABLED,
       );
     }
 
@@ -100,6 +115,13 @@ export class AuthService {
       throw new AuthException(
         'Invalid request.',
         ErrorCodes.INVALID_CREDENTIALS,
+      );
+    }
+
+    if (user.is_deactivated || user.status === UserStatus.DEACTIVATED) {
+      throw new AuthException(
+        'Your account has been deactivated. Please contact support for assistance.',
+        ErrorCodes.ACCOUNT_DISABLED,
       );
     }
 

@@ -10,7 +10,11 @@ import { Request } from 'express';
 import { IS_PUBLIC_KEY } from '../../../common/decorators';
 
 import { UserRole } from '../../../common/enums/roles.enum';
+import { UserStatus } from '../../../common/enums/status.enum';
 import { SessionService } from '../../security/services/session.service';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
+import { User, UserDocument } from '../../users/schemas/user.schema';
 
 interface JwtPayload {
   sub: string;
@@ -36,6 +40,7 @@ export class JwtAuthGuard implements CanActivate {
     private jwtService: JwtService,
     private reflector: Reflector,
     private sessionService: SessionService,
+    @InjectModel(User.name) private userModel: Model<UserDocument>,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -63,6 +68,12 @@ export class JwtAuthGuard implements CanActivate {
         }
         // Update last active (fire and forget)
         this.sessionService.updateLastActive(payload.sid).catch(() => {});
+      }
+
+      // Check if user is deactivated
+      const user = await this.userModel.findById(payload.sub).select('is_deactivated status');
+      if (user?.is_deactivated || user?.status === UserStatus.DEACTIVATED) {
+        throw new UnauthorizedException('Your account has been deactivated. Please contact support for assistance.');
       }
 
       // We assign the payload to the request object here

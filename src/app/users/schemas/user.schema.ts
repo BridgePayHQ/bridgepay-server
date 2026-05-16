@@ -150,6 +150,12 @@ export class User {
   @Prop({ default: false })
   is_email_verified: boolean;
 
+  @Prop({ default: false })
+  is_deactivated: boolean;
+
+  @Prop({ required: false, nullable: true, default: null })
+  deactivated_at?: Date;
+
   @Prop({ select: false })
   login_otp?: string;
 

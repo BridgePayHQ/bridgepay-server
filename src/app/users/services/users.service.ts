@@ -7,6 +7,7 @@ import {
 import * as bcrypt from 'bcrypt';
 import { AuthException } from '@common/exceptions/auth.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
+import { UserStatus } from '@common/enums/status.enum';
 import { OtpService } from '../../auth/services/otp.service';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, FilterQuery, isValidObjectId } from 'mongoose';
@@ -504,6 +505,7 @@ export class UsersService {
       address: address ? address.toObject() : null,
       gender: user.gender || null,
       employment_status: user.employment_status || null,
+      status: user.status,
       tier: user.tier,
       is_verified: user.is_verified,
       created_at: user.created_at,
@@ -549,5 +551,32 @@ export class UsersService {
     if (!user) throw new NotFoundException('User not found');
 
     return user.notification_preferences;
+  }
+
+  /**
+   * Deactivates the user's account (soft delete).
+   */
+  async deactivateAccount(userId: string): Promise<void> {
+    const result = await this.userModel.updateOne(
+      { _id: userId },
+      {
+        is_deactivated: true,
+        status: UserStatus.DEACTIVATED,
+        deactivated_at: new Date(),
+      },
+    );
+
+    if (result.matchedCount === 0) {
+      throw new NotFoundException('User not found');
+    }
+
+    this.logger.log(`Account deactivated for user ${userId}`);
+
+    await this.notificationService.enqueueNotification({
+      receiver_id: userId,
+      activity_type: NotificationActivityType.ACCOUNT,
+      title: 'Account Deactivated',
+      message: 'Your account has been successfully deactivated as per your request.',
+    });
   }
 }
