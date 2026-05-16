@@ -151,6 +151,24 @@ export class SafeHavenService {
         this.logger.log(
           `SafeHaven ← ${response.status} ${response.config.method?.toUpperCase()} ${response.config.url} — RAW: ${JSON.stringify(response.data)}`,
         );
+
+        // SafeHaven occasionally returns HTTP 200/201 but with an internal error
+        // statusCode in the payload (e.g. { "statusCode": 400, "message": "Invalid Account" }).
+        // We must catch these and treat them as real errors.
+        const body = response.data as Record<string, any>;
+        if (
+          body &&
+          body.statusCode &&
+          ![200, 201, '200', '201'].includes(body.statusCode)
+        ) {
+          this.logger.warn(
+            `SafeHaven returned internal error [${body.statusCode}] on ${response.config.method?.toUpperCase()} ${response.config.url}: ${body.message}`,
+          );
+          throw new BadRequestException(
+            body.message || 'SafeHaven rejected the request with an internal error',
+          );
+        }
+
         return response;
       },
       async (error: AxiosError<{ message?: string }>) => {
