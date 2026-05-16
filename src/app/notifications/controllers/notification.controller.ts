@@ -6,7 +6,9 @@ import { CurrentUser } from '@common/decorators';
 import { PaginationDto } from '@common/dtos/pagination.dto';
 import { ResponseMessage } from '@common/interceptors/response.interceptor';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
-import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
+import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
+import { NotificationService } from '../notification.service';
+import { Patch, Param } from '@nestjs/common';
 
 @ApiTags('Notifications')
 @ApiBearerAuth()
@@ -16,6 +18,7 @@ export class NotificationsController {
   constructor(
     @InjectModel(Notification.name)
     private readonly notificationModel: PaginateModel<NotificationDocument>,
+    private readonly notificationService: NotificationService,
   ) {}
 
   @Get()
@@ -34,5 +37,22 @@ export class NotificationsController {
         sort: { createdAt: -1 },
       },
     );
+  }
+
+  @Patch(':id/read')
+  @ApiOperation({ summary: 'Mark a notification as read' })
+  @ResponseMessage('Notification marked as read')
+  async markAsRead(
+    @CurrentUser('id') userId: string,
+    @Param('id') id: string,
+  ) {
+    return await this.notificationService.markAsRead(id, userId);
+  }
+
+  @Patch('mark-all-read')
+  @ApiOperation({ summary: 'Mark all notifications as read' })
+  @ResponseMessage('All notifications marked as read')
+  async markAllRead(@CurrentUser('id') userId: string) {
+    return await this.notificationService.markAllAsRead(userId);
   }
 }
