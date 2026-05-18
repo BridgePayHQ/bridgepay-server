@@ -9,6 +9,7 @@ import {
   Request as NestRequest,
   HttpCode,
   HttpStatus,
+  Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Request } from 'express';
@@ -18,6 +19,7 @@ import { NextOfKinService } from '../services/next-of-kin.service';
 import { ResponseMessage } from '@common/decorators';
 import { Session } from '../schemas/session.schema';
 import { UpdateNextOfKinDto } from '../dtos/next-of-kin.dto';
+import { PaginationDto } from '@common/dtos/pagination.dto';
 
 interface AuthenticatedRequest extends Request {
   user: {
@@ -39,15 +41,22 @@ export class SecurityController {
   @Get('sessions')
   @ApiOperation({
     summary: 'List Active Sessions',
-    description: 'Returns a list of all active login sessions and devices for the authenticated user.',
+    description: 'Returns a paginated list of all active login sessions and devices for the authenticated user.',
   })
   @ResponseMessage('Sessions retrieved successfully')
-  async getSessions(@NestRequest() req: AuthenticatedRequest) {
+  async getSessions(
+    @NestRequest() req: AuthenticatedRequest,
+    @Query() query: PaginationDto,
+  ) {
     const userId = req.user.id;
     const currentSessionId = req.user.sid;
-    const sessions = await this.sessionService.getActiveSessions(userId);
+    const paginatedSessions = await this.sessionService.getPaginatedActiveSessions(
+      userId,
+      query.page || 1,
+      query.limit || 10,
+    );
 
-    return sessions.map((session: Session) => {
+    const docs = paginatedSessions.docs.map((session: Session) => {
       const sessionId = session._id?.toString() || '';
       return {
         id: sessionId,
@@ -60,6 +69,11 @@ export class SecurityController {
         is_current: sessionId === currentSessionId,
       };
     });
+
+    return {
+      ...paginatedSessions,
+      docs,
+    };
   }
 
   @Delete('sessions/:sessionId')

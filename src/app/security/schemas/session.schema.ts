@@ -1,5 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, Schema as MongooseSchema, Types } from 'mongoose';
+import * as mongoosePaginate from 'mongoose-paginate-v2';
 
 export type SessionDocument = HydratedDocument<Session>;
 
@@ -46,4 +47,5 @@ export class Session {
 
 export const SessionSchema = SchemaFactory.createForClass(Session);
 
+SessionSchema.plugin(mongoosePaginate);
 SessionSchema.index({ user_id: 1, is_revoked: 1 });

@@ -1,9 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import { Model, PaginateModel } from 'mongoose';
 import { UAParser } from 'ua-parser-js';
 import axios from 'axios';
 import { Session, SessionDocument } from '../schemas/session.schema';
+import { User, UserDocument } from '../../users/schemas/user.schema';
 
 interface IpApiResponse {
   status: string;
@@ -18,7 +19,9 @@ export class SessionService {
 
   constructor(
     @InjectModel(Session.name)
-    private readonly sessionModel: Model<SessionDocument>,
+    private readonly sessionModel: PaginateModel<SessionDocument>,
+    @InjectModel(User.name)
+    private readonly userModel: Model<UserDocument>,
   ) {}
 
   async createSession(
@@ -80,11 +83,32 @@ export class SessionService {
       .exec();
   }
 
-  async revokeSession(userId: string, sessionId: string): Promise<void> {
-    await this.sessionModel.updateOne(
-      { user_id: userId, _id: sessionId },
-      { is_revoked: true },
+  async getPaginatedActiveSessions(
+    userId: string,
+    page = 1,
+    limit = 10,
+  ) {
+    return this.sessionModel.paginate(
+      { user_id: userId, is_revoked: false },
+      {
+        page,
+        limit,
+        sort: { last_active: -1 },
+      },
     );
+  }
+
+  async revokeSession(userId: string, sessionId: string): Promise<void> {
+    const session = await this.sessionModel.findOne({ user_id: userId, _id: sessionId });
+    if (session) {
+      // 1. Pull IP address from the user's trusted list
+      await this.userModel.updateOne(
+        { _id: userId },
+        { $pull: { ip_addresses: session.ip_address } },
+      );
+      // 2. Fully delete the session document from the database
+      await this.sessionModel.deleteOne({ _id: session._id });
+    }
   }
 
   async validateSession(sessionId: string): Promise<boolean> {
