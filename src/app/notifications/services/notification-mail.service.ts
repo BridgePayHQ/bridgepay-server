@@ -891,10 +891,15 @@ export class NotificationMailService {
       }
     }
 
-    // Parse available balance from Transaction
+    // Parse available balance from Transaction or Notification metadata fallback
     let displayBalance = 'N/A';
-    if (tx && tx.balance !== null && tx.balance !== undefined) {
-      displayBalance = `NGN ${(tx.balance / 100).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const metadata = (notification.metadata ?? {}) as Record<string, unknown>;
+    const rawBalance = tx?.balance ?? metadata.balance;
+    if (rawBalance !== null && rawBalance !== undefined && rawBalance !== 'N/A') {
+      const balanceNum = Number(rawBalance);
+      if (!isNaN(balanceNum)) {
+        displayBalance = `NGN ${(balanceNum / 100).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      }
     }
 
     // Sender / Beneficiary details
@@ -977,8 +982,7 @@ export class NotificationMailService {
             <td style="padding:16px 40px 8px 40px;">
               <p style="margin:0;font-size:15px;color:#4f4f66;font-weight:600;">Dear ${recipientFullName},</p>
               <p style="margin:12px 0 24px 0;font-size:15px;color:#4f4f66;line-height:1.6;font-weight:400;">
-                You have successfully ${isCredit ? 'received' : 'sent'} a transfer of <strong style="color:#1a1a2e;">${displayAmount}</strong>. 
-                ${displayBalance !== 'N/A' ? `Your available balance is now <strong style="color:#1a1a2e;">${displayBalance}</strong>.` : ''}
+                You have successfully ${isCredit ? 'received' : 'sent'} a transfer of <strong style="color:#1a1a2e;">${displayAmount}</strong>. ${displayBalance !== 'N/A' ? `Your available balance is now <strong style="color:#1a1a2e;">${displayBalance}</strong>.` : ''}
               </p>
               
               <div style="font-size:13px;font-weight:700;color:#1a1a2e;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:16px;">Transaction Details:</div>

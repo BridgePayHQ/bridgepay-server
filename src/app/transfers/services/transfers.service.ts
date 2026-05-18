@@ -669,6 +669,9 @@ export class TransfersService {
         message: `Your transfer of ₦${pendingTx.meta.amount_naira} to ${pendingTx.meta.recipient_name} was successful.`,
         reference_id: pendingTx._id.toString(),
         reference_type: 'transaction',
+        metadata: {
+          balance: pendingTx.balance,
+        },
       });
 
       // Immediate balance update for sender
@@ -1007,6 +1010,9 @@ export class TransfersService {
         message: `Your transfer of ₦${pendingTx.meta.amount_naira} to ${pendingTx.meta.recipient_name} was successful.`,
         reference_id: pendingTx._id.toString(),
         reference_type: 'transaction',
+        metadata: {
+          balance: pendingTx.balance,
+        },
       });
 
       await this.notificationService.enqueueNotification({
@@ -1016,6 +1022,9 @@ export class TransfersService {
         message: `You have received ₦${pendingTx.meta.amount_naira} from ${sender.firstname} ${sender.lastname}.`,
         reference_id: pendingTx._id.toString(),
         reference_type: 'transaction',
+        metadata: {
+          balance: creditResult.balance,
+        },
       });
 
       // Immediate balance updates for both parties
