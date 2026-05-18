@@ -6,11 +6,19 @@ import {
   HttpStatus,
   Patch,
   UseGuards,
+  Res,
+  UnauthorizedException,
   Request as NestRequest,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import type { Request } from 'express';
+import { type Request, type Response } from 'express';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
+import { User, UserDocument } from '../../users/schemas/user.schema';
+import { UserStatus } from '@common/enums/status.enum';
+import { RefreshTokenService } from '../services/refresh-token.service';
+import { JwtService } from '@nestjs/jwt';
 import { ResponseMessage, HateoasLinks } from '@common/decorators';
 import { getUserIpAddress } from '@common/utils/request.util';
 import { AuthService } from '../services/auth.service';
@@ -37,7 +45,13 @@ interface AuthenticatedRequest extends Request {
 @ApiTags('Login')
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    private readonly refreshTokenService: RefreshTokenService,
+    private readonly jwtService: JwtService,
+    @InjectModel(User.name)
+    private readonly userModel: Model<UserDocument>,
+  ) {}
 
   @Post('login/check')
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
@@ -76,7 +90,10 @@ export class AuthController {
   @ResponseMessage(
     'Account authenticated — Verification code sent to your email',
   )
-  async authenticate(@NestRequest() req: Request, @Body() dto: LoginAuthenticateDto) {
+  async authenticate(
+    @NestRequest() req: Request,
+    @Body() dto: LoginAuthenticateDto,
+  ) {
     const ipAddress = getUserIpAddress(req);
     await this.authService.authenticate(dto.identity, dto.password, ipAddress);
     return null;
@@ -97,10 +114,31 @@ export class AuthController {
     },
   }))
   @ResponseMessage('Login successful')
-  async otpVerify(@NestRequest() req: Request, @Body() dto: LoginOtpVerifyDto) {
+  async otpVerify(
+    @NestRequest() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Body() dto: LoginOtpVerifyDto,
+  ) {
     const ipAddress = getUserIpAddress(req);
     const userAgent = req.headers['user-agent'];
-    return await this.authService.verifyOtp(dto.identity, dto.otp, ipAddress, userAgent);
+
+    const { refreshToken, ...result } = await this.authService.verifyOtp(
+      dto.identity,
+      dto.otp,
+      ipAddress,
+      userAgent,
+    );
+
+    // Set refresh token in HttpOnly cookie
+    res.cookie('refresh_token', refreshToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'strict',
+      path: '/api/v1/auth',
+      maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
+    });
+
+    return result;
   }
 
   @Post('password/forgot')
@@ -163,6 +201,94 @@ export class AuthController {
       dto.old_password,
       dto.new_password,
     );
+    return null;
+  }
+
+  @Post('token/refresh')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Rotate Refresh Token',
+    description:
+      'Rotate the refresh token delivered via HttpOnly cookie and return a new access token.',
+  })
+  @ResponseMessage('Token refreshed successfully')
+  async refresh(
+    @NestRequest() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const cookies = req.cookies as Record<string, unknown> | undefined;
+    const refreshToken = cookies?.['refresh_token'];
+
+    if (typeof refreshToken !== 'string') {
+      throw new UnauthorizedException('Refresh token is required');
+    }
+
+    try {
+      const { newRawToken, userId, sessionId } =
+        await this.refreshTokenService.rotateRefreshToken(refreshToken);
+
+      const user = await this.userModel.findById(userId);
+      if (
+        !user ||
+        user.is_deactivated ||
+        user.status === UserStatus.DEACTIVATED
+      ) {
+        throw new UnauthorizedException('User not found or deactivated');
+      }
+
+      const accessToken = this.jwtService.sign({
+        sub: user._id.toString(),
+        email: user.email,
+        roles: user.roles,
+        sid: sessionId,
+      });
+
+      res.cookie('refresh_token', newRawToken, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'strict',
+        path: '/api/v1/auth',
+        maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
+      });
+
+      return { accessToken };
+    } catch (error) {
+      res.clearCookie('refresh_token', {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'strict',
+        path: '/api/v1/auth',
+      });
+      if (error instanceof UnauthorizedException) throw error;
+      throw new UnauthorizedException('Could not refresh token');
+    }
+  }
+
+  @Post('logout')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Logout',
+    description: 'Revoke the refresh token and clear the browser cookie.',
+  })
+  @ResponseMessage('Logout successful')
+  async logout(
+    @NestRequest() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const cookies = req.cookies as Record<string, unknown> | undefined;
+    const refreshToken = cookies?.['refresh_token'];
+    if (typeof refreshToken === 'string') {
+      await this.refreshTokenService.revokeRefreshToken(refreshToken);
+    }
+
+    res.clearCookie('refresh_token', {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'strict',
+      path: '/api/v1/auth',
+    });
+
     return null;
   }
 }

@@ -436,6 +436,19 @@ export class SafeHavenWebhookService {
             `SafeHaven debit confirmed via webhook: ref=${data.paymentReference}, account=${account.account_number}`,
           );
 
+          const meta = existingTx.meta as Record<string, unknown> | undefined;
+          const recipientName = typeof meta?.recipient_name === 'string' ? meta.recipient_name : 'beneficiary';
+          const amountNaira = typeof meta?.amount_naira === 'number' ? meta.amount_naira : (existingTx.amount / 100);
+
+          await this.notificationService.enqueueNotification({
+            receiver_id: String(account.user_id),
+            activity_type: NotificationActivityType.TRANSFER,
+            title: 'Transfer Successful',
+            message: `Your transfer of ₦${amountNaira.toLocaleString()} to ${recipientName} was successful.`,
+            reference_id: existingTx._id.toString(),
+            reference_type: 'transaction',
+          });
+
           // Get updated wallet for balance emission
           const wallet = await this.walletModel.findOne({ user_id: account.user_id, currency_code: 'NGN' });
           if (wallet) {

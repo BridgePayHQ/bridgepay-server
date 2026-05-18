@@ -15,6 +15,7 @@ import { OtpService } from './otp.service';
 import { NotificationService } from '../../notifications/notification.service';
 import { NotificationActivityType } from '../../notifications/schemas/notification.schema';
 import { SessionService } from '../../security/services/session.service';
+import { RefreshTokenService } from './refresh-token.service';
 
 /**
  * Handles multi-step authentication for existing accounts.
@@ -30,6 +31,7 @@ export class AuthService {
     private readonly otpService: OtpService,
     private readonly notificationService: NotificationService,
     private readonly sessionService: SessionService,
+    private readonly refreshTokenService: RefreshTokenService,
   ) {}
 
   /**
@@ -194,8 +196,14 @@ export class AuthService {
       },
     });
 
+    const refreshToken = await this.refreshTokenService.createRefreshToken(
+      user._id.toString(),
+      sessionId,
+    );
+
     return {
       accessToken,
+      refreshToken,
       user: {
         id: user._id.toString(),
         email: user.email,

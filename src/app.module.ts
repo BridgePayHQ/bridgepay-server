@@ -109,7 +109,7 @@ import { AppController } from './app.controller';
         return {
           secret,
           signOptions: {
-            expiresIn: configService.get<string>('JWT_EXPIRATION', '7d'),
+            expiresIn: configService.get<string>('JWT_EXPIRATION', '15m'),
             algorithm: 'HS256',
           },
         };

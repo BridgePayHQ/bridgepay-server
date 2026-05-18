@@ -4,10 +4,12 @@ import {
   Get,
   Post,
   Req,
+  Res,
   UseGuards,
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
 import { getUserIpAddress } from '@common/utils/request.util';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -219,14 +221,28 @@ export class RegistrationController {
   async completeRegistration(
     @Req() req: RegistrationRequest,
     @Body() dto: CompleteRegistrationDto,
+    @Res({ passthrough: true }) res: Response,
   ) {
     const ipAddress = getUserIpAddress(req);
     const userAgent = req.headers['user-agent'] ?? 'unknown';
-    return this.registrationService.completeRegistration(
-      req.registrationSession,
-      dto.password,
-      ipAddress,
-      userAgent,
-    );
+
+    const { refreshToken, ...rest } =
+      await this.registrationService.completeRegistration(
+        req.registrationSession,
+        dto.password,
+        ipAddress,
+        userAgent,
+      );
+
+    // Set refresh token in HttpOnly cookie
+    res.cookie('refresh_token', refreshToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'strict',
+      path: '/api/v1/auth',
+      maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
+    });
+
+    return rest;
   }
 }
