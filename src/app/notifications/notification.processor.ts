@@ -73,6 +73,26 @@ export class NotificationProcessor extends WorkerHost {
     try {
       this.logger.log(`Processing notification for user: ${data.receiver_id}`);
 
+      // ── Deduplicate notifications at the processor level ─────────────────────
+      if (
+        data.reference_id &&
+        (data.activity_type === NotificationActivityType.TRANSFER ||
+          data.activity_type === NotificationActivityType.CREDIT)
+      ) {
+        const existingNotification = await this.notificationModel.findOne({
+          receiver_id: data.receiver_id,
+          activity_type: data.activity_type,
+          reference_id: new Types.ObjectId(data.reference_id),
+        });
+
+        if (existingNotification) {
+          this.logger.log(
+            `Deduplication: Notification already exists for user ${data.receiver_id}, activity ${data.activity_type}, ref ${data.reference_id} — skipping duplicate job.`,
+          );
+          return { success: true, duplicated: true };
+        }
+      }
+
       // 1. Save to MongoDB — always persisted regardless of preferences.
       const notification = await this.notificationModel.create({
         ...data,
