@@ -145,7 +145,7 @@ export class NotificationMailService {
         from: this.fromAddress,
         to: user.email,
         subject: 'BridgePay — Successful Login',
-        html: this.buildLoginSuccessHtml(user.firstname),
+        html: this.buildLoginSuccessHtml(user.firstname, ipAddress ?? null),
         text: this.buildLoginSuccessText(user.firstname),
       });
     } else if (loginType === 'new_ip') {
@@ -326,50 +326,131 @@ export class NotificationMailService {
     ].join('\n');
   }
 
-  private buildLoginSuccessHtml(firstname: string): string {
-    const year = new Date().getFullYear();
-    const time = new Date().toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' });
+  private buildLoginSuccessHtml(firstname: string, ipAddress: string | null): string {
+    const brandColor = '#6c63ff'; // BridgePay Violet
+    const greetingName = firstname.toUpperCase() || 'USER';
+
+    const formattedDateTime = new Date().toLocaleString('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'Africa/Lagos',
+    });
+
+    const displayIp = ipAddress || '/';
+
     return `
 <!DOCTYPE html>
 <html lang="en">
-<head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/></head>
-<body style="margin:0;padding:0;background:#f4f4f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
-  <table width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f7;padding:40px 0;">
-    <tr><td align="center">
-      <table width="560" cellpadding="0" cellspacing="0"
-             style="background:#fff;border-radius:8px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,.08);">
-        <tr>
-          <td style="background:#6c63ff;padding:32px 40px;">
-            <h1 style="margin:0;color:#fff;font-size:24px;font-weight:700;">BridgePay</h1>
-            <p style="margin:6px 0 0;color:rgba(255,255,255,.75);font-size:13px;">Login Confirmation</p>
-          </td>
-        </tr>
-        <tr>
-          <td style="padding:40px;">
-            <p style="margin:0 0 8px;font-size:28px;">&#x2705;</p>
-            <h2 style="margin:0 0 12px;color:#1a1a2e;font-size:22px;">Successful Login</h2>
-            <p style="margin:0 0 24px;color:#555;font-size:15px;line-height:1.6;">
-              Hi ${firstname}, you just logged in to your BridgePay account.
-            </p>
-            <div style="background:#f0eeff;border-left:4px solid #6c63ff;padding:16px 20px;border-radius:0 8px 8px 0;margin-bottom:24px;">
-              <p style="margin:0 0 4px;color:#6c63ff;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.8px;">Login Time</p>
-              <p style="margin:0;color:#333;font-size:14px;">${time}</p>
-            </div>
-            <p style="margin:0;color:#888;font-size:13px;line-height:1.6;">
-              If this wasn't you, change your password immediately and contact our support team.
-            </p>
-          </td>
-        </tr>
-        <tr>
-          <td style="padding:24px 40px;border-top:1px solid #eee;">
-            <p style="margin:0;color:#aaa;font-size:12px;">&#169; ${year} BridgePay &middot; Lagos, Nigeria</p>
-          </td>
-        </tr>
-      </table>
-    </td></tr>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Successful Login</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f4f4f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#f4f4f7;padding:32px 0;">
+    <tr>
+      <td align="center">
+        <!-- Main Card -->
+        <table width="100%" max-width="600" cellpadding="0" cellspacing="0" style="max-width:580px;background-color:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 4px 12px rgba(0,0,0,0.05);border:1px solid #eef0f3;">
+          <!-- Purple Top Brand Bar -->
+          <tr>
+            <td style="background-color:${brandColor};height:6px;font-size:0;line-height:0;">&nbsp;</td>
+          </tr>
+          
+          <!-- Header (Brand & Title) -->
+          <tr>
+            <td style="padding:32px 40px 16px 40px;">
+              <table width="100%" cellpadding="0" cellspacing="0">
+                <tr>
+                  <td>
+                    <div style="font-size:22px;font-weight:800;color:#1a1a2e;letter-spacing:-0.5px;margin-bottom:4px;">BridgePay</div>
+                    <div style="font-size:12px;color:#88889d;font-weight:500;text-transform:uppercase;letter-spacing:1px;">Security Notification</div>
+                  </td>
+                </tr>
+              </table>
+              <div style="border-bottom:1px dashed #e5e5ed;margin-top:20px;height:0;line-height:0;font-size:0;">&nbsp;</div>
+            </td>
+          </tr>
+
+          <!-- Greeting & Salutation -->
+          <tr>
+            <td style="padding:16px 40px 8px 40px;">
+              <div style="font-size:32px;margin-bottom:16px;">&nbsp;&#x2705;</div>
+              <p style="margin:0;font-size:15px;color:#4f4f66;font-weight:600;">Dear ${greetingName},</p>
+              <p style="margin:12px 0 24px 0;font-size:15px;color:#4f4f66;line-height:1.6;font-weight:400;">
+                We are writing to confirm that you have successfully logged in to your BridgePay account. Here are the access details for your verification:
+              </p>
+              
+              <div style="font-size:13px;font-weight:700;color:#1a1a2e;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:16px;">Security Audit Details:</div>
+            </td>
+          </tr>
+
+          <!-- Audit Details -->
+          <tr>
+            <td style="padding:0 40px 24px 40px;">
+              <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
+                <tr style="border-bottom:1px solid #f0f0f5;">
+                  <td style="padding:14px 0;font-size:14px;color:#88889d;width:35%;vertical-align:top;font-weight:500;">Activity:</td>
+                  <td style="padding:14px 0;font-size:14px;color:#1a1a2e;text-align:right;width:65%;font-weight:600;">Account Login</td>
+                </tr>
+                <tr style="border-bottom:1px solid #f0f0f5;">
+                  <td style="padding:14px 0;font-size:14px;color:#88889d;vertical-align:top;font-weight:500;">Time:</td>
+                  <td style="padding:14px 0;font-size:14px;color:#1a1a2e;text-align:right;font-weight:500;">${formattedDateTime}</td>
+                </tr>
+                <tr style="border-bottom:1px solid #f0f0f5;">
+                  <td style="padding:14px 0;font-size:14px;color:#88889d;vertical-align:top;font-weight:500;">IP Address:</td>
+                  <td style="padding:14px 0;font-size:14px;color:#1a1a2e;text-align:right;font-family:monospace;font-size:13px;font-weight:600;">${displayIp}</td>
+                </tr>
+                <tr>
+                  <td style="padding:14px 0;font-size:14px;color:#88889d;vertical-align:top;font-weight:500;">Status:</td>
+                  <td style="padding:14px 0;font-size:14px;color:#10b981;text-align:right;font-weight:600;">Success · Session Active</td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Outro Box -->
+          <tr>
+            <td style="padding:16px 40px 40px 40px;border-top:1px solid #f0f0f5;">
+              <div style="background-color:#fffdf6;border:1px solid #ffeeba;border-radius:8px;padding:16px;margin-bottom:24px;">
+                <p style="margin:0;font-size:13px;color:#856404;line-height:1.6;font-weight:500;">
+                  &#x1F512;&nbsp;<strong>Safety Alert:</strong> If this login was not authorized by you, please secure your account immediately by changing your password, or contact our support desk to suspend active sessions.
+                </p>
+              </div>
+
+              <p style="margin:0;font-size:14px;color:#4f4f66;line-height:1.5;">Best Regards!</p>
+              <p style="margin:4px 0 0 0;font-size:14px;color:#1a1a2e;font-weight:700;">BridgePay Team</p>
+              
+              <div style="border-top:1px solid #f0f0f5;margin-top:32px;padding-top:24px;">
+                <table width="100%" cellpadding="0" cellspacing="0">
+                  <tr>
+                    <td style="font-size:12px;color:#88889d;line-height:1.8;">
+                      &#x2709;&nbsp; Email: <a href="mailto:support@bridgepay.com.ng" style="color:${brandColor};text-decoration:none;font-weight:500;">support@bridgepay.com.ng</a><br>
+                      &#x1F4DE;&nbsp; Customer Care: +234 1 888 5688
+                    </td>
+                  </tr>
+                </table>
+              </div>
+            </td>
+          </tr>
+          
+          <!-- Bottom Brand Accent -->
+          <tr>
+            <td style="background-color:#f9f9fb;padding:20px 40px;border-top:1px solid #eef0f3;text-align:center;font-size:11px;color:#a3a3bb;font-weight:500;">
+              Copyright &copy; ${new Date().getFullYear()} BridgePay. All rights reserved. &middot; <a href="https://bridgepay.com.ng" target="_blank" style="color:#a3a3bb;text-decoration:underline;">www.bridgepay.com.ng</a>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
   </table>
 </body>
-</html>`.trim();
+</html>
+    `.trim();
   }
 
   private buildLoginSuccessText(firstname: string): string {
@@ -387,59 +468,131 @@ export class NotificationMailService {
   }
 
   private buildNewLoginWarningHtml(firstname: string, ipAddress: string | null): string {
-    const year = new Date().getFullYear();
-    const time = new Date().toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' });
-    const ipBlock = ipAddress
-      ? `<p style="margin:4px 0 0;color:#333;font-size:14px;">IP Address: <strong>${ipAddress}</strong></p>`
-      : '';
+    const alertColor = '#e65100'; // Warning Orange
+    const greetingName = firstname.toUpperCase() || 'USER';
+
+    const formattedDateTime = new Date().toLocaleString('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'Africa/Lagos',
+    });
+
+    const displayIp = ipAddress || '/';
+
     return `
 <!DOCTYPE html>
 <html lang="en">
-<head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/></head>
-<body style="margin:0;padding:0;background:#f4f4f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
-  <table width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f7;padding:40px 0;">
-    <tr><td align="center">
-      <table width="560" cellpadding="0" cellspacing="0"
-             style="background:#fff;border-radius:8px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,.08);">
-        <tr>
-          <td style="background:#e65100;padding:32px 40px;">
-            <h1 style="margin:0;color:#fff;font-size:24px;font-weight:700;">BridgePay</h1>
-            <p style="margin:6px 0 0;color:rgba(255,255,255,.75);font-size:13px;">Security Alert</p>
-          </td>
-        </tr>
-        <tr>
-          <td style="padding:40px;">
-            <p style="margin:0 0 8px;font-size:28px;">&#x26A0;&#xFE0F;</p>
-            <h2 style="margin:0 0 12px;color:#1a1a2e;font-size:22px;">New Login Detected</h2>
-            <p style="margin:0 0 24px;color:#555;font-size:15px;line-height:1.6;">
-              Hi ${firstname}, we noticed a successful login to your BridgePay account from a
-              <strong>new location or device</strong>.
-            </p>
-            <div style="background:#fff3e0;border-left:4px solid #e65100;padding:16px 20px;border-radius:0 8px 8px 0;margin-bottom:24px;">
-              <p style="margin:0 0 4px;color:#e65100;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.8px;">Login Details</p>
-              <p style="margin:0;color:#333;font-size:14px;">Time: ${time}</p>
-              ${ipBlock}
-            </div>
-            <p style="margin:0 0 16px;color:#555;font-size:14px;line-height:1.6;">
-              If this was you, no action is needed — this device is now trusted.
-            </p>
-            <div style="background:#ffebee;border:1px solid #ef9a9a;border-radius:8px;padding:14px 16px;">
-              <p style="margin:0;color:#b71c1c;font-size:13px;line-height:1.6;font-weight:500;">
-                &#x1F6D1; If this wasn't you, change your password immediately and contact our support team.
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Security Alert: New Device Login</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f4f4f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#f4f4f7;padding:32px 0;">
+    <tr>
+      <td align="center">
+        <!-- Main Card -->
+        <table width="100%" max-width="600" cellpadding="0" cellspacing="0" style="max-width:580px;background-color:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 4px 12px rgba(0,0,0,0.05);border:1px solid #eef0f3;">
+          <!-- Orange Top Brand Bar -->
+          <tr>
+            <td style="background-color:${alertColor};height:6px;font-size:0;line-height:0;">&nbsp;</td>
+          </tr>
+          
+          <!-- Header (Brand & Title) -->
+          <tr>
+            <td style="padding:32px 40px 16px 40px;">
+              <table width="100%" cellpadding="0" cellspacing="0">
+                <tr>
+                  <td>
+                    <div style="font-size:22px;font-weight:800;color:#1a1a2e;letter-spacing:-0.5px;margin-bottom:4px;">BridgePay</div>
+                    <div style="font-size:12px;color:#e65100;font-weight:700;text-transform:uppercase;letter-spacing:1px;">⚠️ Security Alert</div>
+                  </td>
+                </tr>
+              </table>
+              <div style="border-bottom:1px dashed #e5e5ed;margin-top:20px;height:0;line-height:0;font-size:0;">&nbsp;</div>
+            </td>
+          </tr>
+
+          <!-- Greeting & Salutation -->
+          <tr>
+            <td style="padding:16px 40px 8px 40px;">
+              <div style="font-size:32px;margin-bottom:16px;">&nbsp;⚠️</div>
+              <p style="margin:0;font-size:15px;color:#4f4f66;font-weight:600;">Dear ${greetingName},</p>
+              <p style="margin:12px 0 24px 0;font-size:15px;color:#4f4f66;line-height:1.6;font-weight:400;">
+                We detected a successful login to your BridgePay account from a <strong>new device, location, or IP address</strong>. 
+                If this was you, no action is required—the device has been added to your trusted connections list.
               </p>
-            </div>
-          </td>
-        </tr>
-        <tr>
-          <td style="padding:24px 40px;border-top:1px solid #eee;">
-            <p style="margin:0;color:#aaa;font-size:12px;">&#169; ${year} BridgePay &middot; Lagos, Nigeria</p>
-          </td>
-        </tr>
-      </table>
-    </td></tr>
+              
+              <div style="font-size:13px;font-weight:700;color:#1a1a2e;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:16px;">Device Access Details:</div>
+            </td>
+          </tr>
+
+          <!-- Device details -->
+          <tr>
+            <td style="padding:0 40px 24px 40px;">
+              <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
+                <tr style="border-bottom:1px solid #f0f0f5;">
+                  <td style="padding:14px 0;font-size:14px;color:#88889d;width:35%;vertical-align:top;font-weight:500;">Connection Type:</td>
+                  <td style="padding:14px 0;font-size:14px;color:#1a1a2e;text-align:right;width:65%;font-weight:600;">New Device Login</td>
+                </tr>
+                <tr style="border-bottom:1px solid #f0f0f5;">
+                  <td style="padding:14px 0;font-size:14px;color:#88889d;vertical-align:top;font-weight:500;">Time:</td>
+                  <td style="padding:14px 0;font-size:14px;color:#1a1a2e;text-align:right;font-weight:500;">${formattedDateTime}</td>
+                </tr>
+                <tr style="border-bottom:1px solid #f0f0f5;">
+                  <td style="padding:14px 0;font-size:14px;color:#88889d;vertical-align:top;font-weight:500;">IP Address:</td>
+                  <td style="padding:14px 0;font-size:14px;color:#1a1a2e;text-align:right;font-family:monospace;font-size:13px;font-weight:600;">${displayIp}</td>
+                </tr>
+                <tr>
+                  <td style="padding:14px 0;font-size:14px;color:#88889d;vertical-align:top;font-weight:500;">Status:</td>
+                  <td style="padding:14px 0;font-size:14px;color:#e65100;text-align:right;font-weight:600;">Review Needed</td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Warning Box -->
+          <tr>
+            <td style="padding:16px 40px 40px 40px;border-top:1px solid #f0f0f5;">
+              <div style="background-color:#ffebee;border:1px solid #ef9a9a;border-radius:8px;padding:16px;margin-bottom:24px;">
+                <p style="margin:0;font-size:13px;color:#b71c1c;line-height:1.6;font-weight:500;">
+                  🛑&nbsp;<strong>CRITICAL ALERT:</strong> If you did not authorize this login, change your password immediately to disconnect all other active devices, and contact our urgent response team at support@bridgepay.com.ng.
+                </p>
+              </div>
+
+              <p style="margin:0;font-size:14px;color:#4f4f66;line-height:1.5;">Best Regards!</p>
+              <p style="margin:4px 0 0 0;font-size:14px;color:#1a1a2e;font-weight:700;">BridgePay Team</p>
+              
+              <div style="border-top:1px solid #f0f0f5;margin-top:32px;padding-top:24px;">
+                <table width="100%" cellpadding="0" cellspacing="0">
+                  <tr>
+                    <td style="font-size:12px;color:#88889d;line-height:1.8;">
+                      &#x2709;&nbsp; Email: <a href="mailto:support@bridgepay.com.ng" style="color:#6c63ff;text-decoration:none;font-weight:500;">support@bridgepay.com.ng</a><br>
+                      &#x1F4DE;&nbsp; Customer Care: +234 1 888 5688
+                    </td>
+                  </tr>
+                </table>
+              </div>
+            </td>
+          </tr>
+          
+          <!-- Bottom Brand Accent -->
+          <tr>
+            <td style="background-color:#f9f9fb;padding:20px 40px;border-top:1px solid #eef0f3;text-align:center;font-size:11px;color:#a3a3bb;font-weight:500;">
+              Copyright &copy; ${new Date().getFullYear()} BridgePay. All rights reserved. &middot; <a href="https://bridgepay.com.ng" target="_blank" style="color:#a3a3bb;text-decoration:underline;">www.bridgepay.com.ng</a>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
   </table>
 </body>
-</html>`.trim();
+</html>
+    `.trim();
   }
 
   private buildNewLoginWarningText(firstname: string, ipAddress: string | null): string {
