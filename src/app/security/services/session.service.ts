@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, PaginateModel } from 'mongoose';
+import { Model } from 'mongoose';
+import type { PaginateModel } from 'mongoose';
 import { UAParser } from 'ua-parser-js';
 import axios from 'axios';
 import { Session, SessionDocument } from '../schemas/session.schema';
