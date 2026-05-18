@@ -9,6 +9,7 @@ import { NotificationsController } from './controllers/notification.controller';
 import { NotificationMailService } from './services/notification-mail.service';
 import { MailModule } from '../modules/mail/mail.module';
 import { User, UserSchema } from '../users/schemas/user.schema';
+import { Transaction, TransactionSchema } from '../transactions/schemas/transaction.schema';
 
 @Global()
 @Module({
@@ -16,6 +17,7 @@ import { User, UserSchema } from '../users/schemas/user.schema';
     MongooseModule.forFeature([
       { name: Notification.name, schema: NotificationSchema },
       { name: User.name, schema: UserSchema },
+      { name: Transaction.name, schema: TransactionSchema },
     ]),
     BullModule.registerQueue({
       name: 'notifications',
