@@ -613,10 +613,9 @@ export class TransfersService {
 
       let finalBalanceKobo = debitResult.balance;
       if (shTotalChargesKobo > 0) {
-        const updatedWallet = await this.walletModel.findOneAndUpdate(
-          { _id: debitResult._id },
-          { $inc: { balance: -shTotalChargesKobo } },
-          { new: true },
+        const updatedWallet = await this.walletService.forceDebit(
+          senderId,
+          shTotalChargesKobo,
         );
         if (updatedWallet) {
           finalBalanceKobo = updatedWallet.balance;

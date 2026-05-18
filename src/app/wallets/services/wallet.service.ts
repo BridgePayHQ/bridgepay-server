@@ -54,6 +54,23 @@ export class WalletService {
   }
 
   /**
+   * Force debit a wallet (e.g. for post-transaction provider charges).
+   * Does not check the balance guard so the balance can go negative if needed.
+   * Returns the updated wallet, or null if no matching wallet was found.
+   */
+  async forceDebit(
+    userId: string,
+    amountKobo: number,
+    currencyCode = 'NGN',
+  ): Promise<WalletDocument | null> {
+    return this.walletModel.findOneAndUpdate(
+      { user_id: userId, currency_code: currencyCode },
+      { $inc: { balance: -amountKobo } },
+      { new: true },
+    );
+  }
+
+  /**
    * Atomically credit a wallet.
    * Returns the updated wallet, or null if no matching wallet was found.
    */
