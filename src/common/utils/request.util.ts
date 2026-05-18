@@ -8,6 +8,7 @@ export const getUserIpAddress = (req: Request): string => {
   const ip =
     (req.headers['cf-connecting-ip'] as string) ||
     (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ||
+    (req.headers['x-real-ip'] as string) ||
     req.ip ||
     req.socket?.remoteAddress ||
     '';

@@ -79,76 +79,98 @@ export class OtpService {
   ): string {
     const securityWarning = metadata?.isNewIp
       ? `
-          <div style="background:#fff3cd;border:1px solid #ffeeba;padding:16px;border-radius:8px;margin-bottom:24px;">
-            <p style="margin:0;color:#856404;font-size:14px;line-height:1.6;">
-              <strong>Security Note:</strong> We detected a login attempt from a new device or location (IP: ${metadata.ipAddress}). 
-              If this wasn't you, ignore this email and secure your account immediately.
+          <div style="background-color:#fff5f5;border:1px dashed #ff8888;border-radius:8px;padding:16px;margin-bottom:24px;">
+            <p style="margin:0;font-size:13.5px;color:#c02626;line-height:1.6;font-weight:500;">
+              🛑&nbsp; <strong>CRITICAL SECURITY NOTICE:</strong> We detected a login attempt to your BridgePay account from a new device, location, or IP address (<strong style="font-family:monospace;">${metadata.ipAddress}</strong>). If this wasn't you, change your password immediately to protect your funds.
             </p>
           </div>
         `
       : '';
+
     return `
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Verify Your Email</title>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Security Verification: Verify Your Email</title>
 </head>
-<body style="margin:0;padding:0;background:#f4f4f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
-  <table width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f7;padding:40px 0;">
+<body style="margin:0;padding:0;background-color:#f4f4f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#f4f4f7;padding:40px 0;">
     <tr>
       <td align="center">
-        <table width="560" cellpadding="0" cellspacing="0"
-               style="background:#ffffff;border-radius:8px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,.08);">
-
-          <!-- Header -->
+        <!-- Main Card -->
+        <table width="100%" max-width="580" cellpadding="0" cellspacing="0" style="max-width:560px;background-color:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 4px 12px rgba(0,0,0,0.05);border:1px solid #eef0f3;">
+          <!-- Top Brand Accent -->
           <tr>
-            <td style="background:#6c63ff;padding:32px 40px;">
-              <h1 style="margin:0;color:#fff;font-size:24px;font-weight:700;">BridgePay</h1>
+            <td style="background-color:#6c63ff;height:6px;font-size:0;line-height:0;">&nbsp;</td>
+          </tr>
+          
+          <!-- Header (Brand & Title) -->
+          <tr>
+            <td style="padding:32px 40px 16px 40px;">
+              <table width="100%" cellpadding="0" cellspacing="0">
+                <tr>
+                  <td>
+                    <div style="font-size:22px;font-weight:800;color:#1a1a2e;letter-spacing:-0.5px;margin-bottom:4px;">BridgePay</div>
+                    <div style="font-size:11px;color:#6c63ff;font-weight:700;text-transform:uppercase;letter-spacing:1px;">🔐 Security Verification</div>
+                  </td>
+                </tr>
+              </table>
+              <div style="border-bottom:1px dashed #e5e5ed;margin-top:20px;height:0;line-height:0;font-size:0;">&nbsp;</div>
             </td>
           </tr>
 
-          <!-- Body -->
+          <!-- Message Body -->
           <tr>
-            <td style="padding:40px;">
-              <h2 style="margin:0 0 16px;color:#1a1a2e;font-size:20px;">Verify your email address</h2>
+            <td style="padding:16px 40px 24px 40px;">
+              <h2 style="margin:0 0 16px;color:#1a1a2e;font-size:20px;font-weight:700;">Verify your email address</h2>
+              
               ${securityWarning}
-              <p style="margin:0 0 24px;color:#555;font-size:15px;line-height:1.6;">
-                Enter the code below to complete your BridgePay registration.
-                This code expires in <strong>${this.EXPIRY_MINUTES} minutes</strong>.
+              
+              <p style="margin:0 0 24px 0;font-size:15px;color:#4f4f66;line-height:1.6;font-weight:400;">
+                Enter the code below to complete your verification process. This code is private and expires in <strong style="color:#1a1a2e;">${this.EXPIRY_MINUTES} minutes</strong>.
               </p>
 
-              <!-- OTP box -->
-              <div style="text-align:center;margin:0 0 32px;">
-                <span style="display:inline-block;padding:16px 40px;background:#f0eeff;border-radius:8px;
-                             font-size:40px;font-weight:800;letter-spacing:10px;color:#6c63ff;">
-                  ${otp}
-                </span>
+              <!-- Premium OTP Box -->
+              <div style="text-align:center;margin:32px 0;">
+                <div style="display:inline-block;padding:18px 44px;background-color:#f5f3ff;border:1px dashed #d1c4e9;border-radius:12px;">
+                  <span style="font-size:38px;font-weight:800;letter-spacing:10px;padding-left:10px;color:#6c63ff;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,monospace;">
+                    ${otp}
+                  </span>
+                </div>
               </div>
 
-              <p style="margin:0;color:#888;font-size:13px;line-height:1.6;">
-                If you did not create a BridgePay account, you can safely ignore this email.
-                Never share this code with anyone, including BridgePay support.
+              <div style="background-color:#f9f9fb;border-radius:8px;padding:16px;margin-bottom:24px;border:1px solid #f0f0f4;">
+                <p style="margin:0;font-size:13px;color:#88889d;line-height:1.6;">
+                  ⚠️&nbsp; <strong>Important Security Reminder:</strong> Never share this code with anyone. BridgePay support will never ask for your verification code, password, or transaction PIN.
+                </p>
+              </div>
+
+              <p style="margin:0;font-size:13px;color:#a3a3bb;line-height:1.5;">
+                If you did not request this code, you can safely ignore this email.
               </p>
             </td>
           </tr>
 
           <!-- Footer -->
           <tr>
-            <td style="padding:24px 40px;border-top:1px solid #eee;">
-              <p style="margin:0;color:#aaa;font-size:12px;">
-                © ${new Date().getFullYear()} BridgePay · Lagos, Nigeria
+            <td style="padding:24px 40px;background-color:#f9f9fb;border-top:1px solid #eef0f3;text-align:center;">
+              <p style="margin:0 0 8px 0;font-size:11px;color:#a3a3bb;font-weight:500;">
+                Copyright &copy; ${new Date().getFullYear()} BridgePay. All rights reserved.
+              </p>
+              <p style="margin:0;font-size:11px;color:#a3a3bb;font-weight:500;">
+                <a href="https://bridgepay.com.ng" target="_blank" style="color:#88889d;text-decoration:underline;">www.bridgepay.com.ng</a> &middot; <a href="mailto:support@bridgepay.com.ng" style="color:#88889d;text-decoration:underline;">support@bridgepay.com.ng</a>
               </p>
             </td>
           </tr>
-
         </table>
       </td>
     </tr>
   </table>
 </body>
-</html>`.trim();
+</html>
+    `.trim();
   }
 
   private buildEmailVerificationText(
