@@ -38,6 +38,12 @@ export class SafeHavenAuditLogService {
 
   /** Fire-and-forget. Never awaited — never blocks the caller. */
   log(entry: SafeHavenAuditEntry): void {
+    // ACCOUNT_FETCH is highly repetitive (triggered on every dashboard load) and causes DB verbosity.
+    // We explicitly bypass logging this operation type, while preserving critical events (webhooks, transfers, etc.)
+    if (entry.operation_type === SafeHavenOperationType.ACCOUNT_FETCH) {
+      return;
+    }
+
     this.model
       .create({ environment: this.environment, ...entry })
       .catch((err) =>

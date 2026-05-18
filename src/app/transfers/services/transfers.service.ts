@@ -603,13 +603,32 @@ export class TransfersService {
       // not wait for the account.debit webhook. When the webhook arrives it will
       // find a COMPLETED transaction and become a no-op.
       pendingTx.status = TransactionStatus.COMPLETED;
-      pendingTx.balance = debitResult.balance;
+
       const shResp = safeHavenResponse as unknown as Record<string, unknown>;
+      const shFeesNaira = (shResp.fees as number) ?? 0;
+      const shVatNaira = (shResp.vat as number) ?? 0;
+      const shStampDutyNaira = (shResp.stampDuty as number) ?? 0;
+      const shTotalChargesNaira = shFeesNaira + shVatNaira + shStampDutyNaira;
+      const shTotalChargesKobo = Math.round(shTotalChargesNaira * 100);
+
+      let finalBalanceKobo = debitResult.balance;
+      if (shTotalChargesKobo > 0) {
+        const updatedWallet = await this.walletService.forceDebit(
+          senderId,
+          shTotalChargesKobo,
+        );
+        if (updatedWallet) {
+          finalBalanceKobo = updatedWallet.balance;
+          this.notificationService.emitBalanceUpdate(senderId, finalBalanceKobo);
+        }
+      }
+
+      pendingTx.balance = finalBalanceKobo;
       pendingTx.fee = {
         ...fees,
-        safehaven_fee: (shResp.fees as number) ?? 0,
-        safehaven_vat: (shResp.vat as number) ?? 0,
-        safehaven_stamp_duty: (shResp.stampDuty as number) ?? 0,
+        safehaven_fee: shFeesNaira,
+        safehaven_vat: shVatNaira,
+        safehaven_stamp_duty: shStampDutyNaira,
       };
       pendingTx.safehaven_request = transferPayload as unknown as Record<
         string,
