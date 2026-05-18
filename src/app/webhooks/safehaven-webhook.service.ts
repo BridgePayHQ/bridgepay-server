@@ -122,6 +122,20 @@ export class SafeHavenWebhookService {
       reference: data?.paymentReference ?? data?._id ?? null,
     });
 
+    // ── Bypass internal fee sweeps from user transaction history & double-debiting ──
+    if (data) {
+      const isFeeSweep =
+        data.paymentReference?.startsWith('BPT-SWP-') ||
+        data.narration?.startsWith('BridgePay Fee Sweep:');
+
+      if (isFeeSweep) {
+        this.logger.log(
+          `SafeHaven webhook ignored (Fee Sweep bypass): ref=${data.paymentReference ?? 'N/A'}, narration=${data.narration ?? 'N/A'}`,
+        );
+        return;
+      }
+    }
+
     // SafeHaven uses two different outer shapes depending on how the webhook
     // was triggered:
     //   account.credit / account.debit  →  eventType = "account.credit"|"account.debit", type = "transfer"

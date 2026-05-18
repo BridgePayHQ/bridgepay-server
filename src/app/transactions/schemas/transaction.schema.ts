@@ -109,11 +109,33 @@ TransactionSchema.plugin(mongoosePaginate);
 // toObject() is used by service return values; toJSON() by JSON.stringify / express res.json.
 // This is defense-in-depth on top of select:false — create() returns the full document
 // even when select:false is set, so the transform is the last line of defense.
- 
- 
+interface SerializedTransaction {
+  idempotency_key?: string;
+  amount?: number;
+  fee?: {
+    total_bridgepay?: number;
+    safehaven_fee?: number;
+    safehaven_vat?: number;
+    safehaven_stamp_duty?: number;
+  };
+  total_charges?: number;
+  total_amount?: number;
+}
+
 const stripSensitive = (_doc: any, ret: any): void => {
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-  delete ret.idempotency_key;
+  const transaction = ret as SerializedTransaction & Record<string, unknown>;
+  delete transaction.idempotency_key;
+
+  // Dynamically calculate and attach total_charges and total_amount in Naira for API consumers
+  const fee = transaction.fee || {};
+  const totalBridgepay = Number(fee.total_bridgepay || 0);
+  const safehavenFee = Number(fee.safehaven_fee || 0);
+  const safehavenVat = Number(fee.safehaven_vat || 0);
+  const safehavenStampDuty = Number(fee.safehaven_stamp_duty || 0);
+
+  const totalCharges = totalBridgepay + safehavenFee + safehavenVat + safehavenStampDuty;
+  transaction.total_charges = totalCharges;
+  transaction.total_amount = (Number(transaction.amount || 0) / 100) + totalCharges;
 };
 TransactionSchema.set('toObject', { transform: stripSensitive });
 TransactionSchema.set('toJSON', { transform: stripSensitive });
