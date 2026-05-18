@@ -393,6 +393,9 @@ export class SafeHavenWebhookService {
       message: `Your wallet has been credited with ₦${data.amount!.toLocaleString()} via inbound transfer.`,
       reference_id: tx._id.toString(),
       reference_type: 'transaction',
+      metadata: {
+        balance: updatedWallet.balance,
+      },
     });
 
     // Immediate balance update for UI refresh
@@ -454,6 +457,12 @@ export class SafeHavenWebhookService {
           const recipientName = typeof meta?.recipient_name === 'string' ? meta.recipient_name : 'beneficiary';
           const amountNaira = typeof meta?.amount_naira === 'number' ? meta.amount_naira : (existingTx.amount / 100);
 
+          // Get updated wallet for balance emission and metadata
+          const wallet = await this.walletModel.findOne({ user_id: account.user_id, currency_code: 'NGN' });
+          if (wallet) {
+            this.notificationService.emitBalanceUpdate(String(account.user_id), wallet.balance);
+          }
+
           await this.notificationService.enqueueNotification({
             receiver_id: String(account.user_id),
             activity_type: NotificationActivityType.TRANSFER,
@@ -461,13 +470,10 @@ export class SafeHavenWebhookService {
             message: `Your transfer of ₦${amountNaira.toLocaleString()} to ${recipientName} was successful.`,
             reference_id: existingTx._id.toString(),
             reference_type: 'transaction',
+            metadata: {
+              balance: wallet?.balance ?? null,
+            },
           });
-
-          // Get updated wallet for balance emission
-          const wallet = await this.walletModel.findOne({ user_id: account.user_id, currency_code: 'NGN' });
-          if (wallet) {
-            this.notificationService.emitBalanceUpdate(String(account.user_id), wallet.balance);
-          }
         } else {
           this.logger.log(
             `SafeHaven debit webhook: tx already ${existingTx.status} (ref=${data.paymentReference}) — skipping`,
@@ -579,6 +585,9 @@ export class SafeHavenWebhookService {
       message: `Your wallet has been debited with ₦${data.amount!.toLocaleString()}.`,
       reference_id: tx._id.toString(),
       reference_type: 'transaction',
+      metadata: {
+        balance: updatedWallet.balance,
+      },
     });
 
     // Immediate balance update for UI refresh
