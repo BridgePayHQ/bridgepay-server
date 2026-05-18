@@ -36,6 +36,7 @@ import { WalletService } from '../../wallets/services/wallet.service';
 import { Account, AccountDocument } from '../schemas/account.schema';
 import { SafeHavenAuditLogService, SafeHavenOperationType } from '../../audit/safehaven-audit-log.service';
 import { SessionService } from '../../security/services/session.service';
+import { RefreshTokenService } from './refresh-token.service';
 
 @Injectable()
 export class RegistrationService {
@@ -60,6 +61,7 @@ export class RegistrationService {
     private readonly sessionService: SessionService,
     private readonly safeHavenAuditLog: SafeHavenAuditLogService,
     private readonly eventEmitter: EventEmitter2,
+    private readonly refreshTokenService: RefreshTokenService,
   ) {}
 
   // ─── Step 1: Initiate email verification ──────────────────────────────────
@@ -594,8 +596,14 @@ export class RegistrationService {
       },
     });
 
+    const refreshToken = await this.refreshTokenService.createRefreshToken(
+      userId,
+      sessionId,
+    );
+
     return {
       accessToken,
+      refreshToken,
       user: {
         id: userId,
         email: user.email,

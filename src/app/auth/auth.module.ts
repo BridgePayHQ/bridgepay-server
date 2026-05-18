@@ -8,10 +8,12 @@ import {
 import { Account, AccountSchema } from './schemas/account.schema';
 import { User, UserSchema } from '../users/schemas/user.schema';
 import { Address, AddressSchema } from '@common/schemas/address.schema';
+import { RefreshToken, RefreshTokenSchema } from './schemas/refresh-token.schema';
 import { WalletsModule } from '../wallets/wallets.module';
 import { OtpService } from './services/otp.service';
 import { RegistrationService } from './services/registration.service';
 import { AuthService } from './services/auth.service';
+import { RefreshTokenService } from './services/refresh-token.service';
 import { RegistrationSessionGuard } from './guards/registration-session.guard';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { RegistrationController } from './controllers/registration.controller';
@@ -26,6 +28,7 @@ import { AuditModule } from '../audit/audit.module';
       { name: Account.name, schema: AccountSchema },
       { name: User.name, schema: UserSchema },
       { name: Address.name, schema: AddressSchema },
+      { name: RefreshToken.name, schema: RefreshTokenSchema },
     ]),
     SafeHavenModule,
     WalletsModule,
@@ -36,10 +39,12 @@ import { AuditModule } from '../audit/audit.module';
     OtpService,
     RegistrationService,
     AuthService,
+    RefreshTokenService,
     RegistrationSessionGuard,
     JwtAuthGuard,
   ],
   controllers: [RegistrationController, AuthController],
-  exports: [AuthService, OtpService, JwtAuthGuard],
+  exports: [AuthService, OtpService, RefreshTokenService, JwtAuthGuard],
 })
 export class AuthModule {}
+
