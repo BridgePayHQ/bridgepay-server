@@ -133,7 +133,7 @@ export class AuthController {
     res.cookie('refresh_token', refreshToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
-      sameSite: 'strict',
+      sameSite: 'lax',
       path: '/api/v1/auth',
       maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
     });
@@ -247,7 +247,7 @@ export class AuthController {
       res.cookie('refresh_token', newRawToken, {
         httpOnly: true,
         secure: process.env.NODE_ENV === 'production',
-        sameSite: 'strict',
+        sameSite: 'lax',
         path: '/api/v1/auth',
         maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
       });
@@ -257,7 +257,7 @@ export class AuthController {
       res.clearCookie('refresh_token', {
         httpOnly: true,
         secure: process.env.NODE_ENV === 'production',
-        sameSite: 'strict',
+        sameSite: 'lax',
         path: '/api/v1/auth',
       });
       if (error instanceof UnauthorizedException) throw error;
@@ -285,7 +285,7 @@ export class AuthController {
     res.clearCookie('refresh_token', {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
-      sameSite: 'strict',
+      sameSite: 'lax',
       path: '/api/v1/auth',
     });
 
