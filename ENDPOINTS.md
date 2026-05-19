@@ -161,7 +161,45 @@ Finalize login and receive JWT.
   }
   ```
 
-### 2.4 Register: Initiate
+### 2.4 Auth: Refresh Token
+
+Silent refresh of access tokens using HTTP-Only refresh cookie. Sets new cookie automatically.
+
+- **URL**: `/auth/token/refresh`
+- **Method**: `POST`
+- **Auth Required**: No (Uses `refresh_token` HTTP-Only Cookie)
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "Token refreshed successfully",
+      "data": {
+        "accessToken": "ey..."
+      }
+    }
+    ```
+
+### 2.5 Auth: Logout
+
+Revoke active session and clear the `refresh_token` HTTP-Only cookie.
+
+- **URL**: `/auth/logout`
+- **Method**: `POST`
+- **Auth Required**: No (Uses `refresh_token` HTTP-Only Cookie)
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "Logout successful",
+      "data": null
+    }
+    ```
+
+### 2.6 Register: Initiate
 
 Start registration flow with email OTP.
 
@@ -170,7 +208,7 @@ Start registration flow with email OTP.
 - **Auth Required**: No
 - **Request Body**:
   ```json
-  { "email": "newuser@example.com", "referral_code": "REF123" }
+  { "email": "newuser@example.com", "referral_code": "bp3x9k" }
   ```
 - **Success Response**:
   ```json
@@ -181,7 +219,7 @@ Start registration flow with email OTP.
   }
   ```
 
-### 2.5 Register: Verify Email
+### 2.7 Register: Verify Email
 
 Verify email OTP to get a `sessionToken`.
 
@@ -201,7 +239,7 @@ Verify email OTP to get a `sessionToken`.
   }
   ```
 
-### 2.6 Register: Submit Identity
+### 2.8 Register: Submit Identity
 
 Provide account type and BVN/NIN. Triggers SafeHaven OTP to the phone linked to the identity.
 
@@ -231,7 +269,7 @@ Provide account type and BVN/NIN. Triggers SafeHaven OTP to the phone linked to 
   }
   ```
 
-### 2.7 Register: Verify Identity OTP
+### 2.9 Register: Verify Identity OTP
 
 Verify the OTP sent to the phone linked to identity.
 
@@ -250,7 +288,7 @@ Verify the OTP sent to the phone linked to identity.
   }
   ```
 
-### 2.8 Register: Preview Identity
+### 2.10 Register: Preview Identity
 
 Returns confirmed name and DOB.
 
@@ -265,7 +303,7 @@ Returns confirmed name and DOB.
   }
   ```
 
-### 2.9 Register: Complete
+### 2.11 Register: Complete
 
 Set password and finalize registration.
 
@@ -285,7 +323,7 @@ Set password and finalize registration.
   }
   ```
 
-### 2.10 Profile: Get Full Profile
+### 2.12 Profile: Get Full Profile
 
 Retrieve all personal and account details.
 
@@ -309,7 +347,7 @@ Retrieve all personal and account details.
   }
   ```
 
-### 2.11 Profile: Dashboard Data
+### 2.13 Profile: Dashboard Data
 
 Retrieve balance and core metadata.
 
@@ -321,6 +359,11 @@ Retrieve balance and core metadata.
   {
     "status": "success",
     "data": {
+      "user": {
+        "username": "olatilewa",
+        "firstname": "John",
+        "lastname": "Doe"
+      },
       "naira_balance": 5000.5,
       "usd_equivalent": 3.33,
       "account": { "account_number": "0123456789", "bank_name": "SafeHaven" }
@@ -328,7 +371,7 @@ Retrieve balance and core metadata.
   }
   ```
 
-### 2.12 Profile: Update Employment
+### 2.14 Profile: Update Employment
 
 Update user employment status.
 
@@ -344,7 +387,7 @@ Update user employment status.
   { "status": "success", "message": "Profile updated successfully" }
   ```
 
-### 2.13 Profile: Update Username
+### 2.15 Profile: Update Username
 
 Set or update unique username.
 
@@ -360,7 +403,7 @@ Set or update unique username.
   { "status": "success", "message": "Username updated successfully" }
   ```
 
-### 2.14 Profile: Update Address
+### 2.16 Profile: Update Address
 
 Set residential address for KYC Tier 2.
 
@@ -382,7 +425,7 @@ Set residential address for KYC Tier 2.
   { "status": "success", "message": "Address updated successfully" }
   ```
 
-### 2.15 Transactions: Recent
+### 2.17 Transactions: Recent
 
 Get 10 most recent transactions.
 
@@ -397,7 +440,7 @@ Get 10 most recent transactions.
   }
   ```
 
-### 2.16 Transactions: Filtered
+### 2.18 Transactions: Filtered
 
 Paginated list with filters.
 
@@ -413,7 +456,55 @@ Paginated list with filters.
   }
   ```
 
-### 2.17 Transfers: Banks
+### 2.19 Transactions: Metrics
+
+Retrieve inflows and outflows statistics for the authenticated user, optionally filtered.
+
+- **URL**: `/users/transactions/metrics`
+- **Method**: `GET`
+- **Auth Required**: Yes (JWT)
+- **Query Params**: `type`, `status`, `startDate`, `endDate`
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "data": {
+        "inflow": 1500000,
+        "outflow": 520000
+      }
+    }
+    ```
+
+### 2.20 Transactions: Details
+
+Retrieve complete details for a specific transaction by ID.
+
+- **URL**: `/users/transactions/:id`
+- **Method**: `GET`
+- **Auth Required**: Yes (JWT)
+- **URL Params**: `:id` (Transaction ObjectId)
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "Transaction retrieved successfully",
+      "data": {
+        "_id": "603d2b...",
+        "amount": 500000,
+        "type": "bank-transfer",
+        "status": "completed",
+        "reference": "BP-123456789",
+        "remark": "Lunch payment",
+        "createdAt": "2026-05-14T12:00:00.000Z"
+      }
+    }
+    ```
+
+### 2.21 Transfers: Banks
 
 Get list of supported banks.
 
@@ -428,7 +519,7 @@ Get list of supported banks.
   }
   ```
 
-### 2.18 Transfers: Resolve Recipient
+### 2.22 Transfers: Resolve Recipient
 
 Lookup account details before transfer.
 
@@ -447,7 +538,7 @@ Lookup account details before transfer.
   }
   ```
 
-### 2.19 Transfers: Initiate
+### 2.23 Transfers: Initiate
 
 Start an idempotent transfer.
 
@@ -468,7 +559,7 @@ Start an idempotent transfer.
   }
   ```
 
-### 2.20 Transfers: Confirm
+### 2.24 Transfers: Confirm
 
 Finalize transfer with PIN.
 
@@ -485,7 +576,7 @@ Finalize transfer with PIN.
   { "status": "success", "message": "Transfer completed successfully" }
   ```
 
-### 2.21 Security: Forgot Password
+### 2.25 Security: Forgot Password
 
 Initiate password reset.
 
@@ -504,7 +595,7 @@ Initiate password reset.
   }
   ```
 
-### 2.22 Security: Reset Password
+### 2.26 Security: Reset Password
 
 Reset password with OTP.
 
@@ -520,7 +611,7 @@ Reset password with OTP.
   { "status": "success", "message": "Password has been reset successfully" }
   ```
 
-### 2.23 Security: Change Password
+### 2.27 Security: Change Password
 
 Update password while logged in.
 
@@ -536,7 +627,7 @@ Update password while logged in.
   { "status": "success", "message": "Password changed successfully" }
   ```
 
-### 2.24 Security: Active Sessions
+### 2.28 Security: Active Sessions
 
 List all logged-in devices.
 
@@ -558,7 +649,7 @@ List all logged-in devices.
   }
   ```
 
-### 2.25 Security: Revoke Session
+### 2.29 Security: Revoke Session
 
 Logout a specific device.
 
@@ -568,7 +659,7 @@ Logout a specific device.
 - **Success Response**:
   - **Code**: 204 No Content
 
-### 2.26 Security: Get Next of Kin
+### 2.30 Security: Get Next of Kin
 
 Retrieve next of kin details for the authenticated user.
 
@@ -600,7 +691,7 @@ Retrieve next of kin details for the authenticated user.
   }
   ```
 
-### 2.27 Security: Update Next of Kin
+### 2.31 Security: Update Next of Kin
 
 Create or update next of kin details (always PATCH — upserts on first call).
 
@@ -642,7 +733,25 @@ Create or update next of kin details (always PATCH — upserts on first call).
   }
   ```
 
-### 2.28 PIN: Create
+### 2.32 Security: Deactivate Account
+
+Soft delete/deactivate the user's account and log them out.
+
+- **URL**: `/users/deactivate`
+- **Method**: `POST`
+- **Auth Required**: Yes (JWT)
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "Your account has been deactivated successfully",
+      "data": null
+    }
+    ```
+
+### 2.33 PIN: Create
 
 Set transaction PIN.
 
@@ -658,7 +767,7 @@ Set transaction PIN.
   { "status": "success", "message": "Transaction PIN created successfully" }
   ```
 
-### 2.29 PIN: Forgot/Reset
+### 2.34 PIN: Forgot/Reset
 
 Initiate or complete PIN reset via email OTP.
 
@@ -677,7 +786,7 @@ Initiate or complete PIN reset via email OTP.
   }
   ```
 
-### 2.30 KYC: Tiers
+### 2.35 KYC: Tiers
 
 Check available tiers and limits.
 
@@ -689,13 +798,13 @@ Check available tiers and limits.
   {
     "status": "success",
     "data": {
-      "tiers": [{ "level": 1, "daily_limit": 50000 }],
+      "tiers": [{ "level": 1, "daily_limit": 5000000 }],
       "current_tier": 0
     }
   }
   ```
 
-### 2.31 KYC: Submit Document
+### 2.36 KYC: Submit Document
 
 Upload document for verification.
 
@@ -715,7 +824,7 @@ Upload document for verification.
   { "status": "success", "message": "Document submitted successfully" }
   ```
 
-### 2.32 KYC: Status
+### 2.37 KYC: Status
 
 Get current KYC document submission status for the authenticated user.
 
@@ -743,7 +852,7 @@ Get current KYC document submission status for the authenticated user.
   }
   ```
 
-### 2.33 Notifications: List
+### 2.38 Notifications: List
 
 Paginated history of alerts.
 
@@ -761,7 +870,47 @@ Paginated history of alerts.
   }
   ```
 
-### 2.34 Notifications: Update Preferences
+### 2.39 Notifications: Mark Read
+
+Mark a single notification as read by its ID.
+
+- **URL**: `/notifications/:id/read`
+- **Method**: `PATCH`
+- **Auth Required**: Yes (JWT)
+- **URL Params**: `:id` (Notification ObjectId)
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "Notification marked as read",
+      "data": {
+        "_id": "603d2b...",
+        "read_at": "2026-05-14T12:00:00.000Z"
+      }
+    }
+    ```
+
+### 2.40 Notifications: Mark All Read
+
+Mark all notifications as read for the authenticated user.
+
+- **URL**: `/notifications/mark-all-read`
+- **Method**: `PATCH`
+- **Auth Required**: Yes (JWT)
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "All notifications marked as read",
+      "data": null
+    }
+    ```
+
+### 2.41 Notifications: Update Preferences
 
 Update notification delivery preferences. All fields are optional — send only the ones you want to change.
 
@@ -820,9 +969,31 @@ Verify admin existence.
   { "status": "success", "message": "Admin identity verified" }
   ```
 
-### 3.2 Auth: OTP Verify
+### 3.2 Auth: Authenticate Admin
 
-Finalize admin login.
+Step 2 of Admin login flow. Verify password and trigger Admin OTP.
+
+- **URL**: `/admin/auth/login/authenticate`
+- **Method**: `POST`
+- **Auth Required**: No
+- **Request Body**:
+  ```json
+  { "identity": "admin@bridgepay.com", "password": "secureadminpassword" }
+  ```
+- **Success Response**:
+  - **Code**: 200 OK
+  - **Content**:
+    ```json
+    {
+      "status": "success",
+      "message": "Admin authenticated — Verification code sent",
+      "data": null
+    }
+    ```
+
+### 3.3 Auth: OTP Verify
+
+Finalize admin login and receive session JWT.
 
 - **URL**: `/admin/auth/login/otp-verify`
 - **Method**: `POST`
@@ -836,7 +1007,7 @@ Finalize admin login.
   { "status": "success", "data": { "accessToken": "ey..." } }
   ```
 
-### 3.3 Invite: Cold
+### 3.4 Invite: Cold
 
 Seed initial admins with secret key.
 
@@ -852,7 +1023,7 @@ Seed initial admins with secret key.
   { "status": "success", "message": "Admin invited successfully" }
   ```
 
-### 3.4 Invite: New Admin
+### 3.5 Invite: New Admin
 
 Invite admin via existing session.
 
@@ -868,7 +1039,7 @@ Invite admin via existing session.
   { "status": "success", "message": "Admin invited successfully" }
   ```
 
-### 3.5 KYC: List Pending
+### 3.6 KYC: List Pending
 
 Get documents awaiting review.
 
@@ -883,7 +1054,7 @@ Get documents awaiting review.
   }
   ```
 
-### 3.6 KYC: Review Document
+### 3.7 KYC: Review Document
 
 Approve or Reject KYC.
 
@@ -899,7 +1070,7 @@ Approve or Reject KYC.
   { "status": "success", "message": "Document review completed" }
   ```
 
-### 3.7 Tiers: List All
+### 3.8 Tiers: List All
 
 Get all configured KYC tier levels.
 
@@ -932,7 +1103,7 @@ Get all configured KYC tier levels.
   }
   ```
 
-### 3.8 Tiers: Create
+### 3.9 Tiers: Create
 
 Create a new KYC tier level.
 
@@ -967,7 +1138,7 @@ Create a new KYC tier level.
   { "status": "success", "message": "Tier created successfully", "data": { ... } }
   ```
 
-### 3.9 Tiers: Update
+### 3.10 Tiers: Update
 
 Update an existing KYC tier by its level number.
 
@@ -1001,7 +1172,7 @@ Update an existing KYC tier by its level number.
 
 Returns the user's referral code, stats, and current commission balance.
 
-- **URL**: `/api/v1/referral/dashboard`
+- **URL**: `/referral/dashboard`
 - **Method**: `GET`
 - **Auth Required**: Yes (JWT)
 - **Success Response**:
@@ -1016,8 +1187,7 @@ Returns the user's referral code, stats, and current commission balance.
       "total_commissions_earned_naira": 125.50,
       "commission_balance_naira": 45.00,
       "_links": {
-        "earnings": { "href": "/api/v1/referral/earnings", "method": "GET" },
-        "withdraw": { "href": "/api/v1/referral/withdraw", "method": "POST" }
+        "earnings": { "href": "/api/v1/referral/earnings", "method": "GET" }
       }
     }
   }
@@ -1027,7 +1197,7 @@ Returns the user's referral code, stats, and current commission balance.
 
 Returns a paginated list of individual commission credits.
 
-- **URL**: `/api/v1/referral/earnings`
+- **URL**: `/referral/earnings`
 - **Method**: `GET`
 - **Auth Required**: Yes (JWT)
 - **Query Params**: `page` (default: 1), `limit` (default: 20)

@@ -135,6 +135,7 @@ export class UsersService {
 
     return {
       user: {
+        username: user.username || null,
         firstname: user.firstname,
         lastname: user.lastname,
       },
