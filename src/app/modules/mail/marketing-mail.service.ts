@@ -54,31 +54,52 @@ export class MarketingMailService {
     return `
 <!DOCTYPE html>
 <html lang="en">
-<head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/></head>
-<body style="margin:0;padding:0;background:#f4f4f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Rethink+Sans:ital,wght@0,400..800;1,400..800&display=swap" rel="stylesheet">
+</head>
+<body style="margin:0;padding:0;background:#f4f4f7;font-family:'Rethink Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;-webkit-font-smoothing:antialiased;">
   <table width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f7;padding:40px 0;">
     <tr><td align="center">
       <table width="560" cellpadding="0" cellspacing="0"
-             style="background:#fff;border-radius:8px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,.08);">
+             style="background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 4px 12px rgba(0,0,0,0.05);border:1px solid #eef0f3;">
         <tr>
           <td style="background:#6c63ff;padding:32px 40px;">
-            <h1 style="margin:0;color:#fff;font-size:24px;font-weight:700;">BridgePay</h1>
+            <table cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
+              <tr>
+                <td style="vertical-align:middle;padding-right:12px;">
+                  <img src="https://api.bridgepay.com.ng/public/Bridgepay_logo.png" alt="BridgePay" style="height:28px;width:auto;display:block;filter:brightness(0) invert(1);" />
+                </td>
+                <td style="vertical-align:middle;">
+                  <h1 style="margin:0;color:#fff;font-size:24px;font-weight:800;letter-spacing:-0.5px;line-height:28px;">BridgePay</h1>
+                </td>
+              </tr>
+            </table>
           </td>
         </tr>
         <tr>
           <td style="padding:40px;">
-            <h2 style="margin:0 0 20px;color:#1a1a2e;font-size:22px;">${heading}</h2>
-            <div style="color:#555;font-size:15px;line-height:1.8;">${body}</div>
+            <h2 style="margin:0 0 20px;color:#1a1a2e;font-size:22px;font-weight:700;">${heading}</h2>
+            <div style="color:#4f4f66;font-size:15px;line-height:1.8;">${body}</div>
             ${ctaBlock}
-            <p style="margin:32px 0 0;color:#aaa;font-size:12px;border-top:1px solid #eee;padding-top:20px;">
+            <p style="margin:32px 0 0;color:#88889d;font-size:12px;border-top:1px solid #f0f0f5;padding-top:20px;">
               You're receiving this because you have a BridgePay account.
               To manage your email preferences, visit your notification settings.
             </p>
           </td>
         </tr>
         <tr>
-          <td style="padding:24px 40px;border-top:1px solid #eee;">
-            <p style="margin:0;color:#aaa;font-size:12px;">&#169; ${new Date().getFullYear()} BridgePay &middot; Lagos, Nigeria</p>
+          <td style="padding:24px 40px;background-color:#f9f9fb;border-top:1px solid #eef0f3;">
+            <p style="margin:0 0 12px 0;font-size:12px;color:#88889d;line-height:1.8;">
+              &#x2709;&nbsp; Email: <a href="mailto:support@bridgepay.com.ng" style="color:#6c63ff;text-decoration:none;font-weight:500;">support@bridgepay.com.ng</a><br>
+              &#x1F4DE;&nbsp; Support (Calls & WhatsApp): <a href="https://wa.me/2349133820885" style="color:#6c63ff;text-decoration:none;font-weight:500;">+234 913 382 0885</a>
+            </p>
+            <p style="margin:16px 0 0 0;font-size:11px;color:#a3a3bb;font-weight:500;">
+              Copyright &copy; ${new Date().getFullYear()} BridgePay. All rights reserved. &middot; <a href="https://bridgepay.com.ng" target="_blank" style="color:#a3a3bb;text-decoration:underline;">www.bridgepay.com.ng</a>
+            </p>
           </td>
         </tr>
       </table>

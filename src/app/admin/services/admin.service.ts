@@ -79,8 +79,11 @@ export class AdminService {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Welcome to BridgePay Portal</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Rethink+Sans:ital,wght@0,400..800;1,400..800&display=swap" rel="stylesheet">
 </head>
-<body style="margin:0;padding:0;background-color:#f4f4f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
+<body style="margin:0;padding:0;background-color:#f4f4f7;font-family:'Rethink Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
   <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#f4f4f7;padding:40px 0;">
     <tr>
       <td align="center">
@@ -93,11 +96,14 @@ export class AdminService {
           <!-- Header -->
           <tr>
             <td style="padding:32px 40px 16px 40px;">
-              <table width="100%" cellpadding="0" cellspacing="0">
+              <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
                 <tr>
-                  <td>
-                    <div style="font-size:22px;font-weight:800;color:#1a1a2e;letter-spacing:-0.5px;margin-bottom:4px;">BridgePay</div>
-                    <div style="font-size:11px;color:#6c63ff;font-weight:700;text-transform:uppercase;letter-spacing:1px;">🛡️ Administrative Invitation</div>
+                  <td style="vertical-align:middle;padding-right:8px;">
+                    <img src="https://api.bridgepay.com.ng/public/Bridgepay_logo.png" alt="BridgePay" style="height:24px;width:auto;display:block;" />
+                  </td>
+                  <td style="vertical-align:middle;">
+                    <div style="font-size:22px;font-weight:800;color:#1a1a2e;letter-spacing:-0.5px;line-height:24px;margin-bottom:2px;">BridgePay</div>
+                    <div style="font-size:11px;color:#6c63ff;font-weight:700;text-transform:uppercase;letter-spacing:1px;line-height:1;">🛡️ Administrative Invitation</div>
                   </td>
                 </tr>
               </table>
@@ -145,11 +151,12 @@ export class AdminService {
           <!-- Footer -->
           <tr>
             <td style="padding:24px 40px;background-color:#f9f9fb;border-top:1px solid #eef0f3;text-align:center;">
-              <p style="margin:0 0 8px 0;font-size:11px;color:#a3a3bb;font-weight:500;">
-                Copyright &copy; ${new Date().getFullYear()} BridgePay. All rights reserved.
+              <p style="margin:0 0 12px 0;font-size:12px;color:#88889d;line-height:1.8;">
+                &#x2709;&nbsp; Email: <a href="mailto:support@bridgepay.com.ng" style="color:#6c63ff;text-decoration:none;font-weight:500;">support@bridgepay.com.ng</a><br>
+                &#x1F4DE;&nbsp; Support (Calls & WhatsApp): <a href="https://wa.me/2349133820885" style="color:#6c63ff;text-decoration:none;font-weight:500;">+234 913 382 0885</a>
               </p>
-              <p style="margin:0;font-size:11px;color:#a3a3bb;font-weight:500;">
-                <a href="https://bridgepay.com.ng" target="_blank" style="color:#88889d;text-decoration:underline;">www.bridgepay.com.ng</a> &middot; <a href="mailto:support@bridgepay.com.ng" style="color:#88889d;text-decoration:underline;">support@bridgepay.com.ng</a>
+              <p style="margin:16px 0 0 0;font-size:11px;color:#a3a3bb;font-weight:500;">
+                Copyright &copy; ${new Date().getFullYear()} BridgePay. All rights reserved. &middot; <a href="https://bridgepay.com.ng" target="_blank" style="color:#a3a3bb;text-decoration:underline;">www.bridgepay.com.ng</a>
               </p>
             </td>
           </tr>
