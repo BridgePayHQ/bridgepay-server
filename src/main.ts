@@ -7,6 +7,7 @@ import helmet from 'helmet';
 import compression from 'compression';
 import cookieParser from 'cookie-parser';
 import * as bodyParser from 'body-parser';
+import { join } from 'path';
 import { AppModule } from './app.module';
 import { AppExceptionFilter } from './common/exceptions/app.exception-filter';
 import { ResponseInterceptor } from './common/interceptors/response.interceptor';
@@ -19,6 +20,11 @@ async function bootstrap() {
 
   const configService = app.get(ConfigService);
   const mainLogger = new Logger('Bootstrap');
+
+  // Serve static assets from the public folder
+  app.useStaticAssets(join(process.cwd(), 'public'), {
+    prefix: '/public/',
+  });
 
   // Trust proxy hops so req.ip and X-Forwarded-For are read correctly behind
   // load balancers and Cloudflare. In development, trust only one hop (the

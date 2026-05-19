@@ -200,8 +200,11 @@ export class NotificationMailService {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Welcome to BridgePay</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Rethink+Sans:ital,wght@0,400..800;1,400..800&display=swap" rel="stylesheet">
 </head>
-<body style="margin:0;padding:0;background-color:#f4f4f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
+<body style="margin:0;padding:0;background-color:#f4f4f7;font-family:'Rethink Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
   <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#f4f4f7;padding:32px 0;">
     <tr>
       <td align="center">
@@ -215,11 +218,14 @@ export class NotificationMailService {
           <!-- Header (Brand & Title) -->
           <tr>
             <td style="padding:32px 40px 16px 40px;">
-              <table width="100%" cellpadding="0" cellspacing="0">
+              <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
                 <tr>
-                  <td>
-                    <div style="font-size:22px;font-weight:800;color:#1a1a2e;letter-spacing:-0.5px;margin-bottom:4px;">BridgePay</div>
-                    <div style="font-size:12px;color:#88889d;font-weight:500;text-transform:uppercase;letter-spacing:1px;">Welcome Onboard</div>
+                  <td style="vertical-align:middle;padding-right:8px;">
+                    <img src="https://api.bridgepay.com.ng/public/Bridgepay_logo.png" alt="BridgePay" style="height:24px;width:auto;display:block;" />
+                  </td>
+                  <td style="vertical-align:middle;">
+                    <div style="font-size:22px;font-weight:800;color:#1a1a2e;letter-spacing:-0.5px;line-height:24px;margin-bottom:2px;">BridgePay</div>
+                    <div style="font-size:12px;color:#88889d;font-weight:500;text-transform:uppercase;letter-spacing:1px;line-height:1;">Welcome Onboard</div>
                   </td>
                 </tr>
               </table>
@@ -339,8 +345,11 @@ export class NotificationMailService {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Account Update Confirmed</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Rethink+Sans:ital,wght@0,400..800;1,400..800&display=swap" rel="stylesheet">
 </head>
-<body style="margin:0;padding:0;background-color:#f4f4f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
+<body style="margin:0;padding:0;background-color:#f4f4f7;font-family:'Rethink Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
   <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#f4f4f7;padding:32px 0;">
     <tr>
       <td align="center">
@@ -354,11 +363,14 @@ export class NotificationMailService {
           <!-- Header (Brand & Title) -->
           <tr>
             <td style="padding:32px 40px 16px 40px;">
-              <table width="100%" cellpadding="0" cellspacing="0">
+              <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
                 <tr>
-                  <td>
-                    <div style="font-size:22px;font-weight:800;color:#1a1a2e;letter-spacing:-0.5px;margin-bottom:4px;">BridgePay</div>
-                    <div style="font-size:12px;color:#88889d;font-weight:500;text-transform:uppercase;letter-spacing:1px;">Account Modification</div>
+                  <td style="vertical-align:middle;padding-right:8px;">
+                    <img src="https://api.bridgepay.com.ng/public/Bridgepay_logo.png" alt="BridgePay" style="height:24px;width:auto;display:block;" />
+                  </td>
+                  <td style="vertical-align:middle;">
+                    <div style="font-size:22px;font-weight:800;color:#1a1a2e;letter-spacing:-0.5px;line-height:24px;margin-bottom:2px;">BridgePay</div>
+                    <div style="font-size:12px;color:#88889d;font-weight:500;text-transform:uppercase;letter-spacing:1px;line-height:1;">Account Modification</div>
                   </td>
                 </tr>
               </table>
@@ -465,8 +477,11 @@ export class NotificationMailService {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Successful Login</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Rethink+Sans:ital,wght@0,400..800;1,400..800&display=swap" rel="stylesheet">
 </head>
-<body style="margin:0;padding:0;background-color:#f4f4f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
+<body style="margin:0;padding:0;background-color:#f4f4f7;font-family:'Rethink Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
   <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#f4f4f7;padding:32px 0;">
     <tr>
       <td align="center">
@@ -480,11 +495,14 @@ export class NotificationMailService {
           <!-- Header (Brand & Title) -->
           <tr>
             <td style="padding:32px 40px 16px 40px;">
-              <table width="100%" cellpadding="0" cellspacing="0">
+              <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
                 <tr>
-                  <td>
-                    <div style="font-size:22px;font-weight:800;color:#1a1a2e;letter-spacing:-0.5px;margin-bottom:4px;">BridgePay</div>
-                    <div style="font-size:12px;color:#88889d;font-weight:500;text-transform:uppercase;letter-spacing:1px;">Security Notification</div>
+                  <td style="vertical-align:middle;padding-right:8px;">
+                    <img src="https://api.bridgepay.com.ng/public/Bridgepay_logo.png" alt="BridgePay" style="height:24px;width:auto;display:block;" />
+                  </td>
+                  <td style="vertical-align:middle;">
+                    <div style="font-size:22px;font-weight:800;color:#1a1a2e;letter-spacing:-0.5px;line-height:24px;margin-bottom:2px;">BridgePay</div>
+                    <div style="font-size:12px;color:#88889d;font-weight:500;text-transform:uppercase;letter-spacing:1px;line-height:1;">Security Notification</div>
                   </td>
                 </tr>
               </table>
@@ -606,8 +624,11 @@ export class NotificationMailService {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Security Alert: New Device Login</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Rethink+Sans:ital,wght@0,400..800;1,400..800&display=swap" rel="stylesheet">
 </head>
-<body style="margin:0;padding:0;background-color:#f4f4f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
+<body style="margin:0;padding:0;background-color:#f4f4f7;font-family:'Rethink Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
   <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#f4f4f7;padding:32px 0;">
     <tr>
       <td align="center">
@@ -621,11 +642,14 @@ export class NotificationMailService {
           <!-- Header (Brand & Title) -->
           <tr>
             <td style="padding:32px 40px 16px 40px;">
-              <table width="100%" cellpadding="0" cellspacing="0">
+              <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
                 <tr>
-                  <td>
-                    <div style="font-size:22px;font-weight:800;color:#1a1a2e;letter-spacing:-0.5px;margin-bottom:4px;">BridgePay</div>
-                    <div style="font-size:12px;color:#e65100;font-weight:700;text-transform:uppercase;letter-spacing:1px;">⚠️ Security Alert</div>
+                  <td style="vertical-align:middle;padding-right:8px;">
+                    <img src="https://api.bridgepay.com.ng/public/Bridgepay_logo.png" alt="BridgePay" style="height:24px;width:auto;display:block;" />
+                  </td>
+                  <td style="vertical-align:middle;">
+                    <div style="font-size:22px;font-weight:800;color:#1a1a2e;letter-spacing:-0.5px;line-height:24px;margin-bottom:2px;">BridgePay</div>
+                    <div style="font-size:12px;color:#e65100;font-weight:700;text-transform:uppercase;letter-spacing:1px;line-height:1;">⚠️ Security Alert</div>
                   </td>
                 </tr>
               </table>
@@ -751,8 +775,11 @@ export class NotificationMailService {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Security Update Notification</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Rethink+Sans:ital,wght@0,400..800;1,400..800&display=swap" rel="stylesheet">
 </head>
-<body style="margin:0;padding:0;background-color:#f4f4f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
+<body style="margin:0;padding:0;background-color:#f4f4f7;font-family:'Rethink Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
   <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#f4f4f7;padding:32px 0;">
     <tr>
       <td align="center">
@@ -766,11 +793,14 @@ export class NotificationMailService {
           <!-- Header (Brand & Title) -->
           <tr>
             <td style="padding:32px 40px 16px 40px;">
-              <table width="100%" cellpadding="0" cellspacing="0">
+              <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
                 <tr>
-                  <td>
-                    <div style="font-size:22px;font-weight:800;color:#1a1a2e;letter-spacing:-0.5px;margin-bottom:4px;">BridgePay</div>
-                    <div style="font-size:12px;color:${alertColor};font-weight:700;text-transform:uppercase;letter-spacing:1px;">🔒 Security Alert</div>
+                  <td style="vertical-align:middle;padding-right:8px;">
+                    <img src="https://api.bridgepay.com.ng/public/Bridgepay_logo.png" alt="BridgePay" style="height:24px;width:auto;display:block;" />
+                  </td>
+                  <td style="vertical-align:middle;">
+                    <div style="font-size:22px;font-weight:800;color:#1a1a2e;letter-spacing:-0.5px;line-height:24px;margin-bottom:2px;">BridgePay</div>
+                    <div style="font-size:12px;color:${alertColor};font-weight:700;text-transform:uppercase;letter-spacing:1px;line-height:1;">🔒 Security Alert</div>
                   </td>
                 </tr>
               </table>
@@ -950,26 +980,38 @@ export class NotificationMailService {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>${accentText}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Rethink+Sans:ital,wght@0,400..800;1,400..800&display=swap" rel="stylesheet">
 </head>
-<body style="margin:0;padding:0;background-color:#f4f4f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
+<body style="margin:0;padding:0;background-color:#f4f4f7;font-family:'Rethink Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
   <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#f4f4f7;padding:32px 0;">
     <tr>
       <td align="center">
         <!-- Main Card -->
         <table width="100%" max-width="600" cellpadding="0" cellspacing="0" style="max-width:580px;background-color:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 4px 12px rgba(0,0,0,0.05);border:1px solid #eef0f3;">
-          <!-- Purple Top Brand Bar -->
+          <!-- Top Geometric Header Banner -->
           <tr>
-            <td style="background-color:${brandColor};height:6px;font-size:0;line-height:0;">&nbsp;</td>
+            <td style="padding:0;font-size:0;line-height:0;text-align:center;">
+              <img 
+                src="${isCredit ? 'https://api.bridgepay.com.ng/public/IMG_0627.PNG' : 'https://api.bridgepay.com.ng/public/IMG_0626.PNG'}" 
+                alt="BridgePay ${accentText}" 
+                style="width:100%;max-width:600px;display:block;border-top-left-radius:12px;border-top-right-radius:12px;height:auto;" 
+              />
+            </td>
           </tr>
           
           <!-- Header (Brand & Title) -->
           <tr>
             <td style="padding:32px 40px 16px 40px;">
-              <table width="100%" cellpadding="0" cellspacing="0">
+              <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
                 <tr>
-                  <td>
-                    <div style="font-size:22px;font-weight:800;color:#1a1a2e;letter-spacing:-0.5px;margin-bottom:4px;">BridgePay</div>
-                    <div style="font-size:12px;color:#88889d;font-weight:500;text-transform:uppercase;letter-spacing:1px;">The Smarter Way to Pay</div>
+                  <td style="vertical-align:middle;padding-right:8px;">
+                    <img src="https://api.bridgepay.com.ng/public/Bridgepay_logo.png" alt="BridgePay" style="height:24px;width:auto;display:block;" />
+                  </td>
+                  <td style="vertical-align:middle;">
+                    <div style="font-size:22px;font-weight:800;color:#1a1a2e;letter-spacing:-0.5px;line-height:24px;margin-bottom:2px;">BridgePay</div>
+                    <div style="font-size:12px;color:#88889d;font-weight:500;text-transform:uppercase;letter-spacing:1px;line-height:1;">The Smarter Way to Pay</div>
                   </td>
                 </tr>
               </table>
