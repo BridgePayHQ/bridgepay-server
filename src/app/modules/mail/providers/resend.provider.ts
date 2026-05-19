@@ -41,7 +41,7 @@ export class ResendMailProvider extends BaseMailProvider {
           ];
 
       const { data, error } = await this.client.emails.send({
-        from: `${fromName} <alerts@${this.verifiedDomain}>`,
+        from: `${fromName} <no-reply@${this.verifiedDomain}>`,
         to: toAddresses,
         subject: options.subject,
         html: options.html,

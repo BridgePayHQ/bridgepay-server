@@ -29,7 +29,7 @@ export class MailService implements OnModuleInit {
 
     const senderEmail =
       this.configService.get<string>('RESEND_SENDER_EMAIL') ??
-      'alerts@alerts.bridgepay.com.ng';
+      'no-reply@alerts.bridgepay.com.ng';
     const senderName =
       this.configService.get<string>('RESEND_SENDER_NAME') ?? 'BridgePay';
     const defaultFrom = `${senderName} <${senderEmail}>`;
