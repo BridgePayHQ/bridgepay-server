@@ -715,14 +715,16 @@ export class TransfersService {
     feeNaira: number,
     originalRef: string,
   ): Promise<void> {
-    const revenueAccount = this.configService.get<string>(
-      'SAFEHAVEN_DEBIT_ACCOUNT',
-    );
+    const revenueAccount =
+      this.configService.get<string>('SAFEHAVEN_REVENUE_ACCOUNT') ||
+      this.configService.get<string>('SAFEHAVEN_DEBIT_ACCOUNT');
     const bankCode =
       this.configService.get<string>('SAFEHAVEN_BANK_CODE') || '999240';
 
     if (!revenueAccount) {
-      throw new Error('SAFEHAVEN_DEBIT_ACCOUNT not configured');
+      throw new Error(
+        'Neither SAFEHAVEN_REVENUE_ACCOUNT nor SAFEHAVEN_DEBIT_ACCOUNT is configured',
+      );
     }
 
     const reference = `BPT-SWP-${originalRef}`;

@@ -281,7 +281,7 @@ export class NotificationMailService {
                   <tr>
                     <td style="font-size:12px;color:#88889d;line-height:1.8;">
                       &#x2709;&nbsp; Email: <a href="mailto:support@bridgepay.com.ng" style="color:${brandColor};text-decoration:none;font-weight:500;">support@bridgepay.com.ng</a><br>
-                      &#x1F4DE;&nbsp; Customer Care: +234 1 888 5688
+                      &#x1F4DE;&nbsp; Support (Calls & WhatsApp): <a href="https://wa.me/2349133820885" style="color:${brandColor};text-decoration:none;font-weight:500;">+234 913 382 0885</a>
                     </td>
                   </tr>
                 </table>
@@ -418,7 +418,7 @@ export class NotificationMailService {
                   <tr>
                     <td style="font-size:12px;color:#88889d;line-height:1.8;">
                       &#x2709;&nbsp; Email: <a href="mailto:support@bridgepay.com.ng" style="color:${brandColor};text-decoration:none;font-weight:500;">support@bridgepay.com.ng</a><br>
-                      &#x1F4DE;&nbsp; Customer Care: +234 1 888 5688
+                      &#x1F4DE;&nbsp; Support (Calls & WhatsApp): <a href="https://wa.me/2349133820885" style="color:${brandColor};text-decoration:none;font-weight:500;">+234 913 382 0885</a>
                     </td>
                   </tr>
                 </table>
@@ -564,7 +564,7 @@ export class NotificationMailService {
                   <tr>
                     <td style="font-size:12px;color:#88889d;line-height:1.8;">
                       &#x2709;&nbsp; Email: <a href="mailto:support@bridgepay.com.ng" style="color:${brandColor};text-decoration:none;font-weight:500;">support@bridgepay.com.ng</a><br>
-                      &#x1F4DE;&nbsp; Customer Care: +234 1 888 5688
+                      &#x1F4DE;&nbsp; Support (Calls & WhatsApp): <a href="https://wa.me/2349133820885" style="color:${brandColor};text-decoration:none;font-weight:500;">+234 913 382 0885</a>
                     </td>
                   </tr>
                 </table>
@@ -712,7 +712,7 @@ export class NotificationMailService {
                   <tr>
                     <td style="font-size:12px;color:#88889d;line-height:1.8;">
                       &#x2709;&nbsp; Email: <a href="mailto:support@bridgepay.com.ng" style="color:#6c63ff;text-decoration:none;font-weight:500;">support@bridgepay.com.ng</a><br>
-                      &#x1F4DE;&nbsp; Customer Care: +234 1 888 5688
+                      &#x1F4DE;&nbsp; Support (Calls & WhatsApp): <a href="https://wa.me/2349133820885" style="color:#6c63ff;text-decoration:none;font-weight:500;">+234 913 382 0885</a>
                     </td>
                   </tr>
                 </table>
@@ -862,7 +862,7 @@ export class NotificationMailService {
                   <tr>
                     <td style="font-size:12px;color:#88889d;line-height:1.8;">
                       &#x2709;&nbsp; Email: <a href="mailto:support@bridgepay.com.ng" style="color:#6c63ff;text-decoration:none;font-weight:500;">support@bridgepay.com.ng</a><br>
-                      &#x1F4DE;&nbsp; Customer Care: +234 1 888 5688
+                      &#x1F4DE;&nbsp; Support (Calls & WhatsApp): <a href="https://wa.me/2349133820885" style="color:#6c63ff;text-decoration:none;font-weight:500;">+234 913 382 0885</a>
                     </td>
                   </tr>
                 </table>
@@ -1088,7 +1088,7 @@ export class NotificationMailService {
                   <tr>
                     <td style="font-size:12px;color:#88889d;line-height:1.8;">
                       &#x2709;&nbsp; Email: <a href="mailto:support@bridgepay.com.ng" style="color:${brandColor};text-decoration:none;font-weight:500;">support@bridgepay.com.ng</a><br>
-                      &#x1F4DE;&nbsp; Customer Care: +234 1 888 5688
+                      &#x1F4DE;&nbsp; Support (Calls & WhatsApp): <a href="https://wa.me/2349133820885" style="color:${brandColor};text-decoration:none;font-weight:500;">+234 913 382 0885</a>
                     </td>
                   </tr>
                 </table>
