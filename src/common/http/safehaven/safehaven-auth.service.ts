@@ -168,8 +168,11 @@ export class SafeHavenAuthService {
       'base64url',
     );
 
-    // Replace escaped newlines if present in .env
-    const formattedKey = privateKey.replace(/\\n/g, '\n');
+    // Clean the private key: trim whitespace, strip outer quotes, and replace escaped newlines
+    const formattedKey = privateKey
+      .trim()
+      .replace(/^["']|["']$/g, '')
+      .replace(/\\n/g, '\n');
 
     const signer = crypto.createSign('RSA-SHA256');
     signer.update(`${encodedHeader}.${encodedPayload}`);
