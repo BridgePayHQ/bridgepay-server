@@ -174,10 +174,25 @@ export class SafeHavenAuthService {
       .replace(/^["']|["']$/g, '')
       .replace(/\\n/g, '\n');
 
-    const signer = crypto.createSign('RSA-SHA256');
-    signer.update(`${encodedHeader}.${encodedPayload}`);
-    const signature = signer.sign(formattedKey, 'base64url');
+    const firstChars = formattedKey.substring(0, 30);
+    const lastChars = formattedKey.substring(Math.max(0, formattedKey.length - 30));
+    this.logger.log(
+      `[DIAGNOSTIC] Signing client assertion - Key Length: ${formattedKey.length}, ` +
+      `Starts with: ${JSON.stringify(firstChars)}, Ends with: ${JSON.stringify(lastChars)}`
+    );
 
-    return `${encodedHeader}.${encodedPayload}.${signature}`;
+    try {
+      const signer = crypto.createSign('RSA-SHA256');
+      signer.update(`${encodedHeader}.${encodedPayload}`);
+      const signature = signer.sign(formattedKey, 'base64url');
+      return `${encodedHeader}.${encodedPayload}.${signature}`;
+    } catch (error) {
+      this.logger.error(
+        `Failed to sign client assertion. Key check: length=${formattedKey.length}, ` +
+        `startsWith=${JSON.stringify(firstChars)}, ` +
+        `error=${error instanceof Error ? error.message : String(error)}`
+      );
+      throw error;
+    }
   }
 }
