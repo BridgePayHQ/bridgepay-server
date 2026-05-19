@@ -12,6 +12,8 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags, ApiOperation, ApiConsumes, ApiBody, ApiQuery } from '@nestjs/swagger';
 import { StorageService } from './storage.service';
 import { ResponseMessage } from '@common/decorators';
+import { fileTypeFromBuffer } from 'file-type';
+import { extname } from 'path';
 
 @ApiTags('Storage')
 @Controller('storage')
@@ -63,6 +65,40 @@ export class StorageController {
   async uploadFile(@UploadedFile() file: Express.Multer.File) {
     if (!file) {
       throw new BadRequestException('No file uploaded');
+    }
+
+    // 1. Magic byte validation (verify actual binary signature)
+    const trueType = await fileTypeFromBuffer(file.buffer);
+    if (!trueType) {
+      throw new BadRequestException('Invalid file: unable to determine true file signature (magic bytes).');
+    }
+
+    const allowedMimes = [
+      'image/jpeg',
+      'image/png',
+      'image/webp',
+      'image/gif',
+      'application/pdf',
+    ];
+
+    if (!allowedMimes.includes(trueType.mime)) {
+      throw new BadRequestException(`Security alert: true file type (${trueType.mime}) does not match allowed types.`);
+    }
+
+    // 2. Extension validation (prevent extension spoofing/hijacking)
+    const extensionMimeMap: Record<string, string[]> = {
+      '.jpg': ['image/jpeg'],
+      '.jpeg': ['image/jpeg'],
+      '.png': ['image/png'],
+      '.webp': ['image/webp'],
+      '.gif': ['image/gif'],
+      '.pdf': ['application/pdf'],
+    };
+
+    const fileExtension = extname(file.originalname).toLowerCase();
+    const expectedMimes = extensionMimeMap[fileExtension];
+    if (!expectedMimes || !expectedMimes.includes(trueType.mime)) {
+      throw new BadRequestException(`Security alert: file extension (${fileExtension}) does not match its real binary contents (${trueType.mime}).`);
     }
 
     const result = await this.storageService.uploadFile(file);

@@ -53,7 +53,7 @@ export class StorageService {
       } catch (error) {
         const msg = error instanceof Error ? error.message : 'Unknown error';
         this.logger.error(`Sharp processing failed: ${msg}`);
-        // Fallback to original buffer if sharp fails
+        throw new BadRequestException(`Invalid image buffer: failed to process or optimize image. Details: ${msg}`);
       }
     }
 
