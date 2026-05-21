@@ -12,6 +12,9 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
       - name: Deploy to Production
         uses: appleboy/ssh-action@v1.0.3
         with:
@@ -19,10 +22,21 @@ jobs:
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           script: |
+            # 1. Bootstrap Target Directory if it doesn't exist
+            if [ ! -d "/var/www/api" ]; then
+              echo "Creating target directory /var/www/api..."
+              mkdir -p /var/www/api
+              cd /var/www
+              git clone https://github.com/BridgePayHQ/bridgepay-server.git api
+            fi
+
+            # 2. Enter directory and checkout production branch
             cd /var/www/api
             git fetch origin
             git checkout master
             git pull origin master
+
+            # 3. Execute the parameterizable deploy script
             bash deploy.sh /var/www/api master api
 
   deploy-staging:
@@ -30,6 +44,9 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
       - name: Deploy to Staging
         uses: appleboy/ssh-action@v1.0.3
         with:
@@ -37,8 +54,19 @@ jobs:
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           script: |
+            # 1. Bootstrap Target Directory if it doesn't exist
+            if [ ! -d "/var/www/staging" ]; then
+              echo "Creating target directory /var/www/staging..."
+              mkdir -p /var/www/staging
+              cd /var/www
+              git clone https://github.com/BridgePayHQ/bridgepay-server.git staging
+            fi
+
+            # 2. Enter directory and checkout staging branch
             cd /var/www/staging
             git fetch origin
             git checkout staging
             git pull origin staging
+
+            # 3. Execute the parameterizable deploy script
             bash deploy.sh /var/www/staging staging staging
