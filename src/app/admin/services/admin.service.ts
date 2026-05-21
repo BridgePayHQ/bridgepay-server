@@ -1,3 +1,4 @@
+import * as moment from 'moment';
 import { timingSafeEqual, randomBytes, createHash } from 'crypto';
 import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
@@ -161,7 +162,7 @@ export class AdminService {
                 &#x1F4DE;&nbsp; Support (Calls & WhatsApp): <a href="https://wa.me/2349133820885" style="color:#6c63ff;text-decoration:none;font-weight:500;">+234 913 382 0885</a>
               </p>
               <p style="margin:16px 0 0 0;font-size:11px;color:#a3a3bb;font-weight:500;">
-                Copyright &copy; ${new Date().getFullYear()} BridgePay. All rights reserved. &middot; <a href="https://bridgepay.com.ng" target="_blank" style="color:#a3a3bb;text-decoration:underline;">www.bridgepay.com.ng</a>
+                Copyright &copy; ${moment.utc().toDate().getFullYear()} BridgePay. All rights reserved. &middot; <a href="https://bridgepay.com.ng" target="_blank" style="color:#a3a3bb;text-decoration:underline;">www.bridgepay.com.ng</a>
               </p>
             </td>
           </tr>
@@ -261,7 +262,7 @@ export class AdminService {
 
     const updateData: UpdateQuery<AdminDocument> = {
       $unset: { login_otp: 1, login_otp_expires_at: 1 },
-      $set: { last_login: new Date(), login_otp_attempts: 0 },
+      $set: { last_login: moment.utc().toDate(), login_otp_attempts: 0 },
     };
 
     if (admin.status === UserStatus.INVITED) {

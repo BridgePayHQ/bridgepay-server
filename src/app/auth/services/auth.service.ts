@@ -1,3 +1,4 @@
+import * as moment from 'moment';
 import {
   Injectable,
   Logger,
@@ -151,7 +152,7 @@ export class AuthService {
     const isNewIp = !!(ipAddress && !user.ip_addresses?.includes(ipAddress));
     const updateOps: UpdateQuery<UserDocument> = {
       $unset: { login_otp: 1, login_otp_expires_at: 1 },
-      $set: { last_login: new Date(), login_otp_attempts: 0 },
+      $set: { last_login: moment.utc().toDate(), login_otp_attempts: 0 },
     };
 
     if (isNewIp) {
@@ -239,7 +240,7 @@ export class AuthService {
 
     // Fire-and-forget last_login update — non-critical
     this.userModel
-      .updateOne({ _id: user._id }, { last_login: new Date() })
+      .updateOne({ _id: user._id }, { last_login: moment.utc().toDate() })
       .exec()
       .catch((err) =>
         this.logger.warn(`Failed to update last_login for ${email}`, err),

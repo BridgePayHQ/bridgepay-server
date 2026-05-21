@@ -1,3 +1,4 @@
+import * as moment from 'moment';
 import { randomBytes } from 'crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
@@ -500,7 +501,7 @@ export class RegistrationService {
       tier: 0, // Let the KYC service calculate the final tier
       is_verified: true, // They've passed SafeHaven identity verification
       is_email_verified: true,
-      last_login: new Date(),
+      last_login: moment.utc().toDate(),
       total_cards_count: 0,
       active_cards_count: 0,
       frozen_cards_count: 0,

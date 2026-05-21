@@ -1,3 +1,4 @@
+import * as moment from 'moment';
 import {
   ConflictException,
   Injectable,
@@ -629,7 +630,7 @@ export class UsersService {
       {
         is_deactivated: true,
         status: UserStatus.DEACTIVATED,
-        deactivated_at: new Date(),
+        deactivated_at: moment.utc().toDate(),
       },
     );
 

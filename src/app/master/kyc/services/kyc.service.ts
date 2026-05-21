@@ -1,3 +1,4 @@
+import * as moment from 'moment';
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
@@ -83,7 +84,7 @@ export class KYCService {
 
     doc.status = status;
     doc.rejection_reason = reason;
-    doc.verified_at = new Date();
+    doc.verified_at = moment.utc().toDate();
     doc.verified_by = adminId;
     await doc.save();
 

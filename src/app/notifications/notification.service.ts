@@ -1,3 +1,4 @@
+import * as moment from 'moment';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
@@ -36,7 +37,7 @@ export class NotificationService {
       this.notificationGateway.sendToUser(userId, 'balance_update', {
         balance: balanceKobo,
         currency_code: 'NGN', // Defaulting to NGN for now as per current wallet logic
-        updatedAt: new Date().toISOString(),
+        updatedAt: moment.utc().toDate().toISOString(),
       });
     } catch (error: unknown) {
       this.logger.warn(`Failed to emit balance_update: ${error instanceof Error ? error.message : String(error)}`);

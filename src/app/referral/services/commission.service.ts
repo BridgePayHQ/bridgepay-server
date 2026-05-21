@@ -1,3 +1,4 @@
+import * as moment from 'moment';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
@@ -84,7 +85,7 @@ export class CommissionService {
     bridgepayFeeNaira: number,
     transactionAmountKobo: number,
   ): Promise<void> {
-    const now = new Date();
+    const now = moment.utc().toDate();
     const rateInfo = this.getRate(referral, now);
     if (!rateInfo) return;
 

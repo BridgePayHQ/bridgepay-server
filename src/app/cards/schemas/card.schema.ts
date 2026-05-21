@@ -1,3 +1,4 @@
+import * as moment from 'moment';
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document } from 'mongoose';
 
@@ -32,7 +33,7 @@ export class Card {
   @Prop({ required: true, default: 'ACTIVE' })
   status: string;
 
-  @Prop({ required: true, default: () => new Date() })
+  @Prop({ required: true, default: () => moment.utc().toDate() })
   created_at: Date;
 
   @Prop({ required: true, default: Date.now })

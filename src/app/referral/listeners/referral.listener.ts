@@ -1,3 +1,4 @@
+import * as moment from 'moment';
 import { Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { InjectModel } from '@nestjs/mongoose';
@@ -52,7 +53,7 @@ export class ReferralListener {
       if (!referral) return;
       if (referral.status === ReferralStatus.EXPIRED) return;
 
-      const now = new Date();
+      const now = moment.utc().toDate();
 
       // Activate on first transaction
       if (referral.status === ReferralStatus.PENDING) {

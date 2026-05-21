@@ -1,3 +1,4 @@
+import * as moment from 'moment';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
@@ -59,7 +60,7 @@ export class SessionService {
       }
     }
 
-    const expiresAt = new Date();
+    const expiresAt = moment.utc().toDate();
     expiresAt.setDate(expiresAt.getDate() + 30);
 
     const session = await this.sessionModel.create({
@@ -71,7 +72,7 @@ export class SessionService {
       device: deviceStr,
       location,
       expires_at: expiresAt,
-      last_active: new Date(),
+      last_active: moment.utc().toDate(),
     });
 
     return session._id.toString();
@@ -124,7 +125,7 @@ export class SessionService {
   async updateLastActive(sessionId: string): Promise<void> {
     await this.sessionModel.updateOne(
       { _id: sessionId },
-      { last_active: new Date() },
+      { last_active: moment.utc().toDate() },
     );
   }
 }

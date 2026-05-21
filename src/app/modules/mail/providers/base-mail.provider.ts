@@ -1,3 +1,4 @@
+import * as moment from 'moment';
 import { Logger } from '@nestjs/common';
 import {
   IMailOptions,
@@ -54,7 +55,7 @@ export abstract class BaseMailProvider {
     return {
       messageId,
       status,
-      timestamp: new Date(),
+      timestamp: moment.utc().toDate(),
       provider: this.config.provider,
       details,
     };

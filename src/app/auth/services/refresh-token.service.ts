@@ -1,3 +1,4 @@
+import * as moment from 'moment';
 import { Injectable, UnauthorizedException, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
@@ -88,7 +89,7 @@ export class RefreshTokenService {
     }
 
     // Check if token is expired
-    if (tokenRecord.expires_at < new Date()) {
+    if (tokenRecord.expires_at < moment.utc().toDate()) {
       // Mark it as revoked anyway to keep DB tidy
       tokenRecord.is_revoked = true;
       await tokenRecord.save();

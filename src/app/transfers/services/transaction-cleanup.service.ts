@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
+import * as moment from 'moment';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { Transaction, TransactionDocument } from '../../transactions/schemas/transaction.schema';
@@ -23,7 +24,7 @@ export class TransactionCleanupService {
    */
   @Cron(CronExpression.EVERY_MINUTE)
   async handlePendingCleanup() {
-    const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
+    const fiveMinutesAgo = moment.utc().subtract(5, 'minutes').toDate();
 
     const staleTransactions = await this.transactionModel.find({
       status: TransactionStatus.PENDING,

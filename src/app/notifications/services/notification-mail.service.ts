@@ -1,3 +1,4 @@
+import * as moment from 'moment';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
@@ -297,7 +298,7 @@ export class NotificationMailService {
           <!-- Bottom Brand Accent -->
           <tr>
             <td style="background-color:#f9f9fb;padding:20px 40px;border-top:1px solid #eef0f3;text-align:center;font-size:11px;color:#a3a3bb;font-weight:500;">
-              Copyright &copy; ${new Date().getFullYear()} BridgePay. All rights reserved. &middot; <a href="https://bridgepay.com.ng" target="_blank" style="color:#a3a3bb;text-decoration:underline;">www.bridgepay.com.ng</a>
+              Copyright &copy; ${moment.utc().toDate().getFullYear()} BridgePay. All rights reserved. &middot; <a href="https://bridgepay.com.ng" target="_blank" style="color:#a3a3bb;text-decoration:underline;">www.bridgepay.com.ng</a>
             </td>
           </tr>
         </table>
@@ -439,7 +440,7 @@ export class NotificationMailService {
           <!-- Bottom Brand Accent -->
           <tr>
             <td style="background-color:#f9f9fb;padding:20px 40px;border-top:1px solid #eef0f3;text-align:center;font-size:11px;color:#a3a3bb;font-weight:500;">
-              Copyright &copy; ${new Date().getFullYear()} BridgePay. All rights reserved. &middot; <a href="https://bridgepay.com.ng" target="_blank" style="color:#a3a3bb;text-decoration:underline;">www.bridgepay.com.ng</a>
+              Copyright &copy; ${moment.utc().toDate().getFullYear()} BridgePay. All rights reserved. &middot; <a href="https://bridgepay.com.ng" target="_blank" style="color:#a3a3bb;text-decoration:underline;">www.bridgepay.com.ng</a>
             </td>
           </tr>
         </table>
@@ -468,7 +469,7 @@ export class NotificationMailService {
     const brandColor = '#6c63ff'; // BridgePay Violet
     const greetingName = firstname.toUpperCase() || 'USER';
 
-    const formattedDateTime = new Date().toLocaleString('en-US', {
+    const formattedDateTime = moment.utc().toDate().toLocaleString('en-US', {
       hour: '2-digit',
       minute: '2-digit',
       hour12: true,
@@ -590,7 +591,7 @@ export class NotificationMailService {
           <!-- Bottom Brand Accent -->
           <tr>
             <td style="background-color:#f9f9fb;padding:20px 40px;border-top:1px solid #eef0f3;text-align:center;font-size:11px;color:#a3a3bb;font-weight:500;">
-              Copyright &copy; ${new Date().getFullYear()} BridgePay. All rights reserved. &middot; <a href="https://bridgepay.com.ng" target="_blank" style="color:#a3a3bb;text-decoration:underline;">www.bridgepay.com.ng</a>
+              Copyright &copy; ${moment.utc().toDate().getFullYear()} BridgePay. All rights reserved. &middot; <a href="https://bridgepay.com.ng" target="_blank" style="color:#a3a3bb;text-decoration:underline;">www.bridgepay.com.ng</a>
             </td>
           </tr>
         </table>
@@ -603,7 +604,7 @@ export class NotificationMailService {
   }
 
   private buildLoginSuccessText(firstname: string): string {
-    const time = new Date().toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' });
+    const time = moment.utc().toDate().toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' });
     return [
       'BridgePay — Successful Login',
       '',
@@ -620,7 +621,7 @@ export class NotificationMailService {
     const alertColor = '#e65100'; // Warning Orange
     const greetingName = firstname.toUpperCase() || 'USER';
 
-    const formattedDateTime = new Date().toLocaleString('en-US', {
+    const formattedDateTime = moment.utc().toDate().toLocaleString('en-US', {
       hour: '2-digit',
       minute: '2-digit',
       hour12: true,
@@ -743,7 +744,7 @@ export class NotificationMailService {
           <!-- Bottom Brand Accent -->
           <tr>
             <td style="background-color:#f9f9fb;padding:20px 40px;border-top:1px solid #eef0f3;text-align:center;font-size:11px;color:#a3a3bb;font-weight:500;">
-              Copyright &copy; ${new Date().getFullYear()} BridgePay. All rights reserved. &middot; <a href="https://bridgepay.com.ng" target="_blank" style="color:#a3a3bb;text-decoration:underline;">www.bridgepay.com.ng</a>
+              Copyright &copy; ${moment.utc().toDate().getFullYear()} BridgePay. All rights reserved. &middot; <a href="https://bridgepay.com.ng" target="_blank" style="color:#a3a3bb;text-decoration:underline;">www.bridgepay.com.ng</a>
             </td>
           </tr>
         </table>
@@ -756,7 +757,7 @@ export class NotificationMailService {
   }
 
   private buildNewLoginWarningText(firstname: string, ipAddress: string | null): string {
-    const time = new Date().toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' });
+    const time = moment.utc().toDate().toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' });
     return [
       'BridgePay — New Login Detected',
       '',
@@ -778,7 +779,7 @@ export class NotificationMailService {
     const alertColor = '#e65100'; // Warning Orange
     const greetingName = firstname.toUpperCase() || 'USER';
 
-    const formattedDateTime = new Date().toLocaleString('en-US', {
+    const formattedDateTime = moment.utc().toDate().toLocaleString('en-US', {
       hour: '2-digit',
       minute: '2-digit',
       hour12: true,
@@ -898,7 +899,7 @@ export class NotificationMailService {
           <!-- Bottom Brand Accent -->
           <tr>
             <td style="background-color:#f9f9fb;padding:20px 40px;border-top:1px solid #eef0f3;text-align:center;font-size:11px;color:#a3a3bb;font-weight:500;">
-              Copyright &copy; ${new Date().getFullYear()} BridgePay. All rights reserved. &middot; <a href="https://bridgepay.com.ng" target="_blank" style="color:#a3a3bb;text-decoration:underline;">www.bridgepay.com.ng</a>
+              Copyright &copy; ${moment.utc().toDate().getFullYear()} BridgePay. All rights reserved. &middot; <a href="https://bridgepay.com.ng" target="_blank" style="color:#a3a3bb;text-decoration:underline;">www.bridgepay.com.ng</a>
             </td>
           </tr>
         </table>
@@ -982,7 +983,7 @@ export class NotificationMailService {
     }
 
     // Date / Time formatted as hh:mm A, DD MMM, YYYY
-    const txDate = tx?.created_at ? new Date(tx.created_at) : new Date();
+    const txDate = tx?.created_at ? new Date(tx.created_at) : moment.utc().toDate();
     const formattedDateTime = txDate.toLocaleString('en-US', {
       hour: '2-digit',
       minute: '2-digit',
@@ -1129,7 +1130,7 @@ export class NotificationMailService {
           <!-- Bottom Brand Accent -->
           <tr>
             <td style="background-color:#f9f9fb;padding:20px 40px;border-top:1px solid #eef0f3;text-align:center;font-size:11px;color:#a3a3bb;font-weight:500;">
-              Copyright &copy; ${new Date().getFullYear()} BridgePay. All rights reserved. &middot; <a href="https://bridgepay.com.ng" target="_blank" style="color:#a3a3bb;text-decoration:underline;">www.bridgepay.com.ng</a>
+              Copyright &copy; ${moment.utc().toDate().getFullYear()} BridgePay. All rights reserved. &middot; <a href="https://bridgepay.com.ng" target="_blank" style="color:#a3a3bb;text-decoration:underline;">www.bridgepay.com.ng</a>
             </td>
           </tr>
         </table>

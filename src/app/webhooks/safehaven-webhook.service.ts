@@ -1,3 +1,4 @@
+import * as moment from 'moment';
 import { createHash } from 'crypto';
 import { IsObject, IsOptional, IsString } from 'class-validator';
 import { Injectable, Logger } from '@nestjs/common';
@@ -445,7 +446,7 @@ export class SafeHavenWebhookService {
           await this.transactionModel.findByIdAndUpdate(existingTx._id, {
             status: TransactionStatus.COMPLETED,
             transaction_status: TransactionStatus.COMPLETED,
-            'meta.provider_confirmed_at': new Date().toISOString(),
+            'meta.provider_confirmed_at': moment.utc().toDate().toISOString(),
             'meta.provider_safehaven_tx_id': data._id ?? null,
             'meta.provider_session_id': data.sessionId ?? null,
           });

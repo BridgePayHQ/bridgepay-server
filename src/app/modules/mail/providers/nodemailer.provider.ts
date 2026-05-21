@@ -1,3 +1,4 @@
+import * as moment from 'moment';
 import { createTransport, Transporter } from 'nodemailer';
 import {
   IMailOptions,
@@ -101,8 +102,8 @@ export class NodemailerProvider extends BaseMailProvider {
     this.logger.warn('Template management is not supported by Nodemailer');
     return Promise.resolve({
       ...template,
-      createdAt: new Date(),
-      updatedAt: new Date(),
+      createdAt: moment.utc().toDate(),
+      updatedAt: moment.utc().toDate(),
       provider: EmailProvider.NODEMAILER,
     });
   }

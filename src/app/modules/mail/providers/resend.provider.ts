@@ -1,3 +1,4 @@
+import * as moment from 'moment';
 import { Resend } from 'resend';
 import {
   IMailOptions,
@@ -86,8 +87,8 @@ export class ResendMailProvider extends BaseMailProvider {
     this.logger.warn('Template management is not supported by Resend');
     return Promise.resolve({
       ...template,
-      createdAt: new Date(),
-      updatedAt: new Date(),
+      createdAt: moment.utc().toDate(),
+      updatedAt: moment.utc().toDate(),
       provider: EmailProvider.RESEND,
     });
   }

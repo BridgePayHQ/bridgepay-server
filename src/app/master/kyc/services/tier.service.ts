@@ -1,3 +1,4 @@
+import * as moment from 'moment';
 import { Injectable, OnModuleInit, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, UpdateQuery } from 'mongoose';
@@ -148,7 +149,7 @@ export class TierService implements OnModuleInit {
     if (adminId) {
       update.meta = {
         updatedBy: adminId,
-        updatedAt: new Date(),
+        updatedAt: moment.utc().toDate(),
       };
     }
 
@@ -339,7 +340,7 @@ export class TierService implements OnModuleInit {
     const dailyLimit = tier.limits.daily_limit ?? 0;
     if (dailyLimit === 0) return { allowed: true };
 
-    const startOfDay = new Date();
+    const startOfDay = moment.utc().toDate();
     startOfDay.setUTCHours(0, 0, 0, 0);
 
     const [result] = await this.transactionModel.aggregate<{ total: number }>([
