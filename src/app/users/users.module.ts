@@ -14,6 +14,8 @@ import { AuthModule } from '../auth/auth.module';
 import { SafeHavenModule } from '../../common/http/safehaven/safehaven.module';
 import { AuditModule } from '../audit/audit.module';
 
+import { forwardRef } from '@nestjs/common';
+
 @Module({
   imports: [
     MongooseModule.forFeature([
@@ -23,7 +25,7 @@ import { AuditModule } from '../audit/audit.module';
       { name: Transaction.name, schema: TransactionSchema },
       { name: Address.name, schema: AddressSchema },
     ]),
-    AuthModule,
+    forwardRef(() => AuthModule),
     SafeHavenModule,
     AuditModule,
   ],

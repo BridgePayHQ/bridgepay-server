@@ -20,6 +20,9 @@ import { RegistrationController } from './controllers/registration.controller';
 import { AuthController } from './controllers/auth.controller';
 import { SecurityModule } from '../security/security.module';
 import { AuditModule } from '../audit/audit.module';
+import { KYCModule } from '../master/kyc/kyc.module';
+
+import { forwardRef } from '@nestjs/common';
 
 @Module({
   imports: [
@@ -34,6 +37,7 @@ import { AuditModule } from '../audit/audit.module';
     WalletsModule,
     SecurityModule,
     AuditModule,
+    forwardRef(() => KYCModule),
   ],
   providers: [
     OtpService,

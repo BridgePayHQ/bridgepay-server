@@ -3,6 +3,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { KYCDocument, VerificationStatus, KYCDocumentType } from '../schemas/kyc-document.schema';
 import { AccountType, User, UserDocument } from '../../../users/schemas/user.schema';
+import { Address, AddressDocument } from '@common/schemas/address.schema';
 import { TierLevel } from '../schemas/tier.schema';
 import { NotificationService } from '../../../notifications/notification.service';
 import { NotificationActivityType } from '../../../notifications/schemas/notification.schema';
@@ -15,6 +16,7 @@ export class KYCService {
   constructor(
     @InjectModel(KYCDocument.name) private readonly documentModel: Model<KYCDocument>,
     @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
+    @InjectModel(Address.name) private readonly addressModel: Model<AddressDocument>,
     private readonly notificationService: NotificationService,
     private readonly storageService: StorageService,
   ) {}
@@ -128,7 +130,12 @@ export class KYCService {
     const user = await this.userModel.findById(userId);
     const oldTier = user?.tier;
 
-    const hasAddress = !!user?.address_id;
+    let hasAddress = false;
+    if (user?.address_id) {
+      const address = await this.addressModel.findById(user.address_id);
+      hasAddress = !!(address?.street && address?.city && address?.state);
+    }
+
     const hasProfile = !!(user?.identity_number && user?.phone?.phone_number && user?.dob && hasAddress);
 
     const GOV_ID_TYPES = [

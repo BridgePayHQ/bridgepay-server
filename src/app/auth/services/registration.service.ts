@@ -37,6 +37,7 @@ import { Account, AccountDocument } from '../schemas/account.schema';
 import { SafeHavenAuditLogService, SafeHavenOperationType } from '../../audit/safehaven-audit-log.service';
 import { SessionService } from '../../security/services/session.service';
 import { RefreshTokenService } from './refresh-token.service';
+import { KYCService } from '../../master/kyc/services/kyc.service';
 
 @Injectable()
 export class RegistrationService {
@@ -62,6 +63,7 @@ export class RegistrationService {
     private readonly safeHavenAuditLog: SafeHavenAuditLogService,
     private readonly eventEmitter: EventEmitter2,
     private readonly refreshTokenService: RefreshTokenService,
+    private readonly kycService: KYCService,
   ) {}
 
   // ─── Step 1: Initiate email verification ──────────────────────────────────
@@ -461,6 +463,13 @@ export class RegistrationService {
     const idNumber = identity_number!;
     const idSafehavenId = safehaven_identity_id!;
 
+    const isProd = this.configService.get<string>('NODE_ENV') === 'production';
+    let finalPhone = identity.phone;
+    if (!isProd && !finalPhone) {
+      finalPhone = '+2348000000000';
+      this.logger.log(`[DEV/STAGING] Using dummy phone number for user and SafeHaven sub-account: ${finalPhone}`);
+    }
+
     // ── User ──────────────────────────────────────────────────────────────
     const hashedPassword = await bcrypt.hash(password, this.BCRYPT_ROUNDS);
 
@@ -481,14 +490,14 @@ export class RegistrationService {
       lastname: identity.lastName,
       dob: this.formatDobLegacy(identity.dob),
       gender: identity.gender ?? null,
-      phone: this.parsePhone(identity.phone),
+      phone: this.parsePhone(finalPhone),
       address_id: address._id.toString(),
       account_type: account_type ?? AccountType.PERSONAL,
       identity_type: idType,
       identity_number: idNumber,
       safehaven_identity_id: idSafehavenId,
       roles: [UserRole.USER],
-      tier: 1, // Start at Tier 1 since registration requires BVN/NIN verification
+      tier: 0, // Let the KYC service calculate the final tier
       is_verified: true, // They've passed SafeHaven identity verification
       is_email_verified: true,
       last_login: new Date(),
@@ -526,7 +535,7 @@ export class RegistrationService {
         userId,
         walletId,
         email,
-        phone: identity.phone,
+        phone: finalPhone,
         identityType: idType,
         identityNumber: idNumber,
         identityId: idSafehavenId,
@@ -600,6 +609,9 @@ export class RegistrationService {
       userId,
       sessionId,
     );
+
+    // Evaluate the user tier dynamically via the KYC system
+    await this.kycService.evaluateUserTier(userId);
 
     return {
       accessToken,

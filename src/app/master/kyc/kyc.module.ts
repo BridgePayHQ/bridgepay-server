@@ -9,9 +9,12 @@ import { AdminKYCController } from './controllers/admin-kyc.controller';
 import { AdminTierController } from './controllers/admin-tier.controller';
 import { User, UserSchema } from '../../users/schemas/user.schema';
 import { Transaction, TransactionSchema } from '../../transactions/schemas/transaction.schema';
+import { Address, AddressSchema } from '@common/schemas/address.schema';
 
 import { UsersModule } from '../../users/users.module';
 import { NotificationsModule } from '../../notifications/notifications.module';
+
+import { forwardRef } from '@nestjs/common';
 
 @Module({
   imports: [
@@ -20,8 +23,9 @@ import { NotificationsModule } from '../../notifications/notifications.module';
       { name: KYCDocument.name, schema: KYCDocumentSchema },
       { name: User.name, schema: UserSchema },
       { name: Transaction.name, schema: TransactionSchema },
+      { name: Address.name, schema: AddressSchema },
     ]),
-    UsersModule,
+    forwardRef(() => UsersModule),
     NotificationsModule,
   ],
   controllers: [KYCController, AdminKYCController, AdminTierController],
