@@ -32,7 +32,7 @@
         >
           <mj-column>
             <mj-image
-              src="https://bridgepay.com.ng/oshoakef/2024/10/BRIDGEPAY-LOGO-0-160x35.png"
+              src="https://api.bridgepay.com.ng/public/icon.svg"
               alt="BridgePay"
               width="180px"
               align="center"
