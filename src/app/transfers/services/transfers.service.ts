@@ -670,7 +670,7 @@ export class TransfersService {
         reference_id: pendingTx._id.toString(),
         reference_type: 'transaction',
         metadata: {
-          balance: pendingTx.balance,
+          balance: `₦${(pendingTx.balance / 100).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
         },
       });
 
@@ -1013,7 +1013,7 @@ export class TransfersService {
         reference_id: pendingTx._id.toString(),
         reference_type: 'transaction',
         metadata: {
-          balance: pendingTx.balance,
+          balance: `₦${(pendingTx.balance / 100).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
         },
       });
 
@@ -1025,7 +1025,7 @@ export class TransfersService {
         reference_id: pendingTx._id.toString(),
         reference_type: 'transaction',
         metadata: {
-          balance: creditResult.balance,
+          balance: `₦${(creditResult.balance / 100).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
         },
       });
 
