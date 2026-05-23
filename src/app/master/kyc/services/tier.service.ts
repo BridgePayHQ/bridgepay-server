@@ -264,10 +264,10 @@ export class TierService implements OnModuleInit {
     if (l.includes('bvn or nin')) return !!user.identity_number;
     if (l.includes('phone number')) return !!(user.phone?.phone_number);
     if (l.includes('date of birth')) return !!user.dob;
-    if (l.includes('home address')) return !!(user.address?.street && user.address?.city && user.address?.state);
+    if (l.includes('home address')) return !!(user.address?.street && user.address?.city && user.address?.state) || approved('HOME_ADDRESS');
 
     // Tier 2 — both identities submitted as KYC documents
-    if (l.includes('bvn and nin')) return approved('BVN') && approved('NIN');
+    if (l.includes('bvn and nin')) return !!user.identity_number;
 
     // Tier 2 — government-issued ID document (any approved type counts)
     if (l.includes('upload id')) {
