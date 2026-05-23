@@ -951,97 +951,196 @@ Update notification delivery preferences. All fields are optional — send only 
 
 ---
 
-## 🛡️ 3. Admin
+## 🟡 Referral & Commission
 
-### 3.1 Auth: Check Identity
+### Referral — Get Dashboard
 
-Verify admin existence.
+Returns the user's referral code, stats, and current commission balance.
+
+- **URL**: `/referral/dashboard`
+- **Method**: `GET`
+- **Auth Required**: Yes (JWT)
+- **Success Response**:
+  ```json
+  {
+    "status": "success",
+    "message": "Referral dashboard retrieved successfully",
+    "data": {
+      "referral_code": "bp3x9k",
+      "total_referrals": 5,
+      "active_transactors": 3,
+      "total_commissions_earned_naira": 125.50,
+      "commission_balance_naira": 45.00,
+      "_links": {
+        "earnings": { "href": "/api/v1/referral/earnings", "method": "GET" }
+      }
+    }
+  }
+  ```
+
+### Referral — Get Earnings History
+
+Returns a paginated list of individual commission credits.
+
+- **URL**: `/referral/earnings`
+- **Method**: `GET`
+- **Auth Required**: Yes (JWT)
+- **Query Params**: `page` (default: 1), `limit` (default: 20)
+- **Success Response**:
+  ```json
+  {
+    "status": "success",
+    "message": "Earnings retrieved successfully",
+    "data": {
+      "earnings": [
+        {
+          "transaction_id": "...",
+          "commission_naira": 0.50,
+          "bridgepay_fee_naira": 5.00,
+          "rate": 0.10,
+          "period": "hot",
+          "created_at": "2026-05-01T10:00:00Z"
+        }
+      ],
+      "meta": {
+        "totalDocs": 12,
+        "limit": 20,
+        "totalPages": 1,
+        "page": 1,
+        "pagingCounter": 1,
+        "hasPrevPage": false,
+        "hasNextPage": false,
+        "prevPage": null,
+        "nextPage": null
+      },
+      "_links": {
+        "self": {
+          "href": "https://api.bridgepay.com.ng/api/v1/referral/earnings",
+          "method": "GET"
+        }
+      }
+    }
+  }
+  ```
+
+
+
+---
+
+## 🟣 Admin Management & Authentication
+
+### Admin: Cold Invite
+
+Bootstrap the first admin account using the environment secret.
+
+- **URL**: `/admin/invite/cold`
+- **Method**: `POST`
+- **Auth Required**: No
+- **Request Body**:
+  ```json
+  {
+    "firstname": "John",
+    "lastname": "Doe",
+    "email": "admin@bridgepay.com",
+    "role": "SUPER_ADMIN",
+    "secret": "your_environment_secret_here"
+  }
+  ```
+  > Roles available: `SUPER_ADMIN`, `ADMIN`, `ACCOUNT_OFFICER`, `CUSTOMER_SERVICE`, `PAYMENT_ASSISTANT`
+- **Success Response**:
+  ```json
+  { "status": "success", "message": "Admin invited successfully", "data": { ... } }
+  ```
+
+### Admin: Invite
+
+Invite a new admin account (Must be a Super Admin).
+
+- **URL**: `/admin/invite`
+- **Method**: `POST`
+- **Auth Required**: Yes (Super Admin JWT)
+- **Request Body**:
+  ```json
+  {
+    "firstname": "Jane",
+    "lastname": "Smith",
+    "email": "jane@bridgepay.com",
+    "role": "ADMIN"
+  }
+  ```
+- **Success Response**:
+  ```json
+  { "status": "success", "message": "Admin invited successfully", "data": { ... } }
+  ```
+
+### Admin: Login Check
+
+Check if an admin identity exists.
 
 - **URL**: `/admin/auth/login/check`
 - **Method**: `POST`
 - **Auth Required**: No
 - **Request Body**:
   ```json
-  { "identity": "admin@bridgepay.com" }
+  {
+    "identity": "admin@bridgepay.com"
+  }
   ```
 - **Success Response**:
   ```json
-  { "status": "success", "message": "Admin identity verified" }
+  { "status": "success", "message": "Admin identity verified", "data": { "exists": true } }
   ```
 
-### 3.2 Auth: Authenticate Admin
+### Admin: Login Authenticate
 
-Step 2 of Admin login flow. Verify password and trigger Admin OTP.
+Verify password and send OTP to the admin email.
 
 - **URL**: `/admin/auth/login/authenticate`
 - **Method**: `POST`
 - **Auth Required**: No
 - **Request Body**:
   ```json
-  { "identity": "admin@bridgepay.com", "password": "secureadminpassword" }
+  {
+    "identity": "admin@bridgepay.com",
+    "password": "SecurePassword123"
+  }
   ```
 - **Success Response**:
-  - **Code**: 200 OK
-  - **Content**:
-    ```json
-    {
-      "status": "success",
-      "message": "Admin authenticated — Verification code sent",
-      "data": null
-    }
-    ```
+  ```json
+  { "status": "success", "message": "Admin authenticated — Verification code sent" }
+  ```
 
-### 3.3 Auth: OTP Verify
+### Admin: Verify OTP
 
-Finalize admin login and receive session JWT.
+Submit the OTP to complete login and receive an access token.
 
 - **URL**: `/admin/auth/login/otp-verify`
 - **Method**: `POST`
 - **Auth Required**: No
 - **Request Body**:
   ```json
-  { "identity": "admin@bridgepay.com", "otp": "123456" }
+  {
+    "identity": "admin@bridgepay.com",
+    "otp": "123456"
+  }
   ```
 - **Success Response**:
   ```json
-  { "status": "success", "data": { "accessToken": "ey..." } }
+  { 
+    "status": "success", 
+    "message": "Admin Login successful", 
+    "data": { 
+      "accessToken": "ey...",
+      "admin": { ... }
+    } 
+  }
   ```
 
-### 3.4 Invite: Cold
 
-Seed initial admins with secret key.
-
-- **URL**: `/admin/invite/cold`
-- **Method**: `POST`
-- **Auth Required**: App Secret
-- **Request Body**:
-  ```json
-  { "email": "founder@bridgepay.com", "secret": "SUPER_SECRET" }
-  ```
-- **Success Response**:
-  ```json
-  { "status": "success", "message": "Admin invited successfully" }
-  ```
-
-### 3.5 Invite: New Admin
-
-Invite admin via existing session.
-
-- **URL**: `/admin/invite`
-- **Method**: `POST`
-- **Auth Required**: Yes (Admin JWT)
-- **Request Body**:
-  ```json
-  { "email": "new_admin@bridgepay.com", "role": "ADMIN" }
-  ```
-- **Success Response**:
-  ```json
-  { "status": "success", "message": "Admin invited successfully" }
-  ```
 
 ### 3.6 KYC: List Pending
 
-Get documents awaiting review.
+Get all user KYC documents that are awaiting admin review (status is `PENDING`).
 
 - **URL**: `/admin/kyc/pending`
 - **Method**: `GET`
@@ -1050,24 +1149,41 @@ Get documents awaiting review.
   ```json
   {
     "status": "success",
-    "data": [{ "id": "...", "user_id": "...", "type": "ID_CARD" }]
+    "message": "Pending documents retrieved successfully",
+    "data": [
+      { 
+        "_id": "6a1b...", 
+        "user_id": { "_id": "...", "email": "user@example.com" }, 
+        "type": "PASSPORT", 
+        "status": "PENDING",
+        "files": ["url_to_file.jpg"],
+        "metadata": {}
+      }
+    ]
   }
   ```
 
 ### 3.7 KYC: Review Document
 
-Approve or Reject KYC.
+Approve or Reject a submitted KYC document.
 
 - **URL**: `/admin/kyc/documents/:id/review`
 - **Method**: `PATCH`
 - **Auth Required**: Yes (Admin JWT)
 - **Request Body**:
   ```json
-  { "status": "VERIFIED", "reason": "Documents are clear" }
+  { 
+    "status": "APPROVED", 
+    "reason": "All documents are clear and valid" 
+  }
   ```
+  > **Note on Status**: The status MUST be exactly `APPROVED` or `REJECTED`. If you reject a document, you should provide a `reason` so the user knows what to fix.
 - **Success Response**:
   ```json
-  { "status": "success", "message": "Document review completed" }
+  { 
+    "status": "success", 
+    "message": "Document review completed" 
+  }
   ```
 
 ### 3.8 Tiers: List All
@@ -1162,78 +1278,4 @@ Update an existing KYC tier by its level number.
 - **Success Response**:
   ```json
   { "status": "success", "message": "Tier updated successfully", "data": { ... } }
-  ```
-
----
-
-## 🟡 Referral & Commission
-
-### Referral — Get Dashboard
-
-Returns the user's referral code, stats, and current commission balance.
-
-- **URL**: `/referral/dashboard`
-- **Method**: `GET`
-- **Auth Required**: Yes (JWT)
-- **Success Response**:
-  ```json
-  {
-    "status": "success",
-    "message": "Referral dashboard retrieved successfully",
-    "data": {
-      "referral_code": "bp3x9k",
-      "total_referrals": 5,
-      "active_transactors": 3,
-      "total_commissions_earned_naira": 125.50,
-      "commission_balance_naira": 45.00,
-      "_links": {
-        "earnings": { "href": "/api/v1/referral/earnings", "method": "GET" }
-      }
-    }
-  }
-  ```
-
-### Referral — Get Earnings History
-
-Returns a paginated list of individual commission credits.
-
-- **URL**: `/referral/earnings`
-- **Method**: `GET`
-- **Auth Required**: Yes (JWT)
-- **Query Params**: `page` (default: 1), `limit` (default: 20)
-- **Success Response**:
-  ```json
-  {
-    "status": "success",
-    "message": "Earnings retrieved successfully",
-    "data": {
-      "earnings": [
-        {
-          "transaction_id": "...",
-          "commission_naira": 0.50,
-          "bridgepay_fee_naira": 5.00,
-          "rate": 0.10,
-          "period": "hot",
-          "created_at": "2026-05-01T10:00:00Z"
-        }
-      ],
-      "meta": {
-        "totalDocs": 12,
-        "limit": 20,
-        "totalPages": 1,
-        "page": 1,
-        "pagingCounter": 1,
-        "hasPrevPage": false,
-        "hasNextPage": false,
-        "prevPage": null,
-        "nextPage": null
-      },
-      "_links": {
-        "self": {
-          "href": "https://api.bridgepay.com.ng/api/v1/referral/earnings",
-          "method": "GET"
-        }
-      }
-    }
-  }
   ```
