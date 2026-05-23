@@ -310,4 +310,136 @@ export class AdminService {
     if (selections.length > 0) dbQuery.select(selections.join(' '));
     return dbQuery.exec();
   }
+
+  // ─── Password Management ──────────────────────────────────────────────────
+
+  async initiatePasswordReset(email: string): Promise<void> {
+    const admin = await this.adminModel.findOne({
+      email: email.toLowerCase(),
+    });
+
+    if (!admin) {
+      this.logger.warn(`Admin Password reset attempted for non-existent email: ${email}`);
+      return;
+    }
+
+    const otp = this.otpService.generate();
+    const expiresAt = this.otpService.expiresAt();
+
+    await this.adminModel.updateOne(
+      { _id: admin._id },
+      {
+        security_otp: otp,
+        security_otp_expires_at: expiresAt,
+      },
+    );
+
+    // Send password reset OTP
+    await this.otpService.sendEmailVerification(admin.email, otp);
+    this.logger.log(`Admin Password reset OTP sent to ${admin.email}`);
+  }
+
+  async resetPassword(
+    email: string,
+    otp: string,
+    password: string,
+  ): Promise<void> {
+    const admin = await this.adminModel
+      .findOne({ email: email.toLowerCase() })
+      .select('+security_otp +security_otp_expires_at +security_otp_attempts');
+
+    if (!admin) {
+      throw new AuthException('User not found', ErrorCodes.RESOURCE_NOT_FOUND);
+    }
+
+    if (!admin.security_otp || admin.security_otp !== otp) {
+      const attempts = (admin.security_otp_attempts ?? 0) + 1;
+      if (attempts >= 5) {
+        await this.adminModel.updateOne(
+          { _id: admin._id },
+          { $unset: { security_otp: 1, security_otp_expires_at: 1 }, $set: { security_otp_attempts: 0 } },
+        );
+        throw new AuthException(
+          'Too many incorrect OTP attempts. Please request a new code.',
+          ErrorCodes.OTP_ATTEMPTS_EXCEEDED,
+        );
+      }
+      await this.adminModel.updateOne({ _id: admin._id }, { $set: { security_otp_attempts: attempts } });
+      throw new AuthException('Incorrect OTP.', ErrorCodes.INVALID_CREDENTIALS);
+    }
+
+    if (this.otpService.isExpired(admin.security_otp_expires_at!)) {
+      throw new AuthException('OTP has expired.', ErrorCodes.TOKEN_EXPIRED);
+    }
+
+    const hashedPassword = await bcrypt.hash(password, 10);
+
+    await this.adminModel.updateOne(
+      { _id: admin._id },
+      {
+        password: hashedPassword,
+        $unset: { security_otp: 1, security_otp_expires_at: 1 },
+        $set: { security_otp_attempts: 0 },
+      },
+    );
+
+    this.logger.log(`Admin Password reset successful for ${admin.email}`);
+
+    // Send an email notifying the admin of the password reset
+    await this.mailService.sendMail({
+      from: this.configService.get<string>('MAIL_FROM', 'noreply@bridgepay.com.ng'),
+      to: admin.email,
+      subject: 'BridgePay Admin Password Reset Successful',
+      html: `
+      <div style="font-family: sans-serif; padding: 20px;">
+        <h2>Password Reset Successful</h2>
+        <p>Your BridgePay admin account password has been reset successfully.</p>
+        <p style="color: red;"><strong>Security Warning:</strong> If you did not request this, please contact the Super Admin immediately.</p>
+      </div>`,
+    });
+  }
+
+  async changePassword(
+    adminId: string,
+    oldPassword: string,
+    newPassword: string,
+  ): Promise<void> {
+    const admin = await this.adminModel
+      .findById(adminId)
+      .select('+password');
+
+    if (!admin) {
+      throw new AuthException('Admin not found', ErrorCodes.RESOURCE_NOT_FOUND);
+    }
+
+    const isMatch = await bcrypt.compare(oldPassword, admin.password);
+    if (!isMatch) {
+      throw new AuthException(
+        'Incorrect old password.',
+        ErrorCodes.INVALID_CREDENTIALS,
+      );
+    }
+
+    const hashedPassword = await bcrypt.hash(newPassword, 10);
+
+    await this.adminModel.updateOne(
+      { _id: admin._id },
+      { password: hashedPassword },
+    );
+
+    this.logger.log(`Password changed for admin ${adminId}`);
+
+    // Send an email notifying the admin of the password change
+    await this.mailService.sendMail({
+      from: this.configService.get<string>('MAIL_FROM', 'noreply@bridgepay.com.ng'),
+      to: admin.email,
+      subject: 'BridgePay Admin Password Changed',
+      html: `
+      <div style="font-family: sans-serif; padding: 20px;">
+        <h2>Password Changed</h2>
+        <p>Your BridgePay admin account password has been changed successfully.</p>
+        <p style="color: red;"><strong>Security Warning:</strong> If you did not make this change, please contact the Super Admin immediately.</p>
+      </div>`,
+    });
+  }
 }

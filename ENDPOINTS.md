@@ -1136,6 +1136,63 @@ Submit the OTP to complete login and receive an access token.
   }
   ```
 
+### Admin: Forgot Password
+
+Initiate password reset by sending an OTP to the admin's email.
+
+- **URL**: `/admin/password/forgot`
+- **Method**: `POST`
+- **Auth Required**: No
+- **Request Body**:
+  ```json
+  {
+    "email": "admin@bridgepay.com"
+  }
+  ```
+- **Success Response**:
+  ```json
+  { "status": "success", "message": "If your email is registered, you will receive an OTP" }
+  ```
+
+### Admin: Reset Password
+
+Complete the password reset process using the OTP.
+
+- **URL**: `/admin/password/reset`
+- **Method**: `POST`
+- **Auth Required**: No
+- **Request Body**:
+  ```json
+  {
+    "email": "admin@bridgepay.com",
+    "otp": "123456",
+    "password": "NewSecurePassword123"
+  }
+  ```
+- **Success Response**:
+  ```json
+  { "status": "success", "message": "Password has been reset successfully" }
+  ```
+
+### Admin: Change Password
+
+Change the admin password while logged in.
+
+- **URL**: `/admin/password/change`
+- **Method**: `PATCH`
+- **Auth Required**: Yes (Admin JWT)
+- **Request Body**:
+  ```json
+  {
+    "old_password": "CurrentPassword123",
+    "new_password": "NewSecurePassword123"
+  }
+  ```
+- **Success Response**:
+  ```json
+  { "status": "success", "message": "Password changed successfully" }
+  ```
+
 
 
 ### 3.6 KYC: List Pending

@@ -52,6 +52,9 @@ export class Admin {
   @Prop({ select: false })
   security_otp_expires_at?: Date;
 
+  @Prop({ select: false, default: 0 })
+  security_otp_attempts?: number;
+
   @Prop()
   last_login?: Date;
 

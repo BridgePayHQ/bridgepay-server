@@ -1,6 +1,7 @@
 import {
   Controller,
   Post,
+  Patch,
   Body,
   HttpCode,
   HttpStatus,
@@ -15,9 +16,14 @@ import {
   LoginAuthenticateDto,
   LoginOtpVerifyDto,
 } from '@app/auth/dtos/auth.dto';
+import {
+  ForgotPasswordDto,
+  ResetPasswordDto,
+  ChangePasswordDto,
+} from '@app/users/dtos/security.dto';
 import { JwtAuthGuard } from '@app/auth/guards/jwt-auth.guard';
 import { RolesGuard } from '@app/auth/guards/roles.guard';
-import { Roles, ResponseMessage } from '@common/decorators';
+import { Roles, ResponseMessage, CurrentUser } from '@common/decorators';
 import { UserRole } from '@common/enums/roles.enum';
 
 @ApiTags('Admin')
@@ -86,5 +92,45 @@ export class AdminController {
   @ResponseMessage('Admin Login successful')
   async otpVerify(@Body() dto: LoginOtpVerifyDto) {
     return this.adminService.verifyAdminOtp(dto.identity, dto.otp);
+  }
+
+  // ─── Password Management ──────────────────────────────────────────────────
+
+  @Post('password/forgot')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Initiate admin password reset' })
+  @ResponseMessage('If your email is registered, you will receive an OTP')
+  async forgotPassword(@Body() dto: ForgotPasswordDto) {
+    await this.adminService.initiatePasswordReset(dto.email);
+    return null;
+  }
+
+  @Post('password/reset')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Reset admin password with OTP' })
+  @ResponseMessage('Password has been reset successfully')
+  async resetPassword(@Body() dto: ResetPasswordDto) {
+    await this.adminService.resetPassword(dto.email, dto.otp, dto.password);
+    return null;
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.ACCOUNT_OFFICER, UserRole.CUSTOMER_SERVICE, UserRole.PAYMENT_ASSISTANT)
+  @Patch('password/change')
+  @ApiOperation({ summary: 'Change admin password (authenticated)' })
+  @ResponseMessage('Password changed successfully')
+  async changePassword(
+    @CurrentUser('id') adminId: string,
+    @Body() dto: ChangePasswordDto,
+  ) {
+    await this.adminService.changePassword(
+      adminId,
+      dto.old_password,
+      dto.new_password,
+    );
+    return null;
   }
 }
