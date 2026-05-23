@@ -31,10 +31,50 @@ export class LoginAuthenticateDto {
 }
 
 /**
- * Step 3: OTP Verification
+ * Step 3: 2FA Verification
+ */
+export class LoginVerifyDto {
+  @ApiProperty({ example: 'user@example.com' })
+  @IsNotEmpty()
+  @IsString()
+  identity: string;
+
+  @ApiProperty({ example: 'MyS3cureP@ss' })
+  @IsString()
+  @MinLength(1)
+  password: string;
+
+  @ApiProperty({ example: 'pin', enum: ['pin', 'otp'] })
+  @IsString()
+  @IsNotEmpty()
+  method: 'pin' | 'otp';
+
+  @ApiProperty({ example: '1234' })
+  @IsString()
+  @IsNotEmpty()
+  code: string;
+}
+
+/**
+ * Request Email OTP
+ */
+export class LoginRequestOtpDto {
+  @ApiProperty({ example: 'user@example.com' })
+  @IsNotEmpty()
+  @IsString()
+  identity: string;
+
+  @ApiProperty({ example: 'MyS3cureP@ss' })
+  @IsString()
+  @MinLength(1)
+  password: string;
+}
+
+/**
+ * Step 3: Admin OTP Verification (Admin Login Only)
  */
 export class LoginOtpVerifyDto {
-  @ApiProperty({ example: 'user@example.com' })
+  @ApiProperty({ example: 'admin@example.com' })
   @IsNotEmpty()
   @IsString()
   identity: string;

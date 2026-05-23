@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { FilterQuery, Model, UpdateQuery } from 'mongoose';
+import { FilterQuery, Model } from 'mongoose';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import { AuthException } from '@common/exceptions/auth.exception';
@@ -57,9 +57,9 @@ export class AuthService {
   }
 
   /**
-   * Step 2: Authenticate with password and trigger OTP.
+   * Step 2: Authenticate with password (returns whether user has a PIN).
    */
-  async authenticate(identity: string, password: string, ipAddress?: string): Promise<void> {
+  async authenticate(identity: string, password: string): Promise<{ hasPin: boolean }> {
     const user = await this.findUserByIdentity(identity, true);
 
     if (!user) {
@@ -84,106 +84,105 @@ export class AuthService {
       );
     }
 
-    // Generate and send OTP
+    // Success, proceed to 2FA step
+    return { hasPin: !!user.transaction_pin };
+  }
+
+  /**
+   * Request Email OTP
+   */
+  async requestLoginOtp(identity: string, password: string): Promise<void> {
+    const user = await this.findUserByIdentity(identity, true);
+    if (!user) throw new AuthException('Invalid identity or password.', ErrorCodes.INVALID_CREDENTIALS);
+
+    const passwordMatches = await bcrypt.compare(password, user.password);
+    if (!passwordMatches) throw new AuthException('Invalid identity or password.', ErrorCodes.INVALID_CREDENTIALS);
+
     const otp = this.otpService.generate();
     const expiresAt = this.otpService.expiresAt();
 
     await this.userModel.updateOne(
       { _id: user._id },
-      {
-        login_otp: otp,
-        login_otp_expires_at: expiresAt,
-      },
+      { login_otp: otp, login_otp_expires_at: expiresAt },
     );
 
-    // Send OTP via email
-    // Note: If we had SMS, we'd check if it's a phone number and send SMS instead.
-    // For now, we follow the design which shows "Verify Your Email".
-    const isNewIp = !!(ipAddress && !user.ip_addresses?.includes(ipAddress));
-    await this.otpService.sendEmailVerification(user.email, otp, {
-      isNewIp,
-      ipAddress,
+    await this.notificationService.enqueueNotification({
+      receiver_id: user._id.toString(),
+      activity_type: NotificationActivityType.SECURITY,
+      title: 'Login Verification Code',
+      message: `Your verification code is ${otp}. It will expire in 5 minutes.`,
+      metadata: { otp },
     });
-
-    this.logger.log(`Login OTP sent to ${user.email}`);
+    this.logger.log(`Login OTP requested and sent to ${user.email}`);
   }
 
   /**
-   * Step 3: Verify OTP and issue JWT.
+   * Step 3: Verify PIN or OTP
    */
-  async verifyOtp(identity: string, otp: string, ipAddress?: string, userAgent?: string) {
-    const user = await this.findUserByIdentity(identity, false, true);
+  async verifyLogin(
+    identity: string,
+    password: string,
+    method: 'pin' | 'otp',
+    code: string,
+    ipAddress?: string,
+    userAgent?: string,
+  ) {
+    const user = await this.findUserByIdentity(identity, true, true);
+    if (!user) throw new AuthException('Invalid identity or password.', ErrorCodes.INVALID_CREDENTIALS);
 
-    if (!user) {
-      throw new AuthException(
-        'Invalid request.',
-        ErrorCodes.INVALID_CREDENTIALS,
-      );
-    }
+    const passwordMatches = await bcrypt.compare(password, user.password);
+    if (!passwordMatches) throw new AuthException('Invalid identity or password.', ErrorCodes.INVALID_CREDENTIALS);
 
-    if (user.is_deactivated || user.status === UserStatus.DEACTIVATED) {
-      throw new AuthException(
-        'Your account has been deactivated. Please contact support for assistance.',
-        ErrorCodes.ACCOUNT_DISABLED,
-      );
-    }
-
-    if (!user.login_otp || user.login_otp !== otp) {
-      const attempts = (user.login_otp_attempts ?? 0) + 1;
-      if (attempts >= 5) {
-        await this.userModel.updateOne(
-          { _id: user._id },
-          { $unset: { login_otp: 1, login_otp_expires_at: 1 }, $set: { login_otp_attempts: 0 } },
-        );
-        throw new AuthException(
-          'Too many incorrect OTP attempts. Please request a new code.',
-          ErrorCodes.OTP_ATTEMPTS_EXCEEDED,
-        );
+    if (method === 'otp') {
+      if (!user.login_otp || user.login_otp !== code) {
+        const attempts = (user.login_otp_attempts ?? 0) + 1;
+        if (attempts >= 5) {
+          await this.userModel.updateOne(
+            { _id: user._id },
+            { $unset: { login_otp: 1, login_otp_expires_at: 1 }, $set: { login_otp_attempts: 0 } },
+          );
+          throw new AuthException('Too many incorrect attempts. Please request a new OTP.', ErrorCodes.OTP_ATTEMPTS_EXCEEDED);
+        }
+        await this.userModel.updateOne({ _id: user._id }, { $set: { login_otp_attempts: attempts } });
+        throw new AuthException('Invalid verification code.', ErrorCodes.INVALID_CREDENTIALS);
       }
-      await this.userModel.updateOne({ _id: user._id }, { $set: { login_otp_attempts: attempts } });
-      throw new AuthException('Incorrect OTP.', ErrorCodes.INVALID_CREDENTIALS);
+
+      if (this.otpService.isExpired(user.login_otp_expires_at!)) {
+        throw new AuthException('Verification code has expired. Please request a new one.', ErrorCodes.TOKEN_EXPIRED);
+      }
+
+      await this.userModel.updateOne(
+        { _id: user._id },
+        {
+          $unset: { login_otp: 1, login_otp_expires_at: 1 },
+          $set: { last_login: moment.utc().toDate(), login_otp_attempts: 0 },
+        },
+      );
+    } else if (method === 'pin') {
+      if (!user.transaction_pin) {
+        throw new AuthException('Transaction PIN is not set up.', ErrorCodes.VALIDATION_ERROR);
+      }
+      
+      const pinMatches = await bcrypt.compare(code, user.transaction_pin);
+      if (!pinMatches) {
+        throw new AuthException('Incorrect PIN.', ErrorCodes.INVALID_CREDENTIALS);
+      }
+      
+      await this.userModel.updateOne({ _id: user._id }, { $set: { last_login: moment.utc().toDate() } });
     }
 
-    if (this.otpService.isExpired(user.login_otp_expires_at!)) {
-      throw new AuthException('OTP has expired.', ErrorCodes.TOKEN_EXPIRED);
-    }
-
-    // Detect if IP is new
-    const isNewIp = !!(ipAddress && !user.ip_addresses?.includes(ipAddress));
-    const updateOps: UpdateQuery<UserDocument> = {
-      $unset: { login_otp: 1, login_otp_expires_at: 1 },
-      $set: { last_login: moment.utc().toDate(), login_otp_attempts: 0 },
-    };
-
-    if (isNewIp) {
-      updateOps.$addToSet = { ip_addresses: ipAddress };
-    }
-
-    // Clear OTP and update last_login
-    await this.userModel.updateOne({ _id: user._id }, updateOps);
-
-    // Create session
+    // Common successful login actions
     const sessionId = await this.sessionService.createSession(
       user._id.toString(),
-      ipAddress ?? 'unknown',
-      userAgent || 'unknown',
+      ipAddress || 'Unknown',
+      userAgent || 'Unknown',
     );
 
-    const accessToken = this.jwtService.sign({
-      sub: user._id.toString(),
-      email: user.email,
-      roles: user.roles,
-      sid: sessionId,
-    });
+    const isNewIp = ipAddress && (!user.ip_addresses || !user.ip_addresses.includes(ipAddress));
+    if (isNewIp) {
+      await this.userModel.updateOne({ _id: user._id }, { $addToSet: { ip_addresses: ipAddress } });
+    }
 
-    this.logger.log(
-      `User logged in via 3-step auth: ${user.email} (IP: ${ipAddress ?? 'unknown'}, New: ${isNewIp})`,
-    );
-
-    // Always send a login email, but vary the content:
-    //   trusted IP  → simple "Successful Login" confirmation, no warning
-    //   new/unknown IP → "New Login Detected" with the IP and a security warning
-    // The email template branches on metadata.login_type.
     await this.notificationService.enqueueNotification({
       receiver_id: user._id.toString(),
       activity_type: NotificationActivityType.SECURITY,
@@ -195,6 +194,14 @@ export class AuthService {
         login_type: isNewIp ? 'new_ip' : 'trusted',
         ip_address: ipAddress ?? null,
       },
+    });
+
+    this.logger.log(`User ${user.email} successfully logged in using ${method}`);
+
+    const accessToken = this.jwtService.sign({
+      sub: user._id.toString(),
+      email: user.email,
+      roles: user.roles,
     });
 
     const refreshToken = await this.refreshTokenService.createRefreshToken(
@@ -215,7 +222,7 @@ export class AuthService {
     };
   }
 
-  /** @deprecated Use authenticate + verifyOtp instead */
+  /** @deprecated Use authenticate + verifyLogin instead */
   async login(email: string, password: string) {
     const INVALID_CREDENTIALS_MESSAGE = 'Invalid email or password.';
 

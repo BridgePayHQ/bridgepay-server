@@ -120,7 +120,7 @@ Verify if an email or mobile number exists in the database.
 
 ### 2.2 Auth: Authenticate
 
-Verify password and trigger an OTP.
+Verify password and check if the user has a transaction PIN set up.
 
 - **URL**: `/auth/login/authenticate`
 - **Method**: `POST`
@@ -133,21 +133,46 @@ Verify password and trigger an OTP.
   ```json
   {
     "status": "success",
-    "message": "Account authenticated — Verification code sent to your email",
-    "data": null
+    "message": "Account authenticated",
+    "data": {
+      "hasPin": true
+    }
   }
   ```
 
-### 2.3 Auth: Verify OTP
+### 2.3 Auth: Verify Login (PIN / OTP)
 
-Finalize login and receive JWT.
-
-- **URL**: `/auth/login/otp-verify`
+#### Request Login OTP
+Request a 6-digit Email OTP for verification (used as a fallback if PIN is not set).
+- **URL**: `/auth/login/request-otp`
 - **Method**: `POST`
 - **Auth Required**: No
 - **Request Body**:
   ```json
-  { "identity": "user@example.com", "otp": "123456" }
+  { "identity": "user@example.com", "password": "yourpassword" }
+  ```
+- **Success Response**:
+  ```json
+  {
+    "status": "success",
+    "message": "Verification code sent to your email",
+    "data": null
+  }
+  ```
+
+#### Verify Login
+Finalize login and receive JWT by verifying the password alongside either the Transaction PIN or Email OTP.
+- **URL**: `/auth/login/verify`
+- **Method**: `POST`
+- **Auth Required**: No
+- **Request Body**:
+  ```json
+  { 
+    "identity": "user@example.com", 
+    "password": "yourpassword", 
+    "method": "pin", 
+    "code": "1234" 
+  }
   ```
 - **Success Response**:
   ```json

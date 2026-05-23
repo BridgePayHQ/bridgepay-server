@@ -25,7 +25,6 @@ import { AuthService } from '../services/auth.service';
 import {
   LoginCheckDto,
   LoginAuthenticateDto,
-  LoginOtpVerifyDto,
 } from '../dtos/auth.dto';
 import {
   ForgotPasswordDto,
@@ -77,34 +76,42 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Login Step 2 — Authenticate',
-    description:
-      'Verify password and trigger an OTP send to the registered email.',
+    description: 'Verify password and proceed to 2FA.',
   })
   @HateoasLinks((_, req) => ({
     next: {
-      href: `${req.protocol}://${req.get('host')}/api/v1/auth/login/otp-verify`,
+      href: `${req.protocol}://${req.get('host')}/api/v1/auth/login/verify`,
       method: 'POST',
-      title: 'Verify OTP',
+      title: 'Verify 2FA',
     },
   }))
-  @ResponseMessage(
-    'Account authenticated — Verification code sent to your email',
-  )
+  @ResponseMessage('Account authenticated')
   async authenticate(
     @NestRequest() req: Request,
     @Body() dto: LoginAuthenticateDto,
   ) {
-    const ipAddress = getUserIpAddress(req);
-    await this.authService.authenticate(dto.identity, dto.password, ipAddress);
-    return null;
+    return await this.authService.authenticate(dto.identity, dto.password);
   }
 
-  @Post('login/otp-verify')
+  @Post('login/request-otp')
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Login Step 3 — Verify OTP',
-    description: 'Submit the 6-digit OTP to complete login and receive a JWT.',
+    summary: 'Request Email OTP for Login',
+    description: 'Sends a 6-digit OTP to the user email for 2FA fallback.',
+  })
+  @ResponseMessage('OTP sent to your email')
+  async requestOtp(@Body() dto: import('../dtos/auth.dto').LoginRequestOtpDto) {
+    await this.authService.requestLoginOtp(dto.identity, dto.password);
+    return null;
+  }
+
+  @Post('login/verify')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Login Step 3 — Verify 2FA',
+    description: 'Submit the 4-digit PIN or 6-digit OTP to complete login and receive a JWT.',
   })
   @HateoasLinks((_, req) => ({
     dashboard: {
@@ -114,17 +121,19 @@ export class AuthController {
     },
   }))
   @ResponseMessage('Login successful')
-  async otpVerify(
+  async verifyLogin(
     @NestRequest() req: Request,
     @Res({ passthrough: true }) res: Response,
-    @Body() dto: LoginOtpVerifyDto,
+    @Body() dto: import('../dtos/auth.dto').LoginVerifyDto,
   ) {
     const ipAddress = getUserIpAddress(req);
     const userAgent = req.headers['user-agent'];
 
-    const { refreshToken, ...result } = await this.authService.verifyOtp(
+    const { refreshToken, ...result } = await this.authService.verifyLogin(
       dto.identity,
-      dto.otp,
+      dto.password,
+      dto.method,
+      dto.code,
       ipAddress,
       userAgent,
     );
