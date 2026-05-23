@@ -1025,7 +1025,7 @@ export class NotificationMailService {
           <tr>
             <td style="padding:0;font-size:0;line-height:0;text-align:center;">
               <img 
-                src="${isCredit ? 'https://api.bridgepay.com.ng/public/IMG_0627.PNG' : 'https://api.bridgepay.com.ng/public/IMG_0626.PNG'}" 
+                src="${isCredit ? 'https://api.bridgepay.com.ng/public/banner_credit.jpg' : 'https://api.bridgepay.com.ng/public/banner_debit.jpg'}" 
                 alt="BridgePay ${accentText}" 
                 style="width:100%;max-width:600px;display:block;border-top-left-radius:12px;border-top-right-radius:12px;height:auto;" 
               />
