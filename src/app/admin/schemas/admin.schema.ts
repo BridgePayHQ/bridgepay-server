@@ -58,6 +58,9 @@ export class Admin {
   @Prop()
   last_login?: Date;
 
+  @Prop({ required: false, nullable: true, default: null })
+  fcmToken?: string;
+
   @Prop({ type: String })
   profile_picture?: string;
 

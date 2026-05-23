@@ -235,6 +235,9 @@ export class User {
     }),
   })
   notification_preferences: NotificationPreferences;
+
+  @Prop({ required: false, nullable: true, default: null })
+  fcmToken?: string;
 }
 
 export const UserSchema = SchemaFactory.createForClass(User);
