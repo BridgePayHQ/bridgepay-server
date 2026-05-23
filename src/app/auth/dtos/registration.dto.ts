@@ -76,8 +76,11 @@ export class VerifyIdentityOtpDto {
 // ─── Step 6 ───────────────────────────────────────────────────────────────────
 
 export class CompleteRegistrationDto {
-  @ApiProperty({ description: 'Account password (minimum 8 characters)', example: 'MyS3cureP@ss' })
+  @ApiProperty({ description: 'Account password (minimum 8 characters, 1 uppercase, 1 lowercase, 1 number, 1 special character)', example: 'MyS3cureP@ss' })
   @IsString()
   @MinLength(8, { message: 'Password must be at least 8 characters' })
+  @Matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]{8,}$/, {
+    message: 'Password must contain at least 1 uppercase letter, 1 lowercase letter, 1 number, and 1 special character',
+  })
   password: string;
 }
