@@ -302,7 +302,7 @@ export class AuthService {
     const dbQuery = this.userModel.findOne(query);
 
     const selections: string[] = [];
-    if (includePassword) selections.push('+password');
+    if (includePassword) selections.push('+password', '+transaction_pin');
     if (includeOtp) selections.push('+login_otp', '+login_otp_expires_at', '+login_otp_attempts');
 
     if (selections.length > 0) {
