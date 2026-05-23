@@ -47,6 +47,34 @@ export class KYCService {
     documentNumber?: string,
     metadata?: Record<string, any>
   ) {
+    if (
+      (type === KYCDocumentType.HOME_ADDRESS ||
+       type === KYCDocumentType.UTILITY_BILL ||
+       type === KYCDocumentType.UTILITY_BILL_BUSINESS) &&
+      metadata && metadata.street
+    ) {
+      const user = await this.userModel.findById(userId);
+      if (user) {
+        if (user.address_id) {
+          await this.addressModel.findByIdAndUpdate(user.address_id, {
+            street: String(metadata.street),
+            city: String(metadata.city),
+            state: String(metadata.state),
+            lga: String(metadata.lga),
+          });
+        } else {
+          const newAddress = await this.addressModel.create({
+            street: String(metadata.street),
+            city: String(metadata.city),
+            state: String(metadata.state),
+            lga: String(metadata.lga),
+          });
+          user.address_id = newAddress._id.toString();
+          await user.save();
+        }
+      }
+    }
+
     const doc = await this.documentModel.create({
       user_id: userId,
       type,
