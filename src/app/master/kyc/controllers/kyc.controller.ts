@@ -54,8 +54,8 @@ export class KYCController {
   @ResponseMessage('Document submitted successfully')
   async submitDocument(
     @CurrentUser('id') userId: string,
-    @Body() body: { type: KYCDocumentType; files: Record<string, any>[]; document_number?: string },
+    @Body() body: { type: KYCDocumentType; files: Record<string, any>[]; document_number?: string; metadata?: Record<string, any> },
   ) {
-    return this.kycService.submitDocument(userId, body.type, body.files, body.document_number);
+    return this.kycService.submitDocument(userId, body.type, body.files, body.document_number, body.metadata);
   }
 }

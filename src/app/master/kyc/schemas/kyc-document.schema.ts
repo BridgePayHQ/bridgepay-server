@@ -16,6 +16,7 @@ export enum KYCDocumentType {
   VOTERS_CARD = 'VOTERS_CARD',
   // Address proof
   UTILITY_BILL = 'UTILITY_BILL',
+  HOME_ADDRESS = 'HOME_ADDRESS',
   // Business — Level 1
   UTILITY_BILL_BUSINESS = 'UTILITY_BILL_BUSINESS',
   // Business — Level 2

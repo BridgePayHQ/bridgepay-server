@@ -45,12 +45,14 @@ export class KYCService {
     type: KYCDocumentType,
     files: Record<string, any>[],
     documentNumber?: string,
+    metadata?: Record<string, any>
   ) {
     const doc = await this.documentModel.create({
       user_id: userId,
       type,
       document_number: documentNumber,
       files,
+      metadata,
       status: VerificationStatus.PENDING,
     });
 
