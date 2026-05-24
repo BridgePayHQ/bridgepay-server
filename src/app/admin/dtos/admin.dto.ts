@@ -1,5 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsEmail, IsString, IsNotEmpty, IsEnum } from 'class-validator';
+import { IsEmail, IsString, IsNotEmpty, IsEnum, IsOptional, IsInt } from 'class-validator';
+import { Type } from 'class-transformer';
 import { UserRole } from '@common/enums/roles.enum';
 
 export class ColdInviteAdminDto {
@@ -45,4 +46,12 @@ export class InviteAdminDto {
   @ApiProperty({ enum: UserRole, example: UserRole.ADMIN })
   @IsEnum(UserRole)
   role: UserRole;
+}
+
+export class DashboardAnalyticsQueryDto {
+  @ApiProperty({ required: false, type: Number, example: 2026 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  year?: number;
 }

@@ -1,8 +1,10 @@
 import {
   Controller,
+  Get,
   Post,
   Patch,
   Body,
+  Query,
   HttpCode,
   HttpStatus,
   UseGuards,
@@ -10,7 +12,7 @@ import {
 import { Throttle } from '@nestjs/throttler';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { AdminService } from '../services/admin.service';
-import { ColdInviteAdminDto, InviteAdminDto } from '../dtos/admin.dto';
+import { ColdInviteAdminDto, InviteAdminDto, DashboardAnalyticsQueryDto } from '../dtos/admin.dto';
 import {
   LoginCheckDto,
   LoginAuthenticateDto,
@@ -30,6 +32,30 @@ import { UserRole } from '@common/enums/roles.enum';
 @Controller('admin')
 export class AdminController {
   constructor(private readonly adminService: AdminService) {}
+
+  // ─── Dashboard ────────────────────────────────────────────────────────────
+
+  @Get('dashboard/summary')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get Dashboard Summary Statistics' })
+  @ResponseMessage('Dashboard summary retrieved')
+  async getDashboardSummary() {
+    return this.adminService.getDashboardSummary();
+  }
+
+  @Get('dashboard/analytics')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get Dashboard Monthly Analytics' })
+  @ResponseMessage('Dashboard analytics retrieved')
+  async getDashboardAnalytics(@Query() query: DashboardAnalyticsQueryDto) {
+    return this.adminService.getDashboardAnalytics(query.year);
+  }
+
+  // ─── Invitations ──────────────────────────────────────────────────────────
 
   @Post('invite/cold')
   @Throttle({ default: { limit: 3, ttl: 60_000 } })

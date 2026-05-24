@@ -1,4 +1,3 @@
-import * as moment from 'moment';
 import { timingSafeEqual, randomBytes, createHash } from 'crypto';
 import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
@@ -6,6 +5,9 @@ import { Model, UpdateQuery } from 'mongoose';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
 import { Admin, AdminDocument } from '../schemas/admin.schema';
+import { User, UserDocument } from '../../users/schemas/user.schema';
+import { Transaction, TransactionDocument } from '../../transactions/schemas/transaction.schema';
+import { TransactionStatus } from '@common/schemas/status.schema';
 import { UserStatus } from '@common/enums/status.enum';
 import { ColdInviteAdminDto, InviteAdminDto } from '../dtos/admin.dto';
 import { MailService } from '@app/modules/mail/mail.service';
@@ -20,11 +22,76 @@ export class AdminService {
 
   constructor(
     @InjectModel(Admin.name) private readonly adminModel: Model<AdminDocument>,
+    @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
+    @InjectModel(Transaction.name) private readonly transactionModel: Model<TransactionDocument>,
     private readonly configService: ConfigService,
     private readonly mailService: MailService,
     private readonly otpService: OtpService,
     private readonly jwtService: JwtService,
   ) {}
+
+  async getDashboardSummary() {
+    const [usersCount, txCount, volumeResult, revenueResult] = await Promise.all([
+      this.userModel.countDocuments(),
+      this.transactionModel.countDocuments(),
+      this.transactionModel.aggregate([
+        { $match: { status: TransactionStatus.SUCCESS } },
+        { $group: { _id: null, total: { $sum: '$amount' } } }
+      ]) as Promise<Array<{ total: number }>>,
+      this.transactionModel.aggregate([
+        { $match: { status: TransactionStatus.SUCCESS } },
+        { $group: { _id: null, total: { $sum: '$fee.total_bridgepay' } } }
+      ]) as Promise<Array<{ total: number }>>
+    ]);
+
+    return {
+      all_users: usersCount,
+      total_transactions: txCount,
+      total_transactions_volume: volumeResult[0]?.total || 0,
+      total_revenue: revenueResult[0]?.total || 0,
+    };
+  }
+
+  async getDashboardAnalytics(year?: number) {
+    const targetYear = year || new Date().getFullYear();
+    const startDate = new Date(targetYear, 0, 1);
+    const endDate = new Date(targetYear, 11, 31, 23, 59, 59, 999);
+
+    const monthlyStats: Array<{ _id: { month: number }, total: number, success: number }> = await this.transactionModel.aggregate([
+      {
+        $match: {
+          created_at: { $gte: startDate, $lte: endDate }
+        }
+      },
+      {
+        $group: {
+          _id: { month: { $month: '$created_at' } },
+          total: { $sum: 1 },
+          success: {
+            $sum: {
+              $cond: [{ $eq: ['$status', TransactionStatus.SUCCESS] }, 1, 0]
+            }
+          }
+        }
+      },
+      {
+        $sort: { '_id.month': 1 }
+      }
+    ]);
+
+    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const analytics = Array.from({ length: 12 }, (_, i) => {
+      const monthData = monthlyStats.find(s => s._id.month === i + 1);
+      const total = monthData?.total || 0;
+      const success = monthData?.success || 0;
+      return {
+        month: monthNames[i],
+        success_rate: total > 0 ? (success / total) * 100 : 0
+      };
+    });
+
+    return analytics;
+  }
 
   async coldInviteAdmin(dto: ColdInviteAdminDto) {
     const adminSecret = this.configService.get<string>('ADMIN_SECRET');
