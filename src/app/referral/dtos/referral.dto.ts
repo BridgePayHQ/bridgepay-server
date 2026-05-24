@@ -1,14 +1,19 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsNumber, Min } from 'class-validator';
+import { IsInt, Min, IsOptional } from 'class-validator';
+import { Type } from 'class-transformer';
 
 export class GetEarningsQueryDto {
   @ApiProperty({ required: false, default: 1, minimum: 1 })
-  @IsNumber()
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
   @Min(1)
   page?: number = 1;
 
   @ApiProperty({ required: false, default: 20, minimum: 1 })
-  @IsNumber()
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
   @Min(1)
   limit?: number = 20;
 }
