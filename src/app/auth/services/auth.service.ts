@@ -53,6 +53,20 @@ export class AuthService {
         ErrorCodes.ACCOUNT_DISABLED,
       );
     }
+
+    if (user.status === UserStatus.SUSPENDED) {
+      throw new AuthException(
+        'Your account has been suspended. Please contact support for assistance.',
+        ErrorCodes.ACCOUNT_DISABLED,
+      );
+    }
+
+    if (user.status === UserStatus.INACTIVE) {
+      throw new AuthException(
+        'Your account is inactive. Please contact support for assistance.',
+        ErrorCodes.ACCOUNT_DISABLED,
+      );
+    }
     return { exists: true };
   }
 
@@ -72,6 +86,20 @@ export class AuthService {
     if (user.is_deactivated || user.status === UserStatus.DEACTIVATED) {
       throw new AuthException(
         'Your account has been deactivated. Please contact support for assistance.',
+        ErrorCodes.ACCOUNT_DISABLED,
+      );
+    }
+
+    if (user.status === UserStatus.SUSPENDED) {
+      throw new AuthException(
+        'Your account has been suspended. Please contact support for assistance.',
+        ErrorCodes.ACCOUNT_DISABLED,
+      );
+    }
+
+    if (user.status === UserStatus.INACTIVE) {
+      throw new AuthException(
+        'Your account is inactive. Please contact support for assistance.',
         ErrorCodes.ACCOUNT_DISABLED,
       );
     }

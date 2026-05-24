@@ -8,15 +8,24 @@ import { Transaction, TransactionSchema } from '../transactions/schemas/transact
 import { MailModule } from '@app/modules/mail/mail.module';
 import { AuthModule } from '@app/auth/auth.module';
 
+import { UsersModule } from '../users/users.module';
+import { Wallet, WalletSchema } from '../wallets/schemas/wallet.schema';
+import { Account, AccountSchema } from '../auth/schemas/account.schema';
+import { Address, AddressSchema } from '@common/schemas/address.schema';
+
 @Module({
   imports: [
     MongooseModule.forFeature([
       { name: Admin.name, schema: AdminSchema },
       { name: User.name, schema: UserSchema },
       { name: Transaction.name, schema: TransactionSchema },
+      { name: Wallet.name, schema: WalletSchema },
+      { name: Account.name, schema: AccountSchema },
+      { name: Address.name, schema: AddressSchema },
     ]),
     MailModule,
     AuthModule,
+    UsersModule,
   ],
   controllers: [AdminController],
   providers: [AdminService],

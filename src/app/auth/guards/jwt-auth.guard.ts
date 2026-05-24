@@ -70,10 +70,19 @@ export class JwtAuthGuard implements CanActivate {
         this.sessionService.updateLastActive(payload.sid).catch(() => {});
       }
 
-      // Check if user is deactivated
+      // Check if user is deactivated or restricted
       const user = await this.userModel.findById(payload.sub).select('is_deactivated status');
+      
       if (user?.is_deactivated || user?.status === UserStatus.DEACTIVATED) {
         throw new UnauthorizedException('Your account has been deactivated. Please contact support for assistance.');
+      }
+      
+      if (user?.status === UserStatus.SUSPENDED) {
+        throw new UnauthorizedException('Your account has been suspended. Please contact support for assistance.');
+      }
+      
+      if (user?.status === UserStatus.INACTIVE) {
+        throw new UnauthorizedException('Your account is inactive. Please contact support for assistance.');
       }
 
       // We assign the payload to the request object here

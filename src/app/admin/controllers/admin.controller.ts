@@ -5,6 +5,7 @@ import {
   Patch,
   Body,
   Query,
+  Param,
   HttpCode,
   HttpStatus,
   UseGuards,
@@ -13,6 +14,8 @@ import { Throttle } from '@nestjs/throttler';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { AdminService } from '../services/admin.service';
 import { ColdInviteAdminDto, InviteAdminDto, DashboardAnalyticsQueryDto } from '../dtos/admin.dto';
+import { GetUsersDto, GetUserByIdQueryDto } from '../dtos/get-users.dto';
+import { PlatformTransactionFiltersDto } from '../dtos/platform-transactions.dto';
 import {
   LoginCheckDto,
   LoginAuthenticateDto,
@@ -53,6 +56,81 @@ export class AdminController {
   @ResponseMessage('Dashboard analytics retrieved')
   async getDashboardAnalytics(@Query() query: DashboardAnalyticsQueryDto) {
     return this.adminService.getDashboardAnalytics(query.year);
+  }
+
+  @Get('transactions')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get platform-wide transaction history and metrics' })
+  @ResponseMessage('Platform transactions retrieved successfully')
+  async getPlatformTransactions(@Query() query: PlatformTransactionFiltersDto) {
+    return this.adminService.getPlatformTransactions(query);
+  }
+
+  @Get('transactions/:id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get details of a specific transaction' })
+  @ResponseMessage('Transaction details retrieved successfully')
+  async getTransactionDetails(@Param('id') transactionId: string) {
+    return this.adminService.getTransactionById(transactionId);
+  }
+
+  // ─── Users ────────────────────────────────────────────────────────────────
+
+  @Get('users')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get all users with filtering and pagination' })
+  @ResponseMessage('Users retrieved successfully')
+  async getUsers(@Query() query: GetUsersDto) {
+    return this.adminService.getUsers(query);
+  }
+
+  @Get('users/:id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get detailed user information by section' })
+  @ResponseMessage('User details retrieved successfully')
+  async getUserDetails(
+    @Param('id') userId: string,
+    @Query() query: GetUserByIdQueryDto,
+  ) {
+    return this.adminService.getUserDetails(userId, query);
+  }
+
+  @Patch('users/:id/suspend')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Suspend a user account' })
+  @ResponseMessage('User suspended successfully')
+  async suspendUser(@Param('id') userId: string) {
+    return this.adminService.suspendUser(userId);
+  }
+
+  @Patch('users/:id/deactivate')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Deactivate a user account' })
+  @ResponseMessage('User deactivated successfully')
+  async deactivateUser(@Param('id') userId: string) {
+    return this.adminService.deactivateUser(userId);
+  }
+
+  @Patch('users/:id/activate')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Activate a restricted user account' })
+  @ResponseMessage('User activated successfully')
+  async activateUser(@Param('id') userId: string) {
+    return this.adminService.activateUser(userId);
   }
 
   // ─── Invitations ──────────────────────────────────────────────────────────

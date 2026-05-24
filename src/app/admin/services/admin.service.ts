@@ -1,7 +1,8 @@
 import { timingSafeEqual, randomBytes, createHash } from 'crypto';
 import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, UpdateQuery } from 'mongoose';
+import { Model, UpdateQuery, FilterQuery } from 'mongoose';
+import type { PaginateModel } from 'mongoose';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
 import { Admin, AdminDocument } from '../schemas/admin.schema';
@@ -10,6 +11,13 @@ import { Transaction, TransactionDocument } from '../../transactions/schemas/tra
 import { TransactionStatus } from '@common/schemas/status.schema';
 import { UserStatus } from '@common/enums/status.enum';
 import { ColdInviteAdminDto, InviteAdminDto } from '../dtos/admin.dto';
+import { GetUsersDto, GetUserByIdQueryDto, UserDetailsSection } from '../dtos/get-users.dto';
+import { PlatformTransactionFiltersDto, PlatformTransactionSection, TransferTypeFilter } from '../dtos/platform-transactions.dto';
+import { TransactionType, TransactionMode } from '../../transactions/schemas/transaction.schema';
+import { Wallet, WalletDocument } from '../../wallets/schemas/wallet.schema';
+import { Account, AccountDocument } from '../../auth/schemas/account.schema';
+import { Address, AddressDocument } from '@common/schemas/address.schema';
+import { UsersService } from '../../users/services/users.service';
 import { MailService } from '@app/modules/mail/mail.service';
 import { OtpService } from '@app/auth/services/otp.service';
 import { JwtService } from '@nestjs/jwt';
@@ -22,8 +30,12 @@ export class AdminService {
 
   constructor(
     @InjectModel(Admin.name) private readonly adminModel: Model<AdminDocument>,
-    @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
-    @InjectModel(Transaction.name) private readonly transactionModel: Model<TransactionDocument>,
+    @InjectModel(User.name) private readonly userModel: PaginateModel<UserDocument>,
+    @InjectModel(Transaction.name) private readonly transactionModel: PaginateModel<TransactionDocument>,
+    @InjectModel(Wallet.name) private readonly walletModel: Model<WalletDocument>,
+    @InjectModel(Account.name) private readonly accountModel: Model<AccountDocument>,
+    @InjectModel(Address.name) private readonly addressModel: Model<AddressDocument>,
+    private readonly usersService: UsersService,
     private readonly configService: ConfigService,
     private readonly mailService: MailService,
     private readonly otpService: OtpService,
@@ -91,6 +103,389 @@ export class AdminService {
     });
 
     return analytics;
+  }
+
+  async getUsers(queryDto: GetUsersDto) {
+    const { page, limit, sort, search, status } = queryDto;
+
+    const query: FilterQuery<UserDocument> = {};
+
+    if (status) {
+      query.status = status;
+    }
+
+    if (search) {
+      const searchRegex = new RegExp(search, 'i');
+      query.$or = [
+        { email: searchRegex },
+        { firstname: searchRegex },
+        { lastname: searchRegex },
+      ];
+    }
+
+    const options = {
+      page: page || 1,
+      limit: limit || 50,
+      sort: { [sort || 'created_at']: -1 },
+    };
+
+    const result = await this.userModel.paginate(query, options);
+
+    return {
+      users: result.docs,
+      meta: {
+        totalDocs: result.totalDocs,
+        limit: result.limit,
+        totalPages: result.totalPages,
+        page: result.page,
+        pagingCounter: result.pagingCounter,
+        hasPrevPage: result.hasPrevPage,
+        hasNextPage: result.hasNextPage,
+        prevPage: result.prevPage,
+        nextPage: result.nextPage,
+      },
+    };
+  }
+
+  async getPlatformTransactions(query: PlatformTransactionFiltersDto) {
+    const { section = PlatformTransactionSection.BANK_TRANSFERS, transfer_type, mode, page, limit, sort, from, to, status, currency } = query;
+
+    if (section === PlatformTransactionSection.PAYMENT_REQUESTS) {
+      return {
+        transactions: [],
+        metrics: {
+          totalVolumeProcessed: 0,
+          totalTransactions: 0,
+          successfulTransactions: 0,
+          balance: 0,
+          revenueGenerated: 0,
+        },
+        meta: {
+          totalDocs: 0, limit, totalPages: 0, page, pagingCounter: 0,
+          hasPrevPage: false, hasNextPage: false, prevPage: null, nextPage: null
+        }
+      };
+    }
+
+    const filterQuery: FilterQuery<TransactionDocument> = {};
+
+    if (from || to) {
+      const dateFilter: { $gte?: Date; $lte?: Date } = {};
+      if (from) dateFilter.$gte = new Date(from);
+      if (to) {
+        const toDate = new Date(to);
+        toDate.setHours(23, 59, 59, 999);
+        dateFilter.$lte = toDate;
+      }
+      filterQuery.created_at = dateFilter;
+    }
+
+    if (status) {
+      filterQuery.status = status;
+    }
+
+    if (currency) {
+      filterQuery.currency_code = currency;
+    }
+
+    if (section === PlatformTransactionSection.BANK_TRANSFERS) {
+      if (transfer_type === TransferTypeFilter.NIP) {
+        filterQuery.type = TransactionType.BANK_TRANSFER;
+      } else if (transfer_type === TransferTypeFilter.BOOK) {
+        filterQuery.type = TransactionType.BOOK_TRANSFER;
+      } else {
+        filterQuery.type = { $in: [TransactionType.BANK_TRANSFER, TransactionType.BOOK_TRANSFER] };
+      }
+
+      if (mode) {
+        filterQuery.mode = mode;
+      }
+    } else if (section === PlatformTransactionSection.CARD_PAYMENTS) {
+      filterQuery.type = TransactionType.CARD;
+    }
+
+    const [aggregation, result] = await Promise.all([
+      this.transactionModel.aggregate<{ _id: string | null; totalCount: number; successfulCount: number; totalVolume: number; totalRevenue: number }>([
+        { $match: filterQuery },
+        {
+          $group: {
+            _id: null,
+            totalCount: { $sum: 1 },
+            successfulCount: {
+              $sum: { $cond: [{ $in: ['$status', [TransactionStatus.COMPLETED, 'successful', 'success']] }, 1, 0] }
+            },
+            totalVolume: {
+              $sum: {
+                $cond: [
+                  { $in: ['$status', [TransactionStatus.COMPLETED, 'successful', 'success']] },
+                  { $add: ['$amount', { $ifNull: ['$fee.total_bridgepay', 0] }] },
+                  0
+                ]
+              }
+            },
+            totalRevenue: {
+              $sum: {
+                $cond: [
+                  { $in: ['$status', [TransactionStatus.COMPLETED, 'successful', 'success']] },
+                  { $ifNull: ['$fee.total_bridgepay', 0] },
+                  0
+                ]
+              }
+            }
+          }
+        }
+      ]),
+      this.transactionModel.paginate(filterQuery, {
+        page,
+        limit,
+        sort: sort ? { [sort]: -1 } : { created_at: -1 },
+      })
+    ]);
+
+    const metrics = aggregation[0] || { totalCount: 0, successfulCount: 0, totalVolume: 0, totalRevenue: 0 };
+
+    const userIds = [...new Set(result.docs.map(t => t.user_id))];
+    const users = await this.userModel.find({ _id: { $in: userIds } }).select('firstname lastname');
+    const userMap = new Map(users.map(u => [u._id.toString(), u]));
+
+    const mappedDocs = result.docs.map(doc => {
+      const tx = doc.toObject();
+      const user = userMap.get(tx.user_id);
+      return {
+        ...tx,
+        user: user ? { firstname: user.firstname, lastname: user.lastname } : null
+      };
+    });
+
+    return {
+      transactions: mappedDocs,
+      metrics: {
+        totalVolumeProcessed: metrics.totalVolume / 100,
+        totalTransactions: metrics.totalCount,
+        successfulTransactions: metrics.successfulCount,
+        balance: 0, // Mocked as 0 for now
+        revenueGenerated: metrics.totalRevenue / 100,
+      },
+      meta: {
+        totalDocs: result.totalDocs,
+        limit: result.limit,
+        totalPages: result.totalPages,
+        page: result.page,
+        pagingCounter: result.pagingCounter,
+        hasPrevPage: result.hasPrevPage,
+        hasNextPage: result.hasNextPage,
+        prevPage: result.prevPage,
+        nextPage: result.nextPage,
+      }
+    };
+  }
+
+  async getTransactionById(transactionId: string) {
+    const transaction = await this.transactionModel.findById(transactionId);
+    if (!transaction) {
+      throw new AuthException('Transaction not found', ErrorCodes.RESOURCE_NOT_FOUND);
+    }
+    
+    const user = await this.userModel.findById(transaction.user_id).select('firstname lastname email phone account_type is_verified');
+    
+    return {
+      ...transaction.toObject(),
+      user: user ? {
+        firstname: user.firstname,
+        lastname: user.lastname,
+        email: user.email,
+        phone: user.phone,
+        account_type: user.account_type,
+        is_verified: user.is_verified,
+      } : null,
+    };
+  }
+
+  async getAdminTransactionMetrics(userId: string, filters: GetUserByIdQueryDto) {
+    const query: FilterQuery<TransactionDocument> = { 
+      user_id: userId,
+    };
+
+    if (filters.from || filters.to) {
+      const dateFilter: { $gte?: Date; $lte?: Date } = {};
+      if (filters.from) dateFilter.$gte = new Date(filters.from);
+      if (filters.to) {
+        const toDate = new Date(filters.to);
+        toDate.setHours(23, 59, 59, 999);
+        dateFilter.$lte = toDate;
+      }
+      query.created_at = dateFilter;
+    }
+
+    if (filters.type) {
+      query.type = filters.type;
+    }
+    
+    // Support filtering metrics by specific transaction status
+    if (filters.status) {
+      query.status = filters.status;
+    }
+
+    const aggregation = await this.transactionModel.aggregate<{ _id: string; totalCount: number; totalVolume: number }>([
+      { $match: query },
+      {
+        $group: {
+          _id: '$status',
+          totalCount: { $sum: 1 },
+          totalVolume: {
+            $sum: {
+              $cond: [
+                { $in: ['$status', [TransactionStatus.COMPLETED, 'successful', 'success']] },
+                { $add: ['$amount', { $ifNull: ['$fee.total_bridgepay', 0] }] },
+                0
+              ]
+            }
+          }
+        }
+      }
+    ]);
+
+    let totalTransactions = 0;
+    let totalVolume = 0;
+    let pendingTransactions = 0;
+    const totalPaymentRequests = 0; // default to 0 as feature is not built
+
+    aggregation.forEach((stat) => {
+      totalTransactions += stat.totalCount;
+      totalVolume += stat.totalVolume;
+      if (stat._id === String(TransactionStatus.PENDING) || stat._id === String(TransactionStatus.PROCESSING)) {
+        pendingTransactions += stat.totalCount;
+      }
+    });
+
+    return {
+      totalTransactions,
+      totalVolume: totalVolume / 100,
+      pendingTransactions,
+      totalPaymentRequests,
+    };
+  }
+
+  async getUserDetails(userId: string, query: GetUserByIdQueryDto) {
+    const section = query.section || UserDetailsSection.ACCOUNT_INFO;
+    
+    const user = await this.userModel.findById(userId);
+    if (!user) {
+      throw new AuthException('User not found', ErrorCodes.RESOURCE_NOT_FOUND);
+    }
+
+    if (section === UserDetailsSection.ACCOUNT_INFO) {
+      const address = user.address_id ? await this.addressModel.findById(user.address_id) : null;
+      
+      return {
+        basic_information: {
+          fullName: `${user.firstname || ''} ${user.lastname || ''}`.trim() || 'N/A',
+          dob: user.dob || 'N/A',
+          phone: user.phone ? `${user.phone.phone_country_code || ''} ${user.phone.phone_number || ''}`.trim() : 'N/A',
+          gender: user.gender || 'N/A',
+        },
+        account_information: {
+          userId: user._id.toString(),
+          accountStatus: user.status,
+          accountType: user.account_type,
+          registrationDate: user.created_at,
+        },
+        kyc_verification: {
+          bvnStatus: user.is_verified ? 'Verified' : 'Unverified',
+          idType: user.identity_type || 'N/A',
+          idNumber: user.identity_number || 'N/A',
+          verificationStatus: user.is_verified ? 'Approved' : 'Pending',
+        },
+        address_information: {
+          country: address?.country || user.nationality || 'N/A',
+          state: address?.state || 'N/A',
+          city: address?.city || 'N/A',
+          street: address?.street || 'N/A',
+        }
+      };
+    }
+
+    if (section === UserDetailsSection.BANK_INFO) {
+      const [wallet, account] = await Promise.all([
+        this.walletModel.findOne({ user_id: userId }),
+        this.accountModel.findOne({ user_id: userId }),
+      ]);
+
+      return {
+        account_name: account?.name || 'N/A',
+        account_no: account?.account_number || 'N/A',
+        bank_name: account?.bank || 'N/A',
+        currency: wallet?.currency_code || 'NGN',
+        balance: wallet ? wallet.balance / 100 : 0,
+        date_opening: String(account?.get('createdAt') || account?.get('created_at') || 'N/A'),
+      };
+    }
+
+    if (section === UserDetailsSection.TRANSACTIONS) {
+      const [adminMetrics, list] = await Promise.all([
+        this.getAdminTransactionMetrics(userId, query),
+        this.usersService.getFilteredTransactions(userId, query),
+      ]);
+
+      return {
+        transactions: list.transactions,
+        metrics: adminMetrics,
+        meta: list.meta,
+      };
+    }
+
+    throw new AuthException('Invalid section requested', ErrorCodes.VALIDATION_ERROR);
+  }
+
+  async suspendUser(userId: string) {
+    const user = await this.userModel.findById(userId);
+    if (!user) {
+      throw new UnauthorizedException('User not found');
+    }
+    
+    await this.userModel.updateOne(
+      { _id: userId },
+      { $set: { status: UserStatus.SUSPENDED } }
+    );
+    return { success: true, message: 'User suspended successfully' };
+  }
+
+  async deactivateUser(userId: string) {
+    const user = await this.userModel.findById(userId);
+    if (!user) {
+      throw new UnauthorizedException('User not found');
+    }
+    
+    await this.userModel.updateOne(
+      { _id: userId },
+      { 
+        $set: { 
+          status: UserStatus.DEACTIVATED, 
+          is_deactivated: true, 
+          deactivated_at: new Date() 
+        } 
+      }
+    );
+    return { success: true, message: 'User deactivated successfully' };
+  }
+
+  async activateUser(userId: string) {
+    const user = await this.userModel.findById(userId);
+    if (!user) {
+      throw new UnauthorizedException('User not found');
+    }
+    
+    await this.userModel.updateOne(
+      { _id: userId },
+      { 
+        $set: { 
+          status: UserStatus.ACTIVE, 
+          is_deactivated: false 
+        },
+        $unset: { deactivated_at: 1 } 
+      }
+    );
+    return { success: true, message: 'User activated successfully' };
   }
 
   async coldInviteAdmin(dto: ColdInviteAdminDto) {

@@ -2,6 +2,7 @@ import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument } from 'mongoose';
 import { UserRole } from '@common/enums/roles.enum';
 import { UserStatus } from '@common/enums/status.enum';
+import mongoosePaginate from 'mongoose-paginate-v2';
 
 
 export type UserDocument = HydratedDocument<User>;
@@ -241,3 +242,4 @@ export class User {
 }
 
 export const UserSchema = SchemaFactory.createForClass(User);
+UserSchema.plugin(mongoosePaginate);
