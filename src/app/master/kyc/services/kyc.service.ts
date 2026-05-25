@@ -47,6 +47,13 @@ export class KYCService {
     documentNumber?: string,
     metadata?: Record<string, any>
   ) {
+    if (type === KYCDocumentType.SELFIE && files && files.length > 0) {
+      const user = await this.userModel.findById(userId);
+      if (user && !user.profilePicture) {
+        await this.userModel.updateOne({ _id: userId }, { $set: { profilePicture: files[0] } });
+      }
+    }
+
     if (
       (type === KYCDocumentType.HOME_ADDRESS ||
        type === KYCDocumentType.UTILITY_BILL ||
@@ -110,6 +117,13 @@ export class KYCService {
     
     if (doc.status === VerificationStatus.APPROVED) {
       throw new Error('Cannot update an approved document');
+    }
+
+    if (type === KYCDocumentType.SELFIE && files && files.length > 0) {
+      const user = await this.userModel.findById(userId);
+      if (user && !user.profilePicture) {
+        await this.userModel.updateOne({ _id: userId }, { $set: { profilePicture: files[0] } });
+      }
     }
 
     if (
@@ -233,9 +247,7 @@ export class KYCService {
     const hasGovId = GOV_ID_TYPES.some(type => docTypes.has(type));
     const hasBothIdentities = docTypes.has(KYCDocumentType.BVN) && docTypes.has(KYCDocumentType.NIN);
     const hasUtility = docTypes.has(KYCDocumentType.UTILITY_BILL);
-    const hasPhoto = approvedDocs.some(
-      d => GOV_ID_TYPES.includes(d.type) && (d.files?.length ?? 0) >= 2,
-    );
+    const hasPhoto = approvedDocs.some(d => d.type === KYCDocumentType.SELFIE);
 
     let newTier: TierLevel;
 

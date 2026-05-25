@@ -239,6 +239,9 @@ export class User {
 
   @Prop({ required: false, nullable: true, default: null })
   fcmToken?: string;
+
+  @Prop({ type: Object, required: false, default: null })
+  profilePicture?: Record<string, any>;
 }
 
 export const UserSchema = SchemaFactory.createForClass(User);

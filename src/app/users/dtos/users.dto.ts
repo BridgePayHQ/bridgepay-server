@@ -24,4 +24,10 @@ export class UpdateProfileDto {
   @IsOptional()
   @IsEnum(EmploymentStatus)
   employment_status?: EmploymentStatus;
+
+  @ApiPropertyOptional({
+    description: 'Profile picture file object',
+  })
+  @IsOptional()
+  profilePicture?: Record<string, any>;
 }
