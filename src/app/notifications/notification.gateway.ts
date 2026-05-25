@@ -3,6 +3,7 @@ import {
   WebSocketServer,
   OnGatewayConnection,
   OnGatewayDisconnect,
+  OnGatewayInit,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
 import { JwtService } from '@nestjs/jwt';
@@ -16,7 +17,7 @@ import { Logger } from '@nestjs/common';
   namespace: 'notifications',
 })
 export class NotificationGateway
-  implements OnGatewayConnection, OnGatewayDisconnect
+  implements OnGatewayConnection, OnGatewayDisconnect, OnGatewayInit
 {
   @WebSocketServer()
   server: Server;
@@ -25,25 +26,38 @@ export class NotificationGateway
 
   constructor(private readonly jwtService: JwtService) {}
 
+  afterInit(server: Server) {
+    server.use((socket, next) => {
+      (async () => {
+        try {
+          const token = this.extractToken(socket);
+          if (!token) {
+            this.logger.warn(`Client ${socket.id} attempted to connect without token`);
+            return next(new Error('Authentication error'));
+          }
+
+          const payload = await this.jwtService.verifyAsync<{ sub: string }>(token);
+          // Attach userId to the socket's data object for use in handleConnection
+          (socket.data as { userId?: string }).userId = payload.sub;
+          next();
+        } catch (error: unknown) {
+          const errorMessage =
+            error instanceof Error ? error.message : 'Unknown connection error';
+          this.logger.error(`Middleware authentication error: ${errorMessage}`);
+          next(new Error('Authentication error'));
+        }
+      })().catch(() => next(new Error('Authentication error')));
+    });
+  }
+
   async handleConnection(client: Socket) {
-    try {
-      const token = this.extractToken(client);
-      if (!token) {
-        this.logger.warn(`Client ${client.id} connected without token`);
-        client.disconnect();
-        return;
-      }
-
-      const payload = await this.jwtService.verifyAsync<{ sub: string }>(token);
-      const userId = payload.sub;
-
+    const userId = (client.data as { userId?: string }).userId;
+    if (userId) {
       // Join a room specific to the user
       await client.join(`user:${userId}`);
       this.logger.log(`User ${userId} connected to notifications gateway`);
-    } catch (error: unknown) {
-      const errorMessage =
-        error instanceof Error ? error.message : 'Unknown connection error';
-      this.logger.error(`Connection error: ${errorMessage}`);
+    } else {
+      // This should never happen due to the middleware, but serves as a fallback
       client.disconnect();
     }
   }

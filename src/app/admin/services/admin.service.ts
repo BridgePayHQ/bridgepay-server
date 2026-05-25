@@ -13,7 +13,7 @@ import { UserStatus } from '@common/enums/status.enum';
 import { ColdInviteAdminDto, InviteAdminDto } from '../dtos/admin.dto';
 import { GetUsersDto, GetUserByIdQueryDto, UserDetailsSection } from '../dtos/get-users.dto';
 import { PlatformTransactionFiltersDto, PlatformTransactionSection, TransferTypeFilter } from '../dtos/platform-transactions.dto';
-import { TransactionType, TransactionMode } from '../../transactions/schemas/transaction.schema';
+import { TransactionType } from '../../transactions/schemas/transaction.schema';
 import { Wallet, WalletDocument } from '../../wallets/schemas/wallet.schema';
 import { Account, AccountDocument } from '../../auth/schemas/account.schema';
 import { Address, AddressDocument } from '@common/schemas/address.schema';

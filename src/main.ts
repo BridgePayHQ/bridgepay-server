@@ -37,13 +37,7 @@ async function bootstrap() {
     exclude: ['/', 'docs'],
   });
 
-  // File uploads use multipart/form-data (multer) and enforce their own per-route
-  // limits. This JSON limit covers all non-file API bodies — 500 KB is generous
-  // for any legitimate JSON payload in this API.
-  app.use(bodyParser.json({ limit: '500kb' }));
-  app.use(bodyParser.urlencoded({ limit: '500kb', extended: true }));
-
-  // CORS
+  // CORS configuration moved up
   const rawOrigins = process.env.CORS_ORIGIN || '';
   const allowedOrigins = rawOrigins
     .split(',')
@@ -100,6 +94,14 @@ async function bootstrap() {
       optionsSuccessStatus: 204,
     });
   }
+
+  // File uploads use multipart/form-data (multer) and enforce their own per-route
+  // limits. This JSON limit covers all non-file API bodies — 500 KB is generous
+  // for any legitimate JSON payload in this API.
+  app.use(bodyParser.json({ limit: '500kb' }));
+  app.use(bodyParser.urlencoded({ limit: '500kb', extended: true }));
+
+  // Middleware below CORS
 
   // Security & middleware
   app.use(

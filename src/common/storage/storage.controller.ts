@@ -12,7 +12,6 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags, ApiOperation, ApiConsumes, ApiBody, ApiQuery } from '@nestjs/swagger';
 import { StorageService } from './storage.service';
 import { ResponseMessage } from '@common/decorators';
-import { fileTypeFromBuffer } from 'file-type';
 import { extname } from 'path';
 
 @ApiTags('Storage')
@@ -68,6 +67,7 @@ export class StorageController {
     }
 
     // 1. Magic byte validation (verify actual binary signature)
+    const { fileTypeFromBuffer } = await import('file-type');
     const trueType = await fileTypeFromBuffer(file.buffer);
     if (!trueType) {
       throw new BadRequestException('Invalid file: unable to determine true file signature (magic bytes).');
