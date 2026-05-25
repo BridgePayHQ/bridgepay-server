@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Put, Body, UseGuards, Param } from '@nestjs/common';
 import { KYCService } from '../services/kyc.service';
 import { TierService } from '../services/tier.service';
 import { CurrentUser, ResponseMessage } from '@common/decorators';
@@ -57,5 +57,19 @@ export class KYCController {
     @Body() body: { type: KYCDocumentType; files: Record<string, any>[]; document_number?: string; metadata?: Record<string, any> },
   ) {
     return this.kycService.submitDocument(userId, body.type, body.files, body.document_number, body.metadata);
+  }
+
+  @Put('documents/:id')
+  @ApiOperation({
+    summary: 'Update a pending or rejected KYC document',
+    description: 'Update the files and metadata for an existing document in review or rejected state.',
+  })
+  @ResponseMessage('Document updated successfully')
+  async updateDocument(
+    @CurrentUser('id') userId: string,
+    @Param('id') documentId: string,
+    @Body() body: { type: KYCDocumentType; files: Record<string, any>[]; document_number?: string; metadata?: Record<string, any> },
+  ) {
+    return this.kycService.updateDocument(userId, documentId, body.type, body.files, body.document_number, body.metadata);
   }
 }

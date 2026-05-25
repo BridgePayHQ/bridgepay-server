@@ -97,6 +97,61 @@ export class KYCService {
 
     return doc;
   }
+  async updateDocument(
+    userId: string,
+    documentId: string,
+    type: KYCDocumentType,
+    files: Record<string, any>[],
+    documentNumber?: string,
+    metadata?: Record<string, any>
+  ) {
+    const doc = await this.documentModel.findOne({ _id: documentId, user_id: userId });
+    if (!doc) throw new NotFoundException('Document not found');
+    
+    if (doc.status === VerificationStatus.APPROVED) {
+      throw new Error('Cannot update an approved document');
+    }
+
+    if (
+      (type === KYCDocumentType.HOME_ADDRESS ||
+       type === KYCDocumentType.UTILITY_BILL ||
+       type === KYCDocumentType.UTILITY_BILL_BUSINESS) &&
+      metadata && metadata.street
+    ) {
+      const user = await this.userModel.findById(userId);
+      if (user) {
+        if (user.address_id) {
+          await this.addressModel.findByIdAndUpdate(user.address_id, {
+            street: String(metadata.street),
+            city: String(metadata.city),
+            state: String(metadata.state),
+            lga: String(metadata.lga),
+          });
+        } else {
+          const newAddress = await this.addressModel.create({
+            street: String(metadata.street),
+            city: String(metadata.city),
+            state: String(metadata.state),
+            lga: String(metadata.lga),
+          });
+          user.address_id = newAddress._id.toString();
+          await user.save();
+        }
+      }
+    }
+
+    doc.type = type;
+    doc.files = files;
+    doc.metadata = metadata;
+    doc.document_number = documentNumber;
+    doc.status = VerificationStatus.PENDING; // Resubmit for review
+    doc.rejection_reason = undefined; // Clear previous rejection reason
+    await doc.save();
+
+    this.logger.log(`Document ${documentId} (${type}) updated by user ${userId}`);
+    return doc;
+  }
+
 
   async getUserDocuments(userId: string) {
     const docs = await this.documentModel.find({ user_id: userId }).sort({ createdAt: -1 });
