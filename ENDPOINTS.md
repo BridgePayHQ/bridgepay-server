@@ -1054,6 +1054,184 @@ Returns a paginated list of individual commission credits.
 
 ## 🟣 Admin Management & Authentication
 
+### Admin: Dashboard Summary
+
+Get key summary statistics for the admin dashboard (e.g. total users, transaction volumes).
+
+- **URL**: `/admin/dashboard/summary`
+- **Method**: `GET`
+- **Auth Required**: Yes (Admin JWT)
+- **Roles Required**: `SUPER_ADMIN`, `ADMIN`, `CUSTOMER_SERVICE`
+- **Success Response**:
+  ```json
+  {
+    "status": "success",
+    "message": "Dashboard summary retrieved",
+    "data": {
+      "totalUsers": 1500,
+      "totalTransactions": 50000,
+      "totalVolume": 10000000
+    }
+  }
+  ```
+
+### Admin: Dashboard Analytics
+
+Get monthly analytics data for a specific year.
+
+- **URL**: `/admin/dashboard/analytics`
+- **Method**: `GET`
+- **Auth Required**: Yes (Admin JWT)
+- **Roles Required**: `SUPER_ADMIN`, `ADMIN`, `CUSTOMER_SERVICE`
+- **Query Params**: `year=2026` (optional)
+- **Success Response**:
+  ```json
+  {
+    "status": "success",
+    "message": "Dashboard analytics retrieved",
+    "data": [
+      { "month": "Jan", "users": 100, "volume": 500000 },
+      { "month": "Feb", "users": 150, "volume": 750000 }
+    ]
+  }
+  ```
+
+### Admin: Get All Transactions
+
+Get platform-wide transaction history and metrics with filtering and pagination.
+
+- **URL**: `/admin/transactions`
+- **Method**: `GET`
+- **Auth Required**: Yes (Admin JWT)
+- **Roles Required**: `SUPER_ADMIN`, `ADMIN`, `CUSTOMER_SERVICE`
+- **Query Params**: `page`, `limit`, `type`, `status`, `startDate`, `endDate`, `search`
+- **Success Response**:
+  ```json
+  {
+    "status": "success",
+    "message": "Platform transactions retrieved successfully",
+    "data": {
+      "transactions": [ ... ],
+      "meta": { ... }
+    }
+  }
+  ```
+
+### Admin: Get Transaction Details
+
+Get complete details of a specific transaction by ID.
+
+- **URL**: `/admin/transactions/:id`
+- **Method**: `GET`
+- **Auth Required**: Yes (Admin JWT)
+- **Roles Required**: `SUPER_ADMIN`, `ADMIN`, `CUSTOMER_SERVICE`
+- **URL Params**: `:id` (Transaction ObjectId)
+- **Success Response**:
+  ```json
+  {
+    "status": "success",
+    "message": "Transaction details retrieved successfully",
+    "data": {
+      "_id": "603d2b...",
+      "amount": 500000,
+      "type": "bank-transfer",
+      "status": "completed",
+      "user": { ... }
+    }
+  }
+  ```
+
+### Admin: Get All Users
+
+Get all users with filtering, searching, and pagination.
+
+- **URL**: `/admin/users`
+- **Method**: `GET`
+- **Auth Required**: Yes (Admin JWT)
+- **Roles Required**: `SUPER_ADMIN`, `ADMIN`, `CUSTOMER_SERVICE`
+- **Query Params**: `page`, `limit`, `status`, `search`, `role`
+- **Success Response**:
+  ```json
+  {
+    "status": "success",
+    "message": "Users retrieved successfully",
+    "data": {
+      "users": [ ... ],
+      "meta": { ... }
+    }
+  }
+  ```
+
+### Admin: Get User Details
+
+Get detailed user information, optionally partitioned by sections (e.g. profile, transactions, security).
+
+- **URL**: `/admin/users/:id`
+- **Method**: `GET`
+- **Auth Required**: Yes (Admin JWT)
+- **Roles Required**: `SUPER_ADMIN`, `ADMIN`, `CUSTOMER_SERVICE`
+- **URL Params**: `:id` (User ObjectId)
+- **Query Params**: `section=profile` (optional)
+- **Success Response**:
+  ```json
+  {
+    "status": "success",
+    "message": "User details retrieved successfully",
+    "data": { ... }
+  }
+  ```
+
+### Admin: Suspend User
+
+Temporarily suspend a user account, preventing logins and transactions.
+
+- **URL**: `/admin/users/:id/suspend`
+- **Method**: `PATCH`
+- **Auth Required**: Yes (Admin JWT)
+- **Roles Required**: `SUPER_ADMIN`, `ADMIN`, `CUSTOMER_SERVICE`
+- **URL Params**: `:id` (User ObjectId)
+- **Success Response**:
+  ```json
+  {
+    "status": "success",
+    "message": "User suspended successfully"
+  }
+  ```
+
+### Admin: Deactivate User
+
+Deactivate a user account (soft delete).
+
+- **URL**: `/admin/users/:id/deactivate`
+- **Method**: `PATCH`
+- **Auth Required**: Yes (Admin JWT)
+- **Roles Required**: `SUPER_ADMIN`, `ADMIN`
+- **URL Params**: `:id` (User ObjectId)
+- **Success Response**:
+  ```json
+  {
+    "status": "success",
+    "message": "User deactivated successfully"
+  }
+  ```
+
+### Admin: Activate User
+
+Re-activate a suspended or deactivated user account.
+
+- **URL**: `/admin/users/:id/activate`
+- **Method**: `PATCH`
+- **Auth Required**: Yes (Admin JWT)
+- **Roles Required**: `SUPER_ADMIN`, `ADMIN`, `CUSTOMER_SERVICE`
+- **URL Params**: `:id` (User ObjectId)
+- **Success Response**:
+  ```json
+  {
+    "status": "success",
+    "message": "User activated successfully"
+  }
+  ```
+
 ### Admin: Cold Invite
 
 Bootstrap the first admin account using the environment secret.

@@ -287,7 +287,12 @@ export class KYCService {
       // ── Individual ladder ────────────────────────────────────────────────────
       newTier = TierLevel.TIER_0;
       if (hasProfile) newTier = TierLevel.TIER_1;
-      if (hasProfile && hasBothIdentities && hasGovId && hasUtility && hasPhoto) newTier = TierLevel.TIER_2;
+      
+      const hasSocialMedia = docTypes.has(KYCDocumentType.SOCIAL_MEDIA_PROFILE);
+      
+      if (hasProfile && hasBothIdentities && hasGovId && hasUtility && hasPhoto && hasSocialMedia) {
+        newTier = TierLevel.TIER_2;
+      }
       // TIER_3 is promoted manually by admin (Enhanced Due Diligence + Proof of Funds)
     }
 

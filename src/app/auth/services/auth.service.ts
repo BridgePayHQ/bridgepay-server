@@ -232,6 +232,9 @@ export class AuthService {
       roles: user.roles,
     });
 
+    // Revoke any previous refresh tokens for this session (if reusing an active session)
+    await this.refreshTokenService.revokeAllForSession(sessionId);
+
     const refreshToken = await this.refreshTokenService.createRefreshToken(
       user._id.toString(),
       sessionId,

@@ -63,6 +63,24 @@ export class SessionService {
     const expiresAt = moment.utc().toDate();
     expiresAt.setDate(expiresAt.getDate() + 30);
 
+    const existingSession = await this.sessionModel.findOne({
+      user_id: userId,
+      ip_address: ip,
+      device: deviceStr,
+      browser: browserStr,
+      os: osStr,
+      is_revoked: false,
+    });
+
+    if (existingSession) {
+      existingSession.last_active = moment.utc().toDate();
+      existingSession.expires_at = expiresAt;
+      existingSession.user_agent = userAgent;
+      existingSession.location = location;
+      await existingSession.save();
+      return existingSession._id.toString();
+    }
+
     const session = await this.sessionModel.create({
       user_id: userId,
       ip_address: ip,

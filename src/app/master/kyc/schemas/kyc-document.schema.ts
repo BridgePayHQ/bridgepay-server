@@ -18,6 +18,8 @@ export enum KYCDocumentType {
   // Address proof
   UTILITY_BILL = 'UTILITY_BILL',
   HOME_ADDRESS = 'HOME_ADDRESS',
+  // Social Media
+  SOCIAL_MEDIA_PROFILE = 'SOCIAL_MEDIA_PROFILE',
   // Business — Level 1
   UTILITY_BILL_BUSINESS = 'UTILITY_BILL_BUSINESS',
   // Business — Level 2

@@ -9,15 +9,15 @@ export const DEFAULT_TIERS = [
     description: 'Basic unverified access',
     account_type: TierAccountType.INDIVIDUAL,
     limits: {
-      daily_limit: 0,               // no transfers allowed at TIER_0
+      daily_limit: 2000000,         // ₦20,000
       weekly_limit: 0,
       monthly_limit: 0,
-      max_balance: 0,
-      single_limit: 0,
+      max_balance: 10000000,        // ₦100,000
+      single_limit: 1000000,        // ₦10,000
       card_single_limit_usd: 0,
       card_balance_limit_usd: 0,
     },
-    requirements: [{ label: 'Basic Registration' }],
+    requirements: [{ label: 'Basic requirement' }],
   },
   {
     level: TierLevel.TIER_1,
@@ -34,9 +34,9 @@ export const DEFAULT_TIERS = [
       card_balance_limit_usd: 100000,
     },
     requirements: [
-      { label: 'BVN or NIN' },
+      { label: 'BVN/NIN' },
       { label: 'Phone Number' },
-      { label: 'Date of birth' },
+      { label: 'Date of Birth' },
       { label: 'Home Address' },
     ],
   },
@@ -49,16 +49,16 @@ export const DEFAULT_TIERS = [
       daily_limit: 50000000,        // ₦500,000
       weekly_limit: 0,
       monthly_limit: 0,
-      max_balance: 500000000,       // ₦5,000,000
-      single_limit: 10000000,       // ₦100,000
+      max_balance: 1000000000,      // ₦10,000,000
+      single_limit: 30000000,       // ₦300,000
       card_single_limit_usd: 10000,
       card_balance_limit_usd: 100000,
     },
     requirements: [
-      { label: 'BVN and NIN' },
-      { label: 'Upload ID and the Number (Passport, NIN, Voter\'s Card or Drivers License)' },
-      { label: 'Proof of Address (PHCN Bill etc.)' },
-      { label: 'Photo' },
+      { label: 'Valid Govt ID (International PP, Voter\'s Card, or Driver\'s License)' },
+      { label: 'Proof of address (Utility Bill - PHCN Bill etc.)' },
+      { label: 'Facial Verification/Photo' },
+      { label: 'Social media Profile' },
     ],
   },
   {
@@ -67,7 +67,7 @@ export const DEFAULT_TIERS = [
     description: 'Global Trader — high-value individual access',
     account_type: TierAccountType.INDIVIDUAL,
     limits: {
-      daily_limit: 1500000000,      // ₦15,000,000
+      daily_limit: 2500000000,      // ₦25,000,000
       weekly_limit: 0,
       monthly_limit: 0,
       max_balance: 99999999999,     // Unlimited
