@@ -4,7 +4,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { NotificationActivityType, Notification, NotificationDocument } from './schemas/notification.schema';
 import { NotificationGateway } from './notification.gateway';
-import { Model } from 'mongoose';
+import { Model, Types } from 'mongoose';
 import { InjectModel } from '@nestjs/mongoose';
 
 export interface NotificationPayload {
@@ -56,12 +56,42 @@ export class NotificationService {
   }
 
   /**
-   * Enqueues a notification to be processed in the background
+   * Saves a notification to the database synchronously, then enqueues it for delivery
    */
   async enqueueNotification(payload: NotificationPayload) {
     try {
-      this.logger.debug(`Enqueuing notification for user: ${payload.receiver_id}`);
-      await this.notificationQueue.add('send-notification', payload, {
+      this.logger.debug(`Synchronously saving notification for user: ${payload.receiver_id}`);
+
+      // 1. Deduplicate
+      if (
+        payload.reference_id &&
+        (payload.activity_type === NotificationActivityType.TRANSFER ||
+          payload.activity_type === NotificationActivityType.CREDIT)
+      ) {
+        const existingNotification = await this.notificationModel.findOne({
+          receiver_id: payload.receiver_id,
+          activity_type: payload.activity_type,
+          reference_id: new Types.ObjectId(payload.reference_id),
+        });
+
+        if (existingNotification) {
+          this.logger.log(
+            `Deduplication: Notification already exists for user ${payload.receiver_id}, activity ${payload.activity_type}, ref ${payload.reference_id} — skipping.`
+          );
+          return;
+        }
+      }
+
+      // 2. Save to MongoDB — guaranteed to be available when API responds
+      const notification = await this.notificationModel.create({
+        ...payload,
+        reference_id: payload.reference_id ? new Types.ObjectId(payload.reference_id) : undefined,
+      });
+
+      this.logger.debug(`Notification saved. Enqueuing delivery for user: ${payload.receiver_id}`);
+      
+      // 3. Enqueue for background delivery (Emails, Sockets)
+      await this.notificationQueue.add('send-notification', { notificationId: notification._id.toString() }, {
         attempts: 3,
         backoff: {
           type: 'exponential',
@@ -72,8 +102,7 @@ export class NotificationService {
       });
     } catch (error: unknown) {
       const errorMessage = error instanceof Error ? error.message : String(error);
-      this.logger.error(`Failed to enqueue notification: ${errorMessage}`);
-      // Fallback: we might want to log this to a persistent error store
+      this.logger.error(`Failed to save and enqueue notification: ${errorMessage}`);
     }
   }
 

@@ -37,7 +37,7 @@ export class NotificationProcessor extends WorkerHost {
     super();
   }
 
-  async process(job: Job<NotificationPayload, any, string>): Promise<any> {
+  async process(job: Job<{ notificationId: string }, any, string>): Promise<any> {
     const { name, data } = job;
 
     if (name === 'send-notification') {
@@ -69,38 +69,19 @@ export class NotificationProcessor extends WorkerHost {
     };
   }
 
-  private async handleSendNotification(data: NotificationPayload) {
+  private async handleSendNotification(data: { notificationId: string }) {
     try {
-      this.logger.log(`Processing notification for user: ${data.receiver_id}`);
-
-      // ── Deduplicate notifications at the processor level ─────────────────────
-      if (
-        data.reference_id &&
-        (data.activity_type === NotificationActivityType.TRANSFER ||
-          data.activity_type === NotificationActivityType.CREDIT)
-      ) {
-        const existingNotification = await this.notificationModel.findOne({
-          receiver_id: data.receiver_id,
-          activity_type: data.activity_type,
-          reference_id: new Types.ObjectId(data.reference_id),
-        });
-
-        if (existingNotification) {
-          this.logger.log(
-            `Deduplication: Notification already exists for user ${data.receiver_id}, activity ${data.activity_type}, ref ${data.reference_id} — skipping duplicate job.`,
-          );
-          return { success: true, duplicated: true };
-        }
+      // 1. Fetch from MongoDB
+      const notification = await this.notificationModel.findById(data.notificationId);
+      if (!notification) {
+        this.logger.warn(`Notification not found for id: ${data.notificationId}`);
+        return { success: false, reason: 'not_found' };
       }
 
-      // 1. Save to MongoDB — always persisted regardless of preferences.
-      const notification = await this.notificationModel.create({
-        ...data,
-        reference_id: data.reference_id ? new Types.ObjectId(data.reference_id) : undefined,
-      });
+      this.logger.log(`Delivering notification for user: ${notification.receiver_id}`);
 
       // 2. Resolve user notification preferences.
-      const user = await this.userModel.findById(data.receiver_id).select('notification_preferences');
+      const user = await this.userModel.findById(notification.receiver_id).select('notification_preferences');
       const prefs = user?.notification_preferences ?? {
         push_enabled: true,
         email_enabled: true,
@@ -108,14 +89,13 @@ export class NotificationProcessor extends WorkerHost {
         transaction_alerts: true,
       };
 
-      const { canPush, canEmail } = this.resolveAlertPreference(data.activity_type, prefs);
+      const { canPush, canEmail } = this.resolveAlertPreference(notification.activity_type, prefs);
 
-      // 3. Emit via Socket.io (non-blocking — a missing WS connection must never
-      // prevent the email from being sent).
+      // 3. Emit via Socket.io (non-blocking — a missing WS connection must never prevent the email from being sent).
       if (canPush) {
         try {
           const notificationObj = notification.toObject() as unknown as Record<string, unknown> & { createdAt: Date };
-          this.notificationGateway.sendToUser(data.receiver_id, 'notification', {
+          this.notificationGateway.sendToUser(notification.receiver_id, 'notification', {
             id: notification._id,
             activity_type: notification.activity_type,
             title: notification.title,
@@ -124,14 +104,14 @@ export class NotificationProcessor extends WorkerHost {
             is_read: notification.is_read,
             metadata: notification.metadata,
           });
-          this.logger.log(`Notification sent to user via Socket: ${data.receiver_id}`);
+          this.logger.log(`Notification sent to user via Socket: ${notification.receiver_id}`);
         } catch (socketErr: unknown) {
           this.logger.warn(
             `Socket emit failed (non-fatal): ${socketErr instanceof Error ? socketErr.message : String(socketErr)}`,
           );
         }
       } else {
-        this.logger.debug(`Push suppressed for user ${data.receiver_id} (activity: ${data.activity_type})`);
+        this.logger.debug(`Push suppressed for user ${notification.receiver_id} (activity: ${notification.activity_type})`);
       }
 
       // 4. Send Email.
@@ -140,18 +120,18 @@ export class NotificationProcessor extends WorkerHost {
           .handleNotificationEmail(notification)
           .catch((err: unknown) =>
             this.logger.error(
-              `Failed to send notification email for user ${data.receiver_id}: ${err instanceof Error ? err.message : String(err)}`,
+              `Failed to send notification email for user ${notification.receiver_id}: ${err instanceof Error ? err.message : String(err)}`,
             ),
           );
       } else {
-        this.logger.debug(`Email suppressed for user ${data.receiver_id} (activity: ${data.activity_type})`);
+        this.logger.debug(`Email suppressed for user ${notification.receiver_id} (activity: ${notification.activity_type})`);
       }
 
       return { success: true, notificationId: notification._id };
     } catch (error: unknown) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       const errorStack = error instanceof Error ? error.stack : '';
-      this.logger.error(`Error processing notification: ${errorMessage}`, errorStack);
+      this.logger.error(`Error processing notification delivery: ${errorMessage}`, errorStack);
       throw error; // Let BullMQ handle the retry
     }
   }
