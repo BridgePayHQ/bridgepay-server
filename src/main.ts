@@ -194,7 +194,7 @@ Endpoints are protected by roles and permissions:
   );
 
   const port = process.env.PORT || 3300;
-  await app.listen(port);
+  await app.listen(port, '0.0.0.0');
   mainLogger.log(`BridgePay server running on port ${port}`);
 }
 
