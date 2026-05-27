@@ -25,6 +25,10 @@ cd /var/www/container
 # Build the new image for this specific service
 docker-compose build "$SERVICE_NAME"
 
+# Workaround for 'ContainerConfig' bug in docker-compose v1
+docker-compose stop "$SERVICE_NAME" || true
+docker-compose rm -f "$SERVICE_NAME" || true
+
 # Restart the container in the background
 docker-compose up -d "$SERVICE_NAME"
 
