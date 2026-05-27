@@ -595,6 +595,21 @@ export class UsersService {
     }
     return this.getProfile(userId);
   }
+
+  /**
+   * Updates the user's profile picture.
+   */
+  async updateProfilePicture(userId: string, profilePicture: Record<string, any>): Promise<object> {
+    const user = await this.userModel.findOneAndUpdate(
+      { _id: userId },
+      { $set: { profilePicture } },
+      { new: true },
+    );
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+    return this.getProfile(userId);
+  }
   async getUserTier(userId: string): Promise<number> {
     const user = await this.userModel.findById(userId);
     return user?.tier ?? 0;

@@ -16,7 +16,7 @@ import { Request } from 'express';
 import { ResponseMessage, HateoasLinks } from '@common/decorators';
 import { UsersService } from '../services/users.service';
 
-import { SetUsernameDto, UpdateProfileDto } from '../dtos/users.dto';
+import { SetUsernameDto, UpdateProfileDto, UpdateProfilePictureDto } from '../dtos/users.dto';
 import { UpdateNotificationPreferencesDto } from '../dtos/update-notification-preferences.dto';
 import { UpdateAddressDto } from '../dtos/address.dto';
 import { TransactionFiltersDto } from '../dtos/transactions-filter.dto';
@@ -166,6 +166,23 @@ export class UsersController {
     @Body() dto: UpdateProfileDto,
   ) {
     return await this.usersService.updateProfile(req.user.id, dto);
+  }
+
+  @Patch('profile-picture')
+  @ApiOperation({ summary: 'Update profile picture' })
+  @HateoasLinks((_, req) => ({
+    profile: {
+      href: `${req.protocol}://${req.get('host')}/api/v1/users/profile`,
+      method: 'GET',
+      title: 'Get Profile',
+    },
+  }))
+  @ResponseMessage('Profile picture updated successfully')
+  async updateProfilePicture(
+    @NestRequest() req: AuthenticatedRequest,
+    @Body() dto: UpdateProfilePictureDto,
+  ) {
+    return await this.usersService.updateProfilePicture(req.user.id, dto.profilePicture);
   }
 
   @Patch('address')
