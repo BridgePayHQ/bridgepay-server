@@ -1,5 +1,7 @@
 import { timingSafeEqual, randomBytes, createHash } from 'crypto';
 import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
+import { Parser } from 'json2csv';
+import moment from 'moment';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, UpdateQuery, FilterQuery } from 'mongoose';
 import type { PaginateModel } from 'mongoose';
@@ -56,7 +58,7 @@ export class AdminService {
       ]) as Promise<Array<{ total: number }>>,
       this.transactionModel.aggregate([
         { $match: { status: TransactionStatus.COMPLETED } },
-        { $group: { _id: null, total: { $sum: '$fee.total_bridgepay' } } }
+        { $group: { _id: null, total: { $sum: '$fee.bridgepay_fee' } } }
       ]) as Promise<Array<{ total: number }>>
     ]);
 
@@ -239,7 +241,7 @@ export class AdminService {
               $sum: {
                 $cond: [
                   { $in: ['$status', [TransactionStatus.COMPLETED, 'successful', 'success']] },
-                  { $ifNull: ['$fee.total_bridgepay', 0] },
+                  { $ifNull: ['$fee.bridgepay_fee', 0] },
                   0
                 ]
               }
@@ -954,5 +956,58 @@ export class AdminService {
         <p style="color: red;"><strong>Security Warning:</strong> If you did not make this change, please contact the Super Admin immediately.</p>
       </div>`,
     });
+  }
+
+  async exportUsersAsCSV() {
+    const users = await this.userModel.find().lean();
+
+    if (!users || users.length === 0) {
+      return {
+        csv: '',
+        filename: 'users.csv',
+      };
+    }
+
+    const fields = [
+      { label: 'User ID', value: '_id' },
+      { label: 'Email', value: 'email' },
+      { label: 'First Name', value: 'firstname' },
+      { label: 'Last Name', value: 'lastname' },
+      { label: 'Phone', value: (row: Record<string, unknown>) => (row.phone as Record<string, string>)?.phone_number || '' },
+      { label: 'Status', value: 'status' },
+      { label: 'Identity Type', value: 'identity_type' },
+      { label: 'Identity Number', value: 'identity_number' },
+      { label: 'Nationality', value: 'nationality' },
+      {
+        label: 'Created At',
+        value: (row: Record<string, unknown>) =>
+          row.created_at ? moment(row.created_at as Date).toISOString() : '',
+      },
+    ];
+
+    try {
+      const parser = new Parser({ fields: fields.map((f) => f.label) });
+      const mapped = users.map((row: unknown) => {
+        const out: Record<string, unknown> = {};
+        const typedRow = row as Record<string, unknown>;
+        for (const field of fields) {
+          let val =
+            typeof field.value === 'function'
+              ? field.value(typedRow)
+              : typedRow[field.value];
+          if (val === null || typeof val === 'undefined') val = '';
+          out[field.label] = val;
+        }
+        return out;
+      });
+      const csv = parser.parse(mapped);
+      return {
+        csv,
+        filename: `bridgepay_users_${moment().format('YYYYMMDD_HHmmss')}.csv`,
+      };
+    } catch (err) {
+      this.logger.error('Error parsing CSV', err);
+      throw new Error('Failed to export users as CSV');
+    }
   }
 }

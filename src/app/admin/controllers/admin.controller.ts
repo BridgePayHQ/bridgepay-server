@@ -105,6 +105,18 @@ export class AdminController {
     return this.adminService.getUsers(query);
   }
 
+  @Get('users/export')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Export all users as CSV' })
+  async exportUsers(@Res() res: Response) {
+    const { csv, filename } = await this.adminService.exportUsersAsCSV();
+    res.setHeader('Content-Type', 'text/csv');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(csv);
+  }
+
   @Get('users/:id')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)
