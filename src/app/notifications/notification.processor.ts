@@ -2,10 +2,9 @@ import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 import { Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { Model } from 'mongoose';
 import { Notification, NotificationActivityType, NotificationDocument } from './schemas/notification.schema';
 import { NotificationGateway } from './notification.gateway';
-import { NotificationPayload } from './notification.service';
 import { NotificationMailService } from './services/notification-mail.service';
 import { User, UserDocument } from '../users/schemas/user.schema';
 

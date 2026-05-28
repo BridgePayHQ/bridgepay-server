@@ -64,6 +64,10 @@ export class Admin {
   @Prop({ type: String })
   profile_picture?: string;
 
+  /** List of trusted/successful login IP addresses. */
+  @Prop({ type: [String], default: [] })
+  ip_addresses: string[];
+
   /** Managed automatically by Mongoose timestamps option. */
   created_at: Date;
   updated_at: Date;

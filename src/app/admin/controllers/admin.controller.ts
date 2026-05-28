@@ -9,7 +9,12 @@ import {
   HttpCode,
   HttpStatus,
   UseGuards,
+  Res,
+  Request as NestRequest,
+  UnauthorizedException,
 } from '@nestjs/common';
+import { type Request, type Response } from 'express';
+import { getUserIpAddress } from '@common/utils/request.util';
 import { Throttle } from '@nestjs/throttler';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { AdminService } from '../services/admin.service';
@@ -76,6 +81,16 @@ export class AdminController {
   @ResponseMessage('Transaction details retrieved successfully')
   async getTransactionDetails(@Param('id') transactionId: string) {
     return this.adminService.getTransactionById(transactionId);
+  }
+
+  @Get('profile')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.ACCOUNT_OFFICER, UserRole.CUSTOMER_SERVICE, UserRole.PAYMENT_ASSISTANT)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get Admin Profile' })
+  @ResponseMessage('Admin profile retrieved successfully')
+  async getProfile(@CurrentUser('id') adminId: string) {
+    return this.adminService.getAdminProfile(adminId);
   }
 
   // ─── Users ────────────────────────────────────────────────────────────────
@@ -194,8 +209,102 @@ export class AdminController {
     description: 'Submit administrative OTP to receive session token.',
   })
   @ResponseMessage('Admin Login successful')
-  async otpVerify(@Body() dto: LoginOtpVerifyDto) {
-    return this.adminService.verifyAdminOtp(dto.identity, dto.otp);
+  async otpVerify(
+    @NestRequest() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Body() dto: LoginOtpVerifyDto,
+  ) {
+    const ipAddress = getUserIpAddress(req);
+    const userAgent = req.headers['user-agent'];
+
+    const { refreshToken, ...result } = await this.adminService.verifyAdminOtp(
+      dto.identity,
+      dto.otp,
+      ipAddress,
+      userAgent,
+    );
+
+    res.cookie('refresh_token', refreshToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      path: '/api/v1/admin',
+      maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
+    });
+
+    return result;
+  }
+
+  @Post('auth/token/refresh')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Rotate Admin Refresh Token',
+    description:
+      'Rotate the admin refresh token delivered via HttpOnly cookie and return a new access token.',
+  })
+  @ResponseMessage('Token refreshed successfully')
+  async refresh(
+    @NestRequest() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const cookies = req.cookies as Record<string, unknown> | undefined;
+    const refreshToken = cookies?.['refresh_token'];
+
+    if (typeof refreshToken !== 'string') {
+      throw new UnauthorizedException('Refresh token is required');
+    }
+
+    try {
+      const { accessToken, newRawToken } =
+        await this.adminService.rotateAdminRefreshToken(refreshToken);
+
+      res.cookie('refresh_token', newRawToken, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        path: '/api/v1/admin',
+        maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
+      });
+
+      return { accessToken };
+    } catch (error) {
+      res.clearCookie('refresh_token', {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        path: '/api/v1/admin',
+      });
+      if (error instanceof UnauthorizedException) throw error;
+      throw new UnauthorizedException('Could not refresh token');
+    }
+  }
+
+  @Post('auth/logout')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Admin Logout',
+    description: 'Revoke the admin refresh token and clear the browser cookie.',
+  })
+  @ResponseMessage('Logout successful')
+  async logout(
+    @NestRequest() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const cookies = req.cookies as Record<string, unknown> | undefined;
+    const refreshToken = cookies?.['refresh_token'];
+    if (typeof refreshToken === 'string') {
+      await this.adminService.logoutAdmin(refreshToken);
+    }
+
+    res.clearCookie('refresh_token', {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      path: '/api/v1/admin',
+    });
+
+    return null;
   }
 
   // ─── Password Management ──────────────────────────────────────────────────
