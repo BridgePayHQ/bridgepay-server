@@ -83,6 +83,16 @@ export class AdminController {
     return this.adminService.getTransactionById(transactionId);
   }
 
+  @Get('profile')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.ACCOUNT_OFFICER, UserRole.CUSTOMER_SERVICE, UserRole.PAYMENT_ASSISTANT)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get Admin Profile' })
+  @ResponseMessage('Admin profile retrieved successfully')
+  async getProfile(@CurrentUser('id') adminId: string) {
+    return this.adminService.getAdminProfile(adminId);
+  }
+
   // ─── Users ────────────────────────────────────────────────────────────────
 
   @Get('users')
