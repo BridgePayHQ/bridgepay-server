@@ -23,6 +23,8 @@ import { OtpService } from '@app/auth/services/otp.service';
 import { JwtService } from '@nestjs/jwt';
 import { AuthException } from '@common/exceptions/auth.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
+import { SessionService } from '../../security/services/session.service';
+import { RefreshTokenService } from '../../auth/services/refresh-token.service';
 
 @Injectable()
 export class AdminService {
@@ -40,6 +42,8 @@ export class AdminService {
     private readonly mailService: MailService,
     private readonly otpService: OtpService,
     private readonly jwtService: JwtService,
+    private readonly sessionService: SessionService,
+    private readonly refreshTokenService: RefreshTokenService,
   ) {}
 
   async getDashboardSummary() {
@@ -693,7 +697,7 @@ export class AdminService {
     this.logger.log(`Admin Login OTP triggered for ${admin.email}`);
   }
 
-  async verifyAdminOtp(identity: string, otp: string) {
+  async verifyAdminOtp(identity: string, otp: string, ipAddress?: string, userAgent?: string) {
     const admin = await this.findAdminByIdentity(identity, false, true);
     if (!admin) {
       throw new AuthException(
@@ -727,6 +731,10 @@ export class AdminService {
       $set: { last_login: new Date(), login_otp_attempts: 0 },
     };
 
+    if (ipAddress && (!admin.ip_addresses || !admin.ip_addresses.includes(ipAddress))) {
+      updateData.$addToSet = { ip_addresses: ipAddress };
+    }
+
     if (admin.status === UserStatus.INVITED) {
       (updateData.$set as Record<string, unknown>).status = UserStatus.ACTIVE;
     }
@@ -739,10 +747,24 @@ export class AdminService {
       roles: [admin.role],
     });
 
+    const sessionId = await this.sessionService.createSession(
+      admin._id.toString(),
+      ipAddress || 'Unknown',
+      userAgent || 'Unknown',
+    );
+
+    await this.refreshTokenService.revokeAllForSession(sessionId);
+
+    const refreshToken = await this.refreshTokenService.createRefreshToken(
+      admin._id.toString(),
+      sessionId,
+    );
+
     this.logger.log(`Admin logged in: ${admin.email}`);
 
     return {
       accessToken,
+      refreshToken,
       admin: {
         id: admin._id.toString(),
         email: admin.email,
@@ -753,6 +775,27 @@ export class AdminService {
           admin.status === UserStatus.INVITED ? UserStatus.ACTIVE : admin.status,
       },
     };
+  }
+
+  async rotateAdminRefreshToken(rawToken: string) {
+    const { newRawToken, userId, sessionId } = await this.refreshTokenService.rotateRefreshToken(rawToken);
+    const admin = await this.adminModel.findById(userId);
+    if (!admin || admin.status === UserStatus.DEACTIVATED || admin.status === UserStatus.SUSPENDED) {
+      throw new UnauthorizedException('Admin not found or deactivated');
+    }
+    const accessToken = this.jwtService.sign({
+      sub: admin._id.toString(),
+      email: admin.email,
+      roles: [admin.role],
+      sid: sessionId,
+    });
+    return { accessToken, newRawToken };
+  }
+
+  async logoutAdmin(rawToken: string) {
+    if (rawToken) {
+      await this.refreshTokenService.revokeRefreshToken(rawToken);
+    }
   }
 
   private async findAdminByIdentity(
