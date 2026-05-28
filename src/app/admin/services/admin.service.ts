@@ -109,6 +109,14 @@ export class AdminService {
     return analytics;
   }
 
+  async getAdminProfile(adminId: string) {
+    const admin = await this.adminModel.findById(adminId).select('-password -login_otp -login_otp_expires_at -login_otp_attempts');
+    if (!admin) {
+      throw new AuthException('Admin not found', ErrorCodes.RESOURCE_NOT_FOUND);
+    }
+    return admin;
+  }
+
   async getUsers(queryDto: GetUsersDto) {
     const { page, limit, sort, search, status } = queryDto;
 
