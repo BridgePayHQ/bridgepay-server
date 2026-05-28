@@ -13,7 +13,7 @@ import {
   Request as NestRequest,
   UnauthorizedException,
 } from '@nestjs/common';
-import { Request, Response } from 'express';
+import { type Request, type Response } from 'express';
 import { getUserIpAddress } from '@common/utils/request.util';
 import { Throttle } from '@nestjs/throttler';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
@@ -200,11 +200,11 @@ export class AdminController {
   })
   @ResponseMessage('Admin Login successful')
   async otpVerify(
-    @NestRequest() req: NestRequest,
+    @NestRequest() req: Request,
     @Res({ passthrough: true }) res: Response,
     @Body() dto: LoginOtpVerifyDto,
   ) {
-    const ipAddress = getUserIpAddress(req as any);
+    const ipAddress = getUserIpAddress(req);
     const userAgent = req.headers['user-agent'];
 
     const { refreshToken, ...result } = await this.adminService.verifyAdminOtp(
@@ -235,10 +235,10 @@ export class AdminController {
   })
   @ResponseMessage('Token refreshed successfully')
   async refresh(
-    @NestRequest() req: NestRequest,
+    @NestRequest() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const cookies = (req as any).cookies as Record<string, unknown> | undefined;
+    const cookies = req.cookies as Record<string, unknown> | undefined;
     const refreshToken = cookies?.['refresh_token'];
 
     if (typeof refreshToken !== 'string') {
@@ -278,10 +278,10 @@ export class AdminController {
   })
   @ResponseMessage('Logout successful')
   async logout(
-    @NestRequest() req: NestRequest,
+    @NestRequest() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const cookies = (req as any).cookies as Record<string, unknown> | undefined;
+    const cookies = req.cookies as Record<string, unknown> | undefined;
     const refreshToken = cookies?.['refresh_token'];
     if (typeof refreshToken === 'string') {
       await this.adminService.logoutAdmin(refreshToken);
