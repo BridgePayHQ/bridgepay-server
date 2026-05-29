@@ -19,16 +19,16 @@ export class TransactionCleanupService {
   ) {}
 
   /**
-   * Automatically fail transactions that have been pending for more than 5 minutes.
+   * Automatically fail transactions that have been pending for more than 30 minutes.
    * Runs every minute.
    */
   @Cron(CronExpression.EVERY_MINUTE)
   async handlePendingCleanup() {
-    const fiveMinutesAgo = moment.utc().subtract(5, 'minutes').toDate();
+    const thirtyMinutesAgo = moment.utc().subtract(30, 'minutes').toDate();
 
     const staleTransactions = await this.transactionModel.find({
       status: TransactionStatus.PENDING,
-      created_at: { $lte: fiveMinutesAgo },
+      created_at: { $lte: thirtyMinutesAgo },
     });
 
     if (staleTransactions.length === 0) return;
@@ -40,7 +40,7 @@ export class TransactionCleanupService {
       tx.meta = {
         ...tx.meta,
         auto_failed: true,
-        failure_reason: 'Transaction timed out after 5 minutes of inactivity.',
+        failure_reason: 'Transaction timed out after 30 minutes of inactivity.',
       };
       await tx.save();
 

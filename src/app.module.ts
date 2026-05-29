@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
+import { ScheduleModule } from '@nestjs/schedule';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import * as Joi from 'joi';
 import { MongooseModule } from '@nestjs/mongoose';
@@ -119,6 +120,7 @@ import { AppController } from './app.controller';
     MailModule,
     RedisModule,
     NotificationsModule,
+    ScheduleModule.forRoot(),
 
     // ── Phase 2 ──────────────────────────────────────────────────────────────
     AuthModule,
