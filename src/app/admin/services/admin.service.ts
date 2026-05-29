@@ -232,7 +232,7 @@ export class AdminService {
               $sum: {
                 $cond: [
                   { $in: ['$status', [TransactionStatus.COMPLETED, 'successful', 'success']] },
-                  { $add: ['$amount', { $ifNull: ['$fee.total_bridgepay', 0] }] },
+                  { $add: [{ $divide: ['$amount', 100] }, { $ifNull: ['$fee.total_bridgepay', 0] }] },
                   0
                 ]
               }
@@ -274,11 +274,11 @@ export class AdminService {
     return {
       transactions: mappedDocs,
       metrics: {
-        totalVolumeProcessed: metrics.totalVolume / 100,
+        totalVolumeProcessed: metrics.totalVolume,
         totalTransactions: metrics.totalCount,
         successfulTransactions: metrics.successfulCount,
         balance: 0, // Mocked as 0 for now
-        revenueGenerated: metrics.totalRevenue / 100,
+        revenueGenerated: metrics.totalRevenue,
       },
       meta: {
         totalDocs: result.totalDocs,
