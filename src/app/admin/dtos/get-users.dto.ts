@@ -19,6 +19,20 @@ export class GetUsersDto extends PaginationDto {
   @IsOptional()
   @IsEnum(UserStatus)
   status?: UserStatus;
+
+  @ApiPropertyOptional({
+    description: 'Filter by start date (ISO string)',
+  })
+  @IsOptional()
+  @IsString()
+  startDate?: string;
+
+  @ApiPropertyOptional({
+    description: 'Filter by end date (ISO string)',
+  })
+  @IsOptional()
+  @IsString()
+  endDate?: string;
 }
 
 export enum UserDetailsSection {

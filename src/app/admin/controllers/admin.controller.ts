@@ -110,8 +110,8 @@ export class AdminController {
   @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Export all users as CSV' })
-  async exportUsers(@Res() res: Response) {
-    const { csv, filename } = await this.adminService.exportUsersAsCSV();
+  async exportUsers(@Query() query: GetUsersDto, @Res() res: Response) {
+    const { csv, filename } = await this.adminService.exportUsersAsCSV(query);
     res.setHeader('Content-Type', 'text/csv');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.send(csv);
