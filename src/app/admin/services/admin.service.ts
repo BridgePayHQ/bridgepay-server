@@ -958,8 +958,34 @@ export class AdminService {
     });
   }
 
-  async exportUsersAsCSV() {
-    const users = await this.userModel.find().lean();
+  async exportUsersAsCSV(query: GetUsersDto) {
+    const { status, startDate, endDate, search } = query;
+    const filter: Record<string, any> = {};
+
+    if (status) {
+      filter.status = status;
+    }
+
+    if (startDate || endDate) {
+      const createdAtFilter: Record<string, Date> = {};
+      if (startDate) {
+        createdAtFilter.$gte = new Date(startDate);
+      }
+      if (endDate) {
+        createdAtFilter.$lte = new Date(endDate);
+      }
+      filter.created_at = createdAtFilter;
+    }
+
+    if (search) {
+      filter.$or = [
+        { email: { $regex: search, $options: 'i' } },
+        { firstname: { $regex: search, $options: 'i' } },
+        { lastname: { $regex: search, $options: 'i' } },
+      ];
+    }
+
+    const users = await this.userModel.find(filter).lean();
 
     if (!users || users.length === 0) {
       return {
