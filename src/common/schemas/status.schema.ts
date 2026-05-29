@@ -62,6 +62,7 @@ export enum TransactionStatus {
   FAILED = 'failed',
   REVERSED = 'reversed',
   PROCESSING = 'processing',
+  CANCELLED = 'cancelled',
 }
 
 export enum CardStatus {

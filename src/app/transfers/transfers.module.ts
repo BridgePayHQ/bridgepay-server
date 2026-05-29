@@ -36,4 +36,6 @@ import { TransactionCleanupService } from './services/transaction-cleanup.servic
   providers: [TransfersService, FeeService, TransactionCleanupService],
   exports: [TransfersService],
 })
-export class TransfersModule {}
+export class TransfersModule {
+  constructor(private readonly transactionCleanupService: TransactionCleanupService) {}
+}
