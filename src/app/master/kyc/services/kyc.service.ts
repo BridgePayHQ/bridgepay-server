@@ -233,7 +233,13 @@ export class KYCService {
     let hasAddress = false;
     if (user?.address_id) {
       const address = await this.addressModel.findById(user.address_id);
-      hasAddress = !!(address?.street && address?.city && address?.state);
+      hasAddress = !!(
+        address?.street &&
+        address?.city &&
+        address?.state &&
+        address?.lga &&
+        address?.country
+      );
     }
 
     const hasProfile = !!(user?.identity_number && user?.phone?.phone_number && user?.dob && hasAddress);
