@@ -1,6 +1,6 @@
 import * as moment from 'moment';
 import { randomBytes } from 'crypto';
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, HttpException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { JwtService } from '@nestjs/jwt';
@@ -255,6 +255,18 @@ export class RegistrationService {
         identityId = record._id;
       }
     } catch (error) {
+      if (error instanceof ProviderException) {
+        throw error;
+      }
+      if (error instanceof HttpException) {
+        throw new ProviderException(
+          `Identity verification failed: ${error.message}`,
+          ErrorCodes.PROVIDER_ERROR,
+          'safehaven',
+          'identity.initiate',
+        );
+      }
+      
       this.logger.error(
         `SafeHaven identity initiation failed for ${session.email}`,
         error,
@@ -413,6 +425,17 @@ export class RegistrationService {
     } catch (error) {
       // Re-throw ValidationException (DOB mismatch) as-is
       if (error instanceof ValidationException) throw error;
+      if (error instanceof ProviderException) {
+        throw error;
+      }
+      if (error instanceof HttpException) {
+        throw new ProviderException(
+          `Identity OTP verification failed: ${error.message}`,
+          ErrorCodes.PROVIDER_ERROR,
+          'safehaven',
+          'identity.validate',
+        );
+      }
 
       this.logger.error(
         `SafeHaven identity validation failed for ${session.email}`,
