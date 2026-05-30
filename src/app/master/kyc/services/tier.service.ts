@@ -258,10 +258,10 @@ export class TierService implements OnModuleInit {
     const GOV_ID_TYPES = ['PASSPORT', 'DRIVERS_LICENSE', 'VOTERS_CARD', 'NIN'];
 
     // Tier 0
-    if (l.includes('basic registration')) return true;
+    if (l.includes('basic requirement') || l.includes('basic registration')) return true;
 
     // Tier 1 / Tier 3 — profile fields (auto-populated from BVN/NIN at registration)
-    if (l.includes('bvn or nin')) return !!user.identity_number;
+    if (l.includes('bvn/nin') || l.includes('bvn or nin')) return !!user.identity_number;
     if (l.includes('phone number')) return !!(user.phone?.phone_number);
     if (l.includes('date of birth')) return !!user.dob;
     if (l.includes('home address')) return !!(user.address?.street && user.address?.city && user.address?.state) || approved('HOME_ADDRESS');
@@ -270,28 +270,35 @@ export class TierService implements OnModuleInit {
     if (l.includes('bvn and nin')) return !!user.identity_number;
 
     // Tier 2 — government-issued ID document (any approved type counts)
-    if (l.includes('upload id')) {
+    if (l.includes('upload id') || (l.includes('valid') && l.includes('id') && l.includes('govt'))) {
       return documents.some(d => GOV_ID_TYPES.includes(d.type) && d.status === 'APPROVED');
     }
 
     // Tier 2 — proof of address
-    if (l.includes('proof of address')) return approved('UTILITY_BILL');
+    if (l.includes('proof of address') && !l.includes('utility')) return approved('UTILITY_BILL');
 
     // Tier 2 — photo (submitted as extra file alongside an approved identity doc)
-    if (l === 'photo') {
+    if (l === 'photo' || l.includes('facial verification') || l.includes('photo')) {
       return documents.some(
         d => GOV_ID_TYPES.includes(d.type) && d.status === 'APPROVED' && (d.files?.length ?? 0) >= 2,
       );
     }
+    
+    // Tier 2 - Social media
+    if (l.includes('social media')) return approved('SOCIAL_MEDIA_PROFILE');
 
     // Business — Level 1
-    if (l.includes('business information')) return true;
+    if (l.includes('business information')) return true; // Could require a specific doc if needed
+    if (l.includes('valid id') && !l.includes('govt')) {
+      return documents.some(d => GOV_ID_TYPES.includes(d.type) && d.status === 'APPROVED');
+    }
+    if (l === 'bvn') return !!user.identity_number;
     if (l.includes('proof of address') && l.includes('utility')) return approved('UTILITY_BILL') || approved('UTILITY_BILL_BUSINESS');
 
     // Business — Level 2
     if (l.includes('business registration')) return approved('BUSINESS_REGISTRATION');
     if (l.includes('tin')) return approved('TIN');
-    if (l.includes('two recent passport')) {
+    if (l.includes('two recent passport') || l.includes('passport photograph')) {
       const passportDocs = documents.filter(d => d.type === 'PASSPORT' && d.status === 'APPROVED');
       return passportDocs.length >= 2 || (passportDocs.length === 1 && (passportDocs[0].files?.length ?? 0) >= 2);
     }
