@@ -16,10 +16,20 @@ export abstract class SafeHavenResourceAbstract {
    * Unwrap SafeHaven's standard `{ statusCode, message, data }` envelope.
    * Falls back to the raw response body if the envelope is absent.
    */
-  protected processResponse<T>(response: AxiosResponse<{ data?: T } | T>): T {
+  protected processResponse<T>(response: AxiosResponse<{ data?: T; message?: string } | T>): T {
     const data = response.data;
     if (data && typeof data === 'object' && 'data' in data) {
-      return data.data as T;
+      const payload = data.data as T;
+      if (
+        payload &&
+        typeof payload === 'object' &&
+        'message' in data &&
+        typeof data.message === 'string'
+      ) {
+        // Attach the top-level message so it's not discarded
+        (payload as Record<string, unknown>).providerMessage = data.message;
+      }
+      return payload;
     }
     return data as T;
   }
