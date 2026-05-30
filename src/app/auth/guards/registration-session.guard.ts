@@ -116,7 +116,8 @@ export class RegistrationSessionGuard implements CanActivate {
       }
 
       return payload;
-    } catch {
+    } catch (error) {
+      console.error('JWT Verification Error:', error);
       throw new UnauthorizedException(
         'Invalid or expired registration session token.',
       );
