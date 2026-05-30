@@ -398,28 +398,10 @@ export class RegistrationService {
           '',
         gender,
         address: {
-          street:
-            record.residentialAddress ||
-            record.providerResponse?.residentialAddress ||
-            record.residenceAddressLine1 ||
-            record.providerResponse?.residenceAddressLine1 ||
-            '',
-          city:
-            record.residenceTown ||
-            record.providerResponse?.residenceTown ||
-            '',
-          lga:
-            record.lgaOfResidence ||
-            record.providerResponse?.lgaOfResidence ||
-            record.residenceLGAName ||
-            record.providerResponse?.residenceLGAName ||
-            '',
-          state:
-            record.stateOfResidence ||
-            record.providerResponse?.stateOfResidence ||
-            record.residenceStateName ||
-            record.providerResponse?.residenceStateName ||
-            '',
+          street: '',
+          city: '',
+          lga: '',
+          state: '',
         },
       };
     } catch (error) {
