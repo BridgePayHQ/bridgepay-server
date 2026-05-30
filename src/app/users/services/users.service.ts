@@ -10,6 +10,7 @@ import { AuthException } from '@common/exceptions/auth.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { UserStatus } from '@common/enums/status.enum';
 import { OtpService } from '../../auth/services/otp.service';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, FilterQuery, isValidObjectId } from 'mongoose';
 import type { PaginateModel } from 'mongoose';
@@ -49,6 +50,7 @@ export class UsersService {
     private readonly safeHavenService: SafeHavenService,
     private readonly notificationService: NotificationService,
     private readonly safeHavenAuditLog: SafeHavenAuditLogService,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
 
   /**
@@ -544,6 +546,8 @@ export class UsersService {
       title: 'Address Updated',
       message: 'Your address has been successfully updated.',
     });
+
+    this.eventEmitter.emit('user.address.updated', { userId });
 
     return address.toObject();
   }
