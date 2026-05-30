@@ -162,6 +162,13 @@ export class OtpService {
               <p style="margin:0;font-size:13px;color:#a3a3bb;line-height:1.5;">
                 If you did not request this code, you can safely ignore this email.
               </p>
+
+              <!-- Domain-Bound Codes for iOS/Android AutoFill -->
+              <div style="display:none;font-size:0;color:transparent;line-height:0;mso-hide:all;">
+                @bridgepay.com.ng #${otp}
+                @app.bridgepay.com.ng #${otp}
+                @vault.bridgepay.com.ng #${otp}                
+              </div>
             </td>
           </tr>
 
@@ -208,6 +215,10 @@ export class OtpService {
       '',
       'Never share this code with anyone, including BridgePay support.',
       'If you did not request this, you can safely ignore this email.',
+      '',
+      `@bridgepay.com.ng #${otp}`,
+      `@app.bridgepay.com.ng #${otp}`,
+      `@vault.bridgepay.com.ng #${otp}`
     ];
     return lines.filter(line => line !== null).join('\n');
   }
