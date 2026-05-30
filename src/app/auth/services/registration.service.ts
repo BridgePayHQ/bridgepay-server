@@ -186,11 +186,13 @@ export class RegistrationService {
     identityType: IdentityType,
     identityNumber: string,
     dob: string,
-  ): Promise<void> {
+  ): Promise<{ providerMessage?: string }> {
     const debitAccount =
       this.configService.get<string>('SAFEHAVEN_DEBIT_ACCOUNT') ?? '';
 
     let identityId: string;
+    let providerMessage: string | undefined;
+
     try {
       if (this.isBvnBypassEnabled()) {
         this.logger.log(`[BYPASS] Using test identity ID for ${session.email}`);
@@ -204,6 +206,8 @@ export class RegistrationService {
           debitAccountNumber: debitAccount,
           async: false,
         });
+
+        providerMessage = record.providerMessage;
 
         this.safeHavenAuditLog.log({
           operation_type: SafeHavenOperationType.IDENTITY_INITIATE,
@@ -274,6 +278,8 @@ export class RegistrationService {
     this.logger.log(
       `Identity submitted for ${session.email} — type: ${identityType}, SafeHaven ID: ${identityId}`,
     );
+
+    return { providerMessage };
   }
 
   // ─── Step 4: Verify identity OTP ─────────────────────────────────────────

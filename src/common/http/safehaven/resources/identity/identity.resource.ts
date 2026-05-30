@@ -91,6 +91,8 @@ export interface IdentityVerificationRecord {
     residenceStateName?: string;
     residenceLGAName?: string;
   };
+  /** Message extracted from the top-level response envelope (e.g. OTP instructions) */
+  providerMessage?: string;
   [key: string]: unknown;
 }
 

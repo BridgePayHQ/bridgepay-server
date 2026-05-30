@@ -131,15 +131,14 @@ export class RegistrationController {
   async submitIdentity(
     @Req() req: RegistrationRequest,
     @Body() dto: SubmitIdentityDto,
-  ): Promise<null> {
-    await this.registrationService.submitIdentity(
+  ): Promise<{ providerMessage?: string }> {
+    return this.registrationService.submitIdentity(
       req.registrationSession,
       dto.account_type,
       dto.identity_type,
       dto.identity_number,
       dto.dob,
     );
-    return null;
   }
 
   // ─── Step 4 ────────────────────────────────────────────────────────────────
