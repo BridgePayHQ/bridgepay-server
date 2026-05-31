@@ -24,7 +24,7 @@ export class KYCController {
   @ResponseMessage('Tiers retrieved successfully')
   async getTiers(@CurrentUser('id') userId: string) {
     const [user, documents] = await Promise.all([
-      this.usersService.findByIdentifier(userId),
+      this.usersService.getUserWithAddress(userId),
       this.kycService.getUserDocuments(userId),
     ]);
 
