@@ -32,6 +32,8 @@ import { NotificationPreferences } from '../schemas/user.schema';
 import { Address, AddressDocument } from '@common/schemas/address.schema';
 import { SafeHavenAuditLogService, SafeHavenOperationType } from '../../audit/safehaven-audit-log.service';
 
+export type UserWithAddress = Partial<User> & { address?: Partial<Address> | null };
+
 @Injectable()
 export class UsersService {
   private readonly logger = new Logger(UsersService.name);
@@ -583,6 +585,23 @@ export class UsersService {
       profilePicture: user.profilePicture || null,
       created_at: user.created_at,
     };
+  }
+
+
+
+  /**
+   * Fetches the user document along with their populated address document.
+   */
+  async getUserWithAddress(userId: string): Promise<UserWithAddress | null> {
+    const user = await this.userModel.findById(userId).lean();
+    if (!user) return null;
+
+    let address: Partial<Address> | null = null;
+    if (user.address_id) {
+      address = await this.addressModel.findById(user.address_id).lean();
+    }
+
+    return { ...user, address } as UserWithAddress;
   }
 
   /**
