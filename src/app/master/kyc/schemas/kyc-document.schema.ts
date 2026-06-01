@@ -1,5 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document } from 'mongoose';
+import * as mongoose from 'mongoose';
 
 export enum VerificationStatus {
   PENDING = 'PENDING',
@@ -66,7 +67,7 @@ export class KYCDocument extends Document {
   @Prop()
   verified_by?: string;
 
-  @Prop({ type: Object })
+  @Prop({ type: mongoose.Schema.Types.Mixed })
   metadata?: Record<string, any>;
 }
 
