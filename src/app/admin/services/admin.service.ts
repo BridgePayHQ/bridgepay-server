@@ -14,6 +14,7 @@ import { TransactionStatus } from '@common/schemas/status.schema';
 import { UserStatus } from '@common/enums/status.enum';
 import { ColdInviteAdminDto, InviteAdminDto } from '../dtos/admin.dto';
 import { GetUsersDto, GetUserByIdQueryDto, UserDetailsSection } from '../dtos/get-users.dto';
+import { GetAdminsDto } from '../dtos/get-admins.dto';
 import { PlatformTransactionFiltersDto, PlatformTransactionSection, TransferTypeFilter } from '../dtos/platform-transactions.dto';
 import { TransactionType } from '../../transactions/schemas/transaction.schema';
 import { Wallet, WalletDocument } from '../../wallets/schemas/wallet.schema';
@@ -33,7 +34,7 @@ export class AdminService {
   private readonly logger = new Logger(AdminService.name);
 
   constructor(
-    @InjectModel(Admin.name) private readonly adminModel: Model<AdminDocument>,
+    @InjectModel(Admin.name) private readonly adminModel: PaginateModel<AdminDocument>,
     @InjectModel(User.name) private readonly userModel: PaginateModel<UserDocument>,
     @InjectModel(Transaction.name) private readonly transactionModel: PaginateModel<TransactionDocument>,
     @InjectModel(Wallet.name) private readonly walletModel: Model<WalletDocument>,
@@ -113,6 +114,85 @@ export class AdminService {
 
   async getAdminProfile(adminId: string) {
     const admin = await this.adminModel.findById(adminId).select('-password -login_otp -login_otp_expires_at -login_otp_attempts');
+    if (!admin) {
+      throw new AuthException('Admin not found', ErrorCodes.RESOURCE_NOT_FOUND);
+    }
+    return admin;
+  }
+
+  async getAdminsMetrics() {
+    const [totalAdmins, activeAdmins, inactiveAdmins, rolesDistribution] = await Promise.all([
+      this.adminModel.countDocuments(),
+      this.adminModel.countDocuments({ status: UserStatus.ACTIVE }),
+      this.adminModel.countDocuments({ status: { $ne: UserStatus.ACTIVE } }),
+      this.adminModel.aggregate([
+        { $group: { _id: '$role', count: { $sum: 1 } } }
+      ])
+    ]);
+
+    return {
+      totalAdmins,
+      activeAdmins,
+      inactiveAdmins,
+      rolesDistribution: rolesDistribution.reduce((acc, curr) => {
+        acc[curr._id] = curr.count;
+        return acc;
+      }, {})
+    };
+  }
+
+  async getAdmins(queryDto: GetAdminsDto) {
+    const { page, limit, sort, search, status, role, startDate, endDate } = queryDto;
+
+    const query: FilterQuery<AdminDocument> = {};
+
+    if (status) {
+      query.status = status;
+    }
+
+    if (role) {
+      query.role = role;
+    }
+
+    if (startDate || endDate) {
+      query.created_at = {};
+      if (startDate) query.created_at.$gte = new Date(startDate);
+      if (endDate) query.created_at.$lte = new Date(endDate);
+    }
+
+    if (search) {
+      const searchRegex = new RegExp(search, 'i');
+      query.$or = [
+        { email: searchRegex },
+        { firstname: searchRegex },
+        { lastname: searchRegex },
+      ];
+    }
+
+    const options = {
+      page: page || 1,
+      limit: limit || 50,
+      sort: { [sort || 'created_at']: -1 },
+      select: '-password -login_otp -login_otp_expires_at -login_otp_attempts -security_otp -security_otp_expires_at -security_otp_attempts',
+    };
+
+    const result = await this.adminModel.paginate(query, options);
+
+    return {
+      admins: result.docs,
+      meta: {
+        total: result.totalDocs,
+        page: result.page,
+        limit: result.limit,
+        totalPages: result.totalPages,
+        hasNextPage: result.hasNextPage,
+        hasPrevPage: result.hasPrevPage,
+      },
+    };
+  }
+
+  async getAdminById(adminId: string) {
+    const admin = await this.adminModel.findById(adminId).select('-password -login_otp -login_otp_expires_at -login_otp_attempts -security_otp -security_otp_expires_at -security_otp_attempts');
     if (!admin) {
       throw new AuthException('Admin not found', ErrorCodes.RESOURCE_NOT_FOUND);
     }

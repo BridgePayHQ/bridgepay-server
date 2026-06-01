@@ -20,6 +20,7 @@ import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { AdminService } from '../services/admin.service';
 import { ColdInviteAdminDto, InviteAdminDto, DashboardAnalyticsQueryDto } from '../dtos/admin.dto';
 import { GetUsersDto, GetUserByIdQueryDto } from '../dtos/get-users.dto';
+import { GetAdminsDto } from '../dtos/get-admins.dto';
 import { PlatformTransactionFiltersDto } from '../dtos/platform-transactions.dto';
 import {
   LoginCheckDto,
@@ -91,6 +92,38 @@ export class AdminController {
   @ResponseMessage('Admin profile retrieved successfully')
   async getProfile(@CurrentUser('id') adminId: string) {
     return this.adminService.getAdminProfile(adminId);
+  }
+
+  // ─── Admins ───────────────────────────────────────────────────────────────
+
+  @Get('admins')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get all admins with filtering and pagination' })
+  @ResponseMessage('Admins retrieved successfully')
+  async getAdmins(@Query() query: GetAdminsDto) {
+    return this.adminService.getAdmins(query);
+  }
+
+  @Get('admins/metrics')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get admin metrics' })
+  @ResponseMessage('Admin metrics retrieved successfully')
+  async getAdminsMetrics() {
+    return this.adminService.getAdminsMetrics();
+  }
+
+  @Get('admins/:id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get detailed admin information by ID' })
+  @ResponseMessage('Admin details retrieved successfully')
+  async getAdminDetails(@Param('id') adminId: string) {
+    return this.adminService.getAdminById(adminId);
   }
 
   // ─── Users ────────────────────────────────────────────────────────────────
