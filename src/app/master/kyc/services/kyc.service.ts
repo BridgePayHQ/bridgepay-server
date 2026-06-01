@@ -316,7 +316,7 @@ export class KYCService {
     const hasGovId = GOV_ID_TYPES.some(type => docTypes.has(type));
     const hasBothIdentities = docTypes.has(KYCDocumentType.BVN) && docTypes.has(KYCDocumentType.NIN);
     const hasUtility = docTypes.has(KYCDocumentType.UTILITY_BILL);
-    const hasPhoto = approvedDocs.some(d => d.type === KYCDocumentType.SELFIE);
+    const hasPhoto = approvedDocs.some(d => GOV_ID_TYPES.includes(d.type) && (d.files?.length ?? 0) >= 2);
 
     let newTier: TierLevel;
 
