@@ -145,7 +145,16 @@ export class TierService implements OnModuleInit {
     data: Partial<Tier>,
     adminId?: string,
   ): Promise<Tier | null> {
-    const update: UpdateQuery<Tier> = { ...data };
+    const update: any = { ...data };
+    
+    // Safely handle nested limits
+    if (data.limits) {
+      delete update.limits; // remove the full replacement object
+      for (const [key, value] of Object.entries(data.limits)) {
+        update[`limits.${key}`] = value;
+      }
+    }
+
     if (adminId) {
       update.meta = {
         updatedBy: adminId,
@@ -153,7 +162,7 @@ export class TierService implements OnModuleInit {
       };
     }
 
-    const tier = await this.tierModel.findOneAndUpdate({ level }, update, {
+    const tier = await this.tierModel.findOneAndUpdate({ level }, { $set: update }, {
       new: true,
     });
     await this.cacheService.del(this.CACHE_KEY);
