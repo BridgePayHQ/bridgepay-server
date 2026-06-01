@@ -73,7 +73,7 @@ export class Admin {
   updated_at: Date;
 }
 
-import * as paginate from 'mongoose-paginate-v2';
+import paginate from 'mongoose-paginate-v2';
 
 export const AdminSchema = SchemaFactory.createForClass(Admin);
 AdminSchema.plugin(paginate);
