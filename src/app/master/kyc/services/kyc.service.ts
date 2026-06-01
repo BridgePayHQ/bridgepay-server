@@ -174,7 +174,17 @@ export class KYCService {
 
   async getPendingDocuments() {
     const docs = await this.documentModel.find({ status: VerificationStatus.PENDING }).sort({ createdAt: 1 });
-    return this.attachFreshUrlsMany(docs);
+    const docsWithUrls = await this.attachFreshUrlsMany(docs);
+    
+    // Attach user objects
+    const userIds = [...new Set(docsWithUrls.map(d => String(d.user_id)))];
+    const users = await this.userModel.find({ _id: { $in: userIds } }, 'firstname lastname email').lean();
+    const userMap = new Map(users.map(u => [u._id.toString(), u]));
+
+    return docsWithUrls.map(doc => ({
+      ...doc,
+      user: userMap.get(String(doc.user_id)) || null
+    }));
   }
 
   async reviewDocument(documentId: string, adminId: string, status: VerificationStatus, reason?: string) {
