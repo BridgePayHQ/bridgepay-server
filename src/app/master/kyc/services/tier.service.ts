@@ -1,7 +1,7 @@
 import * as moment from 'moment';
 import { Injectable, OnModuleInit, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, UpdateQuery } from 'mongoose';
+import { Model } from 'mongoose';
 import { CacheService } from '../../../../common/redis/cache.service';
 import { Tier, TierAccountType, TierLevel } from '../schemas/tier.schema';
 import { DEFAULT_TIERS } from './tier.defaults';
@@ -145,7 +145,7 @@ export class TierService implements OnModuleInit {
     data: Partial<Tier>,
     adminId?: string,
   ): Promise<Tier | null> {
-    const update: any = { ...data };
+    const update: Record<string, unknown> = { ...data };
     
     // Safely handle nested limits
     if (data.limits) {
@@ -162,7 +162,7 @@ export class TierService implements OnModuleInit {
       };
     }
 
-    const tier = await this.tierModel.findOneAndUpdate({ level }, { $set: update }, {
+    const tier = await this.tierModel.findOneAndUpdate({ level }, { $set: update as Record<string, any> }, {
       new: true,
     });
     await this.cacheService.del(this.CACHE_KEY);

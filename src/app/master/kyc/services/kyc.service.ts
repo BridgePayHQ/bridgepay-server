@@ -225,6 +225,59 @@ export class KYCService {
     return this.attachFreshUrls(doc);
   }
 
+  async reviewDocumentsBatch(documentIds: string[], adminId: string, status: VerificationStatus, reason?: string) {
+    if (!documentIds || documentIds.length === 0) return [];
+
+    const docs = await this.documentModel.find({ _id: { $in: documentIds } });
+    if (docs.length === 0) throw new NotFoundException('No documents found');
+
+    const updatedDocs: any[] = [];
+    const userIdsToEvaluate = new Set<string>();
+
+    for (const doc of docs) {
+      doc.status = status;
+      doc.rejection_reason = reason;
+      doc.verified_at = moment.utc().toDate();
+      doc.verified_by = adminId;
+      await doc.save();
+
+      userIdsToEvaluate.add(doc.user_id);
+      updatedDocs.push(doc);
+
+      if (status === VerificationStatus.APPROVED) {
+        await this.notificationService.enqueueNotification({
+          receiver_id: doc.user_id,
+          activity_type: NotificationActivityType.KYC,
+          title: 'Document Approved',
+          message: `Your ${doc.type} document has been approved.`,
+          reference_id: doc._id.toString(),
+          reference_type: 'kyc_document',
+        });
+      } else if (status === VerificationStatus.REJECTED) {
+        await this.notificationService.enqueueNotification({
+          receiver_id: doc.user_id,
+          activity_type: NotificationActivityType.KYC,
+          title: 'Document Rejected',
+          message: reason
+            ? `Your ${doc.type} document was rejected. Reason: ${reason}`
+            : `Your ${doc.type} document was rejected. Please resubmit with a clearer document.`,
+          reference_id: doc._id.toString(),
+          reference_type: 'kyc_document',
+        });
+      }
+
+      this.logger.log(`Document ${doc.type} (${doc._id.toString()}) reviewed by ${adminId}: ${status}`);
+    }
+
+    if (status === VerificationStatus.APPROVED) {
+      for (const userId of userIdsToEvaluate) {
+        await this.evaluateUserTier(userId);
+      }
+    }
+
+    return this.attachFreshUrlsMany(updatedDocs);
+  }
+
   /**
    * Recalculate user tier based on approved documents.
    * Individual and business accounts follow separate tier ladders.
