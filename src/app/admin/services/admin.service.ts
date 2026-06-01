@@ -134,10 +134,10 @@ export class AdminService {
       totalAdmins,
       activeAdmins,
       inactiveAdmins,
-      rolesDistribution: rolesDistribution.reduce((acc, curr) => {
-        acc[curr._id] = curr.count;
+      rolesDistribution: (rolesDistribution as Array<{ _id: string, count: number }>).reduce((acc: Record<string, number>, curr) => {
+        acc[String(curr._id)] = Number(curr.count);
         return acc;
-      }, {})
+      }, {} as Record<string, number>)
     };
   }
 
@@ -155,9 +155,10 @@ export class AdminService {
     }
 
     if (startDate || endDate) {
-      query.created_at = {};
-      if (startDate) query.created_at.$gte = new Date(startDate);
-      if (endDate) query.created_at.$lte = new Date(endDate);
+      const dateQuery: Record<string, Date> = {};
+      if (startDate) dateQuery.$gte = new Date(startDate);
+      if (endDate) dateQuery.$lte = new Date(endDate);
+      query.created_at = dateQuery as Record<string, unknown>;
     }
 
     if (search) {

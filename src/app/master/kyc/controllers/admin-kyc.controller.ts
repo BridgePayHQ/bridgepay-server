@@ -32,4 +32,14 @@ export class AdminKYCController {
   ) {
     return this.kycService.reviewDocument(documentId, adminId, body.status, body.reason);
   }
+
+  @Patch('documents/batch-review')
+  @ApiOperation({ summary: 'Approve or Reject a batch of KYC documents' })
+  @ResponseMessage('Batch document review completed')
+  async batchReview(
+    @CurrentUser('id') adminId: string,
+    @Body() body: { documentIds: string[]; status: VerificationStatus; reason?: string },
+  ) {
+    return this.kycService.reviewDocumentsBatch(body.documentIds, adminId, body.status, body.reason);
+  }
 }
