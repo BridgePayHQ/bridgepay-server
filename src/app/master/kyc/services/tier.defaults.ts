@@ -5,7 +5,7 @@ export const DEFAULT_TIERS = [
 
   {
     level: TierLevel.TIER_0,
-    name: 'Tier 0',
+    name: 'Tier 0 (Starter)',
     description: 'Basic unverified access',
     account_type: TierAccountType.INDIVIDUAL,
     limits: {
@@ -21,7 +21,7 @@ export const DEFAULT_TIERS = [
   },
   {
     level: TierLevel.TIER_1,
-    name: 'Tier 1',
+    name: 'Tier 1 (Essential)',
     description: 'Basic access (Identity Verified)',
     account_type: TierAccountType.INDIVIDUAL,
     limits: {
@@ -37,33 +37,33 @@ export const DEFAULT_TIERS = [
       { label: 'BVN/NIN' },
       { label: 'Phone Number' },
       { label: 'Date of Birth' },
-      { label: 'Home Address' },
+      { label: 'Home Address.' },
     ],
   },
   {
     level: TierLevel.TIER_2,
-    name: 'Tier 2',
+    name: 'Tier 2 (Active)',
     description: 'Verified access (ID + Utility Bill + Facial Photo)',
     account_type: TierAccountType.INDIVIDUAL,
     limits: {
-      daily_limit: 50000000,        // ₦500,000
+      daily_limit: 100000000,       // ₦1,000,000
       weekly_limit: 0,
       monthly_limit: 0,
-      max_balance: 1000000000,      // ₦10,000,000
-      single_limit: 30000000,       // ₦300,000
+      max_balance: 500000000,       // ₦5,000,000
+      single_limit: 50000000,       // ₦500,000
       card_single_limit_usd: 10000,
       card_balance_limit_usd: 100000,
     },
     requirements: [
-      { label: 'Valid Govt ID (International PP, Voter\'s Card, or Driver\'s License)' },
-      { label: 'Proof of address (Utility Bill - PHCN Bill etc.)' },
+      { label: "Valid Govt ID (International Passport, Voter's Card, or Driver's License)" },
+      { label: 'Proof of address (utility bill, PHCN bill, etc.)' },
       { label: 'Facial Verification/Photo' },
-      { label: 'Social media Profile' },
+      { label: 'Social media profile' },
     ],
   },
   {
     level: TierLevel.TIER_3,
-    name: 'Tier 3',
+    name: 'Tier 3 (Global Trader)',
     description: 'Global Trader — high-value individual access',
     account_type: TierAccountType.INDIVIDUAL,
     limits: {
