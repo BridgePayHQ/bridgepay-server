@@ -227,6 +227,30 @@ export class TransfersService {
       throw new NotFoundException('Sender not found');
     }
 
+    // 3b. Tier guards — single-tx limit and daily volume
+    const [limitCheck, dailyCheck] = await Promise.all([
+      this.tierService.checkTransactionLimit(sender.tier, amountInKobo),
+      this.tierService.checkDailyVolume(senderId, amountInKobo, sender.tier),
+    ]);
+
+    if (!limitCheck.allowed) {
+      throw new CustomException(
+        limitCheck.reason ??
+          'Transaction limit exceeded. Upgrade your KYC tier to continue.',
+        403,
+        ErrorCodes.TIER_LIMIT_EXCEEDED,
+      );
+    }
+
+    if (!dailyCheck.allowed) {
+      throw new CustomException(
+        dailyCheck.reason ??
+          'Daily transfer limit exceeded. Upgrade your KYC tier to continue.',
+        403,
+        ErrorCodes.TIER_LIMIT_EXCEEDED,
+      );
+    }
+
     const fees = this.feeService.calculate(
       sender.tier as TierLevel,
       type,
@@ -384,48 +408,6 @@ export class TransfersService {
     }
 
     const amount = pendingTx.amount;
-
-    // 3a. TIER_0 block — no transfers until KYC is started
-    if ((sender.tier as TierLevel) === TierLevel.TIER_0) {
-      await this.transactionModel.findByIdAndUpdate(pendingTx._id, {
-        $set: { status: TransactionStatus.PENDING },
-      });
-      throw new CustomException(
-        'Complete your KYC verification to initiate transfers.',
-        403,
-        ErrorCodes.TIER_LIMIT_EXCEEDED,
-      );
-    }
-
-    // 3b. Tier guards — single-tx limit and daily volume
-    const [limitCheck, dailyCheck] = await Promise.all([
-      this.tierService.checkTransactionLimit(sender.tier, amount),
-      this.tierService.checkDailyVolume(senderId, amount, sender.tier),
-    ]);
-
-    if (!limitCheck.allowed) {
-      await this.transactionModel.findByIdAndUpdate(pendingTx._id, {
-        $set: { status: TransactionStatus.PENDING },
-      });
-      throw new CustomException(
-        limitCheck.reason ??
-          'Transaction limit exceeded. Upgrade your KYC tier to continue.',
-        403,
-        ErrorCodes.TIER_LIMIT_EXCEEDED,
-      );
-    }
-
-    if (!dailyCheck.allowed) {
-      await this.transactionModel.findByIdAndUpdate(pendingTx._id, {
-        $set: { status: TransactionStatus.PENDING },
-      });
-      throw new CustomException(
-        dailyCheck.reason ??
-          'Daily transfer limit exceeded. Upgrade your KYC tier to continue.',
-        403,
-        ErrorCodes.TIER_LIMIT_EXCEEDED,
-      );
-    }
 
     // 4. Calculate BridgePay fee
     const fees = this.feeService.calculate(
