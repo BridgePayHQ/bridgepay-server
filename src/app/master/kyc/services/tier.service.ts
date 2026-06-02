@@ -57,6 +57,7 @@ export interface IFormattedTier {
   limits: {
     maximum_account_limit: string;
     maximum_transaction_limit: string;
+    maximum_daily_transaction_limit: string;
     card_limit_per_transaction: string;
     card_balance_limit: string;
   };
@@ -75,6 +76,7 @@ interface IStaticTier {
   limits: {
     maximum_account_limit: string;
     maximum_transaction_limit: string;
+    maximum_daily_transaction_limit: string;
     card_limit_per_transaction: string;
     card_balance_limit: string;
   };
@@ -212,7 +214,11 @@ export class TierService implements OnModuleInit {
               tier.limits.max_balance > 100000000000
                 ? 'Unlimited'
                 : `₦${formatter.format(tier.limits.max_balance / 100)}`,
-            maximum_transaction_limit: `₦${formatter.format(tier.limits.daily_limit / 100)}`,
+            maximum_transaction_limit: `₦${formatter.format(tier.limits.single_limit / 100)}`,
+            maximum_daily_transaction_limit:
+              tier.limits.daily_limit > 100000000000
+                ? 'Unlimited'
+                : `₦${formatter.format(tier.limits.daily_limit / 100)}`,
             card_limit_per_transaction: usdFormatter.format(
               tier.limits.card_single_limit_usd,
             ),
