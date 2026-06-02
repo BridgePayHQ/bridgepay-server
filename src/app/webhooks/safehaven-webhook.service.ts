@@ -363,9 +363,12 @@ export class SafeHavenWebhookService {
     }
 
     // ── Credit the wallet ─────────────────────────────────────────────────────
+    const netAmountNaira = data.amount! - (data.fees ?? 0) - (data.vat ?? 0) - (data.stampDuty ?? 0);
+    const netAmountInKobo = Math.round(netAmountNaira * 100);
+
     const updatedWallet = await this.walletModel.findOneAndUpdate(
       { _id: wallet._id },
-      { $inc: { balance: amountInKobo } },
+      { $inc: { balance: netAmountInKobo } },
       { new: true },
     );
 
@@ -556,9 +559,12 @@ export class SafeHavenWebhookService {
     }
 
     // Debit the wallet with a balance guard to prevent going negative.
+    const grossAmountNaira = data.amount! + (data.fees ?? 0) + (data.vat ?? 0) + (data.stampDuty ?? 0);
+    const grossAmountInKobo = Math.round(grossAmountNaira * 100);
+
     const updatedWallet = await this.walletModel.findOneAndUpdate(
-      { _id: wallet._id, balance: { $gte: amountInKobo } },
-      { $inc: { balance: -amountInKobo } },
+      { _id: wallet._id, balance: { $gte: grossAmountInKobo } },
+      { $inc: { balance: -grossAmountInKobo } },
       { new: true },
     );
 
