@@ -20,6 +20,7 @@ import { NotificationsModule } from './app/notifications/notifications.module';
 import { SecurityModule } from './app/security/security.module';
 import { StorageModule } from './common/storage/storage.module';
 import { ReferralModule } from './app/referral/referral.module';
+import { SettingsModule } from './app/master/settings/settings.module';
 import { AppController } from './app.controller';
 
 /**
@@ -135,6 +136,7 @@ import { AppController } from './app.controller';
     KYCModule,
     SecurityModule,
     StorageModule,
+    SettingsModule,
 
     // ── Phase 5 ──────────────────────────────────────────────────────────────
     ReferralModule,
