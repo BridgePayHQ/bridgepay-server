@@ -15,5 +15,19 @@ export const DEFAULT_SETTINGS = [
         postal_code: ''
       }
     }
+  },
+  {
+    key: 'uptime',
+    value: {
+      transfer: true,
+      cardFunding: true,
+      paymentAssistant: true,
+      startDate: new Date('2025-12-07T00:00:00.000Z'),
+      startTime: "09:30 PM",
+      endDate: new Date('2025-12-07T00:00:00.000Z'),
+      endTime: "09:30 PM",
+      notificationTitle: "Scheduled Maintenance Alert",
+      notificationMessage: "Our Platform will undergo scheduled maintenance by noon to 12:20PM"
+    }
   }
 ];
