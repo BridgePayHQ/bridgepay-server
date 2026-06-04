@@ -133,7 +133,10 @@ const stripSensitive = (_doc: any, ret: any): void => {
   const safehavenVat = Number(fee.safehaven_vat || 0);
   const safehavenStampDuty = Number(fee.safehaven_stamp_duty || 0);
 
-  const totalCharges = totalBridgepay + safehavenFee + safehavenVat + safehavenStampDuty;
+  const applicableVat = transaction.mode === 'DEBIT' ? safehavenVat : 0;
+  const applicableStampDuty = transaction.mode === 'DEBIT' ? safehavenStampDuty : 0;
+
+  const totalCharges = totalBridgepay + safehavenFee + applicableVat + applicableStampDuty;
   transaction.total_charges = totalCharges;
   
   const baseAmount = Number(transaction.amount || 0) / 100;
