@@ -91,3 +91,15 @@ export class AdminLoginVerifyDto {
   @IsNotEmpty()
   code: string;
 }
+
+export class UpdateAdminProfileDto {
+  @ApiProperty({ required: false, example: 'John' })
+  @IsOptional()
+  @IsString()
+  firstname?: string;
+
+  @ApiProperty({ required: false, example: 'Doe' })
+  @IsOptional()
+  @IsString()
+  lastname?: string;
+}

@@ -18,7 +18,7 @@ import { getUserIpAddress } from '@common/utils/request.util';
 import { Throttle } from '@nestjs/throttler';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { AdminService } from '../services/admin.service';
-import { ColdInviteAdminDto, InviteAdminDto, DashboardAnalyticsQueryDto, AdminLoginVerifyDto, SetLoginCodeDto, UpdateLoginCodeDto } from '../dtos/admin.dto';
+import { ColdInviteAdminDto, InviteAdminDto, DashboardAnalyticsQueryDto, AdminLoginVerifyDto, SetLoginCodeDto, UpdateLoginCodeDto, UpdateAdminProfileDto } from '../dtos/admin.dto';
 import { GetUsersDto, GetUserByIdQueryDto } from '../dtos/get-users.dto';
 import { GetAdminsDto } from '../dtos/get-admins.dto';
 import { PlatformTransactionFiltersDto } from '../dtos/platform-transactions.dto';
@@ -92,6 +92,19 @@ export class AdminController {
   @ResponseMessage('Admin profile retrieved successfully')
   async getProfile(@CurrentUser('id') adminId: string) {
     return this.adminService.getAdminProfile(adminId);
+  }
+
+  @Patch('profile')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.ACCOUNT_OFFICER, UserRole.CUSTOMER_SERVICE, UserRole.PAYMENT_ASSISTANT)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Update Admin Profile' })
+  @ResponseMessage('Admin profile updated successfully')
+  async updateProfile(
+    @CurrentUser('id') adminId: string,
+    @Body() dto: UpdateAdminProfileDto,
+  ) {
+    return this.adminService.updateAdminProfile(adminId, dto);
   }
 
   // ─── Admins ───────────────────────────────────────────────────────────────
