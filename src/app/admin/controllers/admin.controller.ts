@@ -242,8 +242,8 @@ export class AdminController {
   })
   @ResponseMessage('Admin authenticated — Verification code sent')
   async authenticate(@Body() dto: LoginAuthenticateDto) {
-    await this.adminService.authenticateAdmin(dto.identity, dto.password);
-    return null;
+    const data = await this.adminService.authenticateAdmin(dto.identity, dto.password);
+    return data;
   }
 
   @Post('auth/login/mfa-verify')
