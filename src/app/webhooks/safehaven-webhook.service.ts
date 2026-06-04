@@ -363,7 +363,7 @@ export class SafeHavenWebhookService {
     }
 
     // ── Credit the wallet ─────────────────────────────────────────────────────
-    const netAmountNaira = data.amount! - (data.fees ?? 0) - (data.vat ?? 0) - (data.stampDuty ?? 0);
+    const netAmountNaira = data.amount! - (data.fees ?? 0);
     const netAmountInKobo = Math.round(netAmountNaira * 100);
 
     const updatedWallet = await this.walletModel.findOneAndUpdate(
