@@ -55,3 +55,39 @@ export class DashboardAnalyticsQueryDto {
   @IsInt()
   year?: number;
 }
+
+export class SetLoginCodeDto {
+  @ApiProperty({ example: '1234' })
+  @IsString()
+  @IsNotEmpty()
+  code: string;
+}
+
+export class UpdateLoginCodeDto {
+  @ApiProperty({ example: '1234' })
+  @IsString()
+  @IsNotEmpty()
+  old_code: string;
+
+  @ApiProperty({ example: '5678' })
+  @IsString()
+  @IsNotEmpty()
+  new_code: string;
+}
+
+export class AdminLoginVerifyDto {
+  @ApiProperty({ example: 'admin@example.com' })
+  @IsNotEmpty()
+  @IsString()
+  identity: string;
+
+  @ApiProperty({ example: 'login_code', enum: ['login_code', 'otp'] })
+  @IsString()
+  @IsNotEmpty()
+  method: 'login_code' | 'otp';
+
+  @ApiProperty({ example: '1234' })
+  @IsString()
+  @IsNotEmpty()
+  code: string;
+}
