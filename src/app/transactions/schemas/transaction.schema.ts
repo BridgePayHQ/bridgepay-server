@@ -135,7 +135,11 @@ const stripSensitive = (_doc: any, ret: any): void => {
 
   const totalCharges = totalBridgepay + safehavenFee + safehavenVat + safehavenStampDuty;
   transaction.total_charges = totalCharges;
-  transaction.total_amount = (Number(transaction.amount || 0) / 100) + totalCharges;
+  
+  const baseAmount = Number(transaction.amount || 0) / 100;
+  transaction.total_amount = transaction.mode === 'CREDIT' 
+    ? baseAmount - totalCharges 
+    : baseAmount + totalCharges;
 };
 TransactionSchema.set('toObject', { transform: stripSensitive });
 TransactionSchema.set('toJSON', { transform: stripSensitive });
