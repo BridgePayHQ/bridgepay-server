@@ -786,6 +786,8 @@ export class AdminService {
 
     await this.otpService.sendEmailVerification(admin.email, otp);
     this.logger.log(`Admin Login OTP triggered for ${admin.email}`);
+
+    return { has_login_code: !!admin.login_code };
   }
 
   async verifyAdminMfa(identity: string, method: 'login_code' | 'otp', code: string, ipAddress?: string, userAgent?: string) {
