@@ -763,7 +763,7 @@ export class AdminService {
   }
 
   async authenticateAdmin(identity: string, password: string) {
-    const admin = await this.findAdminByIdentity(identity, true);
+    const admin = await this.findAdminByIdentity(identity, true, true);
     if (!admin) {
       throw new AuthException(
         'Invalid identity or password.',
@@ -808,7 +808,7 @@ export class AdminService {
   }
 
   async requestLoginOtp(identity: string, password?: string): Promise<void> {
-    const admin = await this.findAdminByIdentity(identity, true);
+    const admin = await this.findAdminByIdentity(identity, true, true);
     if (!admin) {
       throw new AuthException('Invalid request.', ErrorCodes.INVALID_CREDENTIALS);
     }
