@@ -12,7 +12,7 @@ import { User, UserDocument } from '../../users/schemas/user.schema';
 import { Transaction, TransactionDocument } from '../../transactions/schemas/transaction.schema';
 import { TransactionStatus } from '@common/schemas/status.schema';
 import { UserStatus } from '@common/enums/status.enum';
-import { ColdInviteAdminDto, InviteAdminDto } from '../dtos/admin.dto';
+import { ColdInviteAdminDto, InviteAdminDto, UpdateAdminProfileDto } from '../dtos/admin.dto';
 import { GetUsersDto, GetUserByIdQueryDto, UserDetailsSection } from '../dtos/get-users.dto';
 import { GetAdminsDto } from '../dtos/get-admins.dto';
 import { PlatformTransactionFiltersDto, PlatformTransactionSection, TransferTypeFilter } from '../dtos/platform-transactions.dto';
@@ -118,6 +118,19 @@ export class AdminService {
       throw new AuthException('Admin not found', ErrorCodes.RESOURCE_NOT_FOUND);
     }
     return admin;
+  }
+
+  async updateAdminProfile(adminId: string, dto: UpdateAdminProfileDto) {
+    const admin = await this.adminModel.findById(adminId);
+    if (!admin) {
+      throw new AuthException('Admin not found', ErrorCodes.RESOURCE_NOT_FOUND);
+    }
+
+    if (dto.firstname) admin.firstname = dto.firstname;
+    if (dto.lastname) admin.lastname = dto.lastname;
+
+    await admin.save();
+    return this.getAdminProfile(adminId);
   }
 
   async getAdminsMetrics() {
