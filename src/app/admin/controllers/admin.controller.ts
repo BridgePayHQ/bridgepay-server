@@ -259,6 +259,18 @@ export class AdminController {
     return data;
   }
 
+  @Post('auth/login/request-otp')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Admin Login — Request OTP',
+    description: 'Request a new email OTP for login verification.',
+  })
+  @ResponseMessage('Verification code sent')
+  async requestLoginOtp(@Body() dto: LoginCheckDto) {
+    await this.adminService.requestLoginOtp(dto.identity);
+  }
+
   @Post('auth/login/mfa-verify')
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @HttpCode(HttpStatus.OK)
