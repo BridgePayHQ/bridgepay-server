@@ -18,7 +18,7 @@ import { getUserIpAddress } from '@common/utils/request.util';
 import { Throttle } from '@nestjs/throttler';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { AdminService } from '../services/admin.service';
-import { ColdInviteAdminDto, InviteAdminDto, DashboardAnalyticsQueryDto } from '../dtos/admin.dto';
+import { ColdInviteAdminDto, InviteAdminDto, DashboardAnalyticsQueryDto, AdminLoginVerifyDto, SetLoginCodeDto, UpdateLoginCodeDto } from '../dtos/admin.dto';
 import { GetUsersDto, GetUserByIdQueryDto } from '../dtos/get-users.dto';
 import { GetAdminsDto } from '../dtos/get-admins.dto';
 import { PlatformTransactionFiltersDto } from '../dtos/platform-transactions.dto';
@@ -246,25 +246,26 @@ export class AdminController {
     return null;
   }
 
-  @Post('auth/login/otp-verify')
+  @Post('auth/login/mfa-verify')
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Admin Login Step 3 — Final Verification',
-    description: 'Submit administrative OTP to receive session token.',
+    description: 'Submit administrative OTP or Login Code to receive session token.',
   })
   @ResponseMessage('Admin Login successful')
-  async otpVerify(
+  async mfaVerify(
     @NestRequest() req: Request,
     @Res({ passthrough: true }) res: Response,
-    @Body() dto: LoginOtpVerifyDto,
+    @Body() dto: AdminLoginVerifyDto,
   ) {
     const ipAddress = getUserIpAddress(req);
     const userAgent = req.headers['user-agent'];
 
-    const { refreshToken, ...result } = await this.adminService.verifyAdminOtp(
+    const { refreshToken, ...result } = await this.adminService.verifyAdminMfa(
       dto.identity,
-      dto.otp,
+      dto.method,
+      dto.code,
       ipAddress,
       userAgent,
     );
@@ -388,6 +389,38 @@ export class AdminController {
       adminId,
       dto.old_password,
       dto.new_password,
+    );
+    return null;
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.ACCOUNT_OFFICER, UserRole.CUSTOMER_SERVICE, UserRole.PAYMENT_ASSISTANT)
+  @Patch('login-code/set')
+  @ApiOperation({ summary: 'Set admin login code (first login)' })
+  @ResponseMessage('Login code set successfully')
+  async setLoginCode(
+    @CurrentUser('id') adminId: string,
+    @Body() dto: SetLoginCodeDto,
+  ) {
+    await this.adminService.setLoginCode(adminId, dto.code);
+    return null;
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.ACCOUNT_OFFICER, UserRole.CUSTOMER_SERVICE, UserRole.PAYMENT_ASSISTANT)
+  @Patch('login-code/change')
+  @ApiOperation({ summary: 'Change admin login code (authenticated)' })
+  @ResponseMessage('Login code changed successfully')
+  async changeLoginCode(
+    @CurrentUser('id') adminId: string,
+    @Body() dto: UpdateLoginCodeDto,
+  ) {
+    await this.adminService.changeLoginCode(
+      adminId,
+      dto.old_code,
+      dto.new_code,
     );
     return null;
   }

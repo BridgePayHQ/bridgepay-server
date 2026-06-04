@@ -55,6 +55,15 @@ export class Admin {
   @Prop({ select: false, default: 0 })
   security_otp_attempts?: number;
 
+  @Prop({ default: true })
+  is_first_login: boolean;
+
+  @Prop({ select: false })
+  login_code?: string;
+
+  @Prop({ select: false, default: 0 })
+  login_code_attempts?: number;
+
   @Prop()
   last_login?: Date;
 

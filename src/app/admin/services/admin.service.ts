@@ -788,7 +788,7 @@ export class AdminService {
     this.logger.log(`Admin Login OTP triggered for ${admin.email}`);
   }
 
-  async verifyAdminOtp(identity: string, otp: string, ipAddress?: string, userAgent?: string) {
+  async verifyAdminMfa(identity: string, method: 'login_code' | 'otp', code: string, ipAddress?: string, userAgent?: string) {
     const admin = await this.findAdminByIdentity(identity, false, true);
     if (!admin) {
       throw new AuthException(
@@ -797,29 +797,48 @@ export class AdminService {
       );
     }
 
-    if (!admin.login_otp || admin.login_otp !== otp) {
-      const attempts = (admin.login_otp_attempts ?? 0) + 1;
-      if (attempts >= 5) {
-        await this.adminModel.updateOne(
-          { _id: admin._id },
-          { $unset: { login_otp: 1, login_otp_expires_at: 1 }, $set: { login_otp_attempts: 0 } },
-        );
-        throw new AuthException(
-          'Too many incorrect OTP attempts. Please request a new code.',
-          ErrorCodes.OTP_ATTEMPTS_EXCEEDED,
-        );
+    if (method === 'otp') {
+      if (!admin.login_otp || admin.login_otp !== code) {
+        const attempts = (admin.login_otp_attempts ?? 0) + 1;
+        if (attempts >= 5) {
+          await this.adminModel.updateOne(
+            { _id: admin._id },
+            { $unset: { login_otp: 1, login_otp_expires_at: 1 }, $set: { login_otp_attempts: 0 } },
+          );
+          throw new AuthException(
+            'Too many incorrect OTP attempts. Please request a new code.',
+            ErrorCodes.OTP_ATTEMPTS_EXCEEDED,
+          );
+        }
+        await this.adminModel.updateOne({ _id: admin._id }, { $set: { login_otp_attempts: attempts } });
+        throw new AuthException('Incorrect OTP.', ErrorCodes.INVALID_CREDENTIALS);
       }
-      await this.adminModel.updateOne({ _id: admin._id }, { $set: { login_otp_attempts: attempts } });
-      throw new AuthException('Incorrect OTP.', ErrorCodes.INVALID_CREDENTIALS);
-    }
 
-    if (this.otpService.isExpired(admin.login_otp_expires_at!)) {
-      throw new AuthException('OTP has expired.', ErrorCodes.TOKEN_EXPIRED);
+      if (this.otpService.isExpired(admin.login_otp_expires_at!)) {
+        throw new AuthException('OTP has expired.', ErrorCodes.TOKEN_EXPIRED);
+      }
+    } else if (method === 'login_code') {
+      if (!admin.login_code) {
+        throw new AuthException('Login code is not set for this account.', ErrorCodes.UNAUTHORIZED);
+      }
+      
+      const isMatch = await bcrypt.compare(code, admin.login_code);
+      if (!isMatch) {
+        const attempts = (admin.login_code_attempts ?? 0) + 1;
+        if (attempts >= 5) {
+          await this.adminModel.updateOne({ _id: admin._id }, { $set: { login_code_attempts: attempts } });
+          throw new AuthException('Too many incorrect login code attempts.', ErrorCodes.UNAUTHORIZED);
+        }
+        await this.adminModel.updateOne({ _id: admin._id }, { $set: { login_code_attempts: attempts } });
+        throw new AuthException('Incorrect login code.', ErrorCodes.INVALID_CREDENTIALS);
+      }
+    } else {
+      throw new AuthException('Invalid verification method.', ErrorCodes.VALIDATION_ERROR);
     }
 
     const updateData: UpdateQuery<AdminDocument> = {
       $unset: { login_otp: 1, login_otp_expires_at: 1 },
-      $set: { last_login: new Date(), login_otp_attempts: 0 },
+      $set: { last_login: new Date(), login_otp_attempts: 0, login_code_attempts: 0 },
     };
 
     if (ipAddress && (!admin.ip_addresses || !admin.ip_addresses.includes(ipAddress))) {
@@ -864,6 +883,8 @@ export class AdminService {
         role: admin.role,
         status:
           admin.status === UserStatus.INVITED ? UserStatus.ACTIVE : admin.status,
+        is_first_login: admin.is_first_login,
+        has_login_code: !!admin.login_code,
       },
     };
   }
@@ -901,7 +922,7 @@ export class AdminService {
     const dbQuery = this.adminModel.findOne(query);
     const selections: string[] = [];
     if (includePassword) selections.push('+password');
-    if (includeOtp) selections.push('+login_otp', '+login_otp_expires_at', '+login_otp_attempts');
+    if (includeOtp) selections.push('+login_otp', '+login_otp_expires_at', '+login_otp_attempts', '+login_code', '+login_code_attempts', '+is_first_login');
 
     if (selections.length > 0) dbQuery.select(selections.join(' '));
     return dbQuery.exec();
@@ -1020,7 +1041,7 @@ export class AdminService {
 
     await this.adminModel.updateOne(
       { _id: admin._id },
-      { password: hashedPassword },
+      { password: hashedPassword, is_first_login: false },
     );
 
     this.logger.log(`Password changed for admin ${adminId}`);
@@ -1037,6 +1058,42 @@ export class AdminService {
         <p style="color: red;"><strong>Security Warning:</strong> If you did not make this change, please contact the Super Admin immediately.</p>
       </div>`,
     });
+  }
+
+  async setLoginCode(adminId: string, code: string): Promise<void> {
+    const admin = await this.adminModel.findById(adminId);
+    if (!admin) {
+      throw new AuthException('Admin not found', ErrorCodes.RESOURCE_NOT_FOUND);
+    }
+    const hashedCode = await bcrypt.hash(code, 10);
+    await this.adminModel.updateOne(
+      { _id: admin._id },
+      { login_code: hashedCode }
+    );
+    this.logger.log(`Login code set for admin ${adminId}`);
+  }
+
+  async changeLoginCode(adminId: string, oldCode: string, newCode: string): Promise<void> {
+    const admin = await this.adminModel.findById(adminId).select('+login_code');
+    if (!admin) {
+      throw new AuthException('Admin not found', ErrorCodes.RESOURCE_NOT_FOUND);
+    }
+    
+    if (!admin.login_code) {
+      throw new AuthException('Login code is not set. Please set it first.', ErrorCodes.VALIDATION_ERROR);
+    }
+
+    const isMatch = await bcrypt.compare(oldCode, admin.login_code);
+    if (!isMatch) {
+      throw new AuthException('Incorrect old login code.', ErrorCodes.INVALID_CREDENTIALS);
+    }
+
+    const hashedCode = await bcrypt.hash(newCode, 10);
+    await this.adminModel.updateOne(
+      { _id: admin._id },
+      { login_code: hashedCode }
+    );
+    this.logger.log(`Login code updated for admin ${adminId}`);
   }
 
   async exportUsersAsCSV(query: GetUsersDto) {
