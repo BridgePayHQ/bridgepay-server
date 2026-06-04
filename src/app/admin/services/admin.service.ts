@@ -789,6 +789,37 @@ export class AdminService {
       );
     }
 
+    const has_login_code = !!admin.login_code;
+
+    if (!has_login_code) {
+      const otp = this.otpService.generate();
+      const expiresAt = this.otpService.expiresAt();
+
+      await this.adminModel.updateOne(
+        { _id: admin._id },
+        { login_otp: otp, login_otp_expires_at: expiresAt },
+      );
+
+      await this.otpService.sendEmailVerification(admin.email, otp);
+      this.logger.log(`Admin Login OTP triggered for ${admin.email}`);
+    }
+
+    return { has_login_code };
+  }
+
+  async requestLoginOtp(identity: string, password?: string): Promise<void> {
+    const admin = await this.findAdminByIdentity(identity, true);
+    if (!admin) {
+      throw new AuthException('Invalid request.', ErrorCodes.INVALID_CREDENTIALS);
+    }
+    
+    // We optionally verify password if it's required for security, but usually identity is enough here since it's step 2
+    // If password provided, verify it.
+    if (password) {
+      const isMatch = await bcrypt.compare(password, admin.password);
+      if (!isMatch) throw new AuthException('Invalid credentials.', ErrorCodes.INVALID_CREDENTIALS);
+    }
+
     const otp = this.otpService.generate();
     const expiresAt = this.otpService.expiresAt();
 
@@ -798,9 +829,7 @@ export class AdminService {
     );
 
     await this.otpService.sendEmailVerification(admin.email, otp);
-    this.logger.log(`Admin Login OTP triggered for ${admin.email}`);
-
-    return { has_login_code: !!admin.login_code };
+    this.logger.log(`Admin Login OTP requested and sent to ${admin.email}`);
   }
 
   async verifyAdminMfa(identity: string, method: 'login_code' | 'otp', code: string, ipAddress?: string, userAgent?: string) {
