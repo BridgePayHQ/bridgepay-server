@@ -1,4 +1,5 @@
 import * as moment from 'moment';
+import { Convert } from 'easy-currencies';
 import {
   ConflictException,
   Injectable,
@@ -135,8 +136,15 @@ export class UsersService {
       }
     }
 
-    const EXCHANGE_RATE = 1500;
-    const usdEquivalent = parseFloat((nairaBalance / EXCHANGE_RATE).toFixed(2));
+    let usdEquivalent = 0;
+    try {
+      const converted = await Convert(nairaBalance).from("NGN").to("USD");
+      usdEquivalent = parseFloat(converted.toFixed(2));
+    } catch (err) {
+      this.logger.error(`Failed to convert currency: ${err instanceof Error ? err.message : String(err)}`);
+      const EXCHANGE_RATE = 1500; // fallback rate
+      usdEquivalent = parseFloat((nairaBalance / EXCHANGE_RATE).toFixed(2));
+    }
 
     return {
       user: {
