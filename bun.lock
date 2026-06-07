@@ -33,6 +33,7 @@
         "compression": "^1.8.1",
         "cookie-parser": "^1.4.7",
         "date-fns": "^4.1.0",
+        "easy-currencies": "^1.8.3",
         "file-type": "^22.0.1",
         "helmet": "^7.2.0",
         "ioredis": "^5.10.1",
@@ -1284,6 +1285,8 @@
     "dunder-proto": ["dunder-proto@1.0.1", "", { "dependencies": { "call-bind-apply-helpers": "^1.0.1", "es-errors": "^1.3.0", "gopd": "^1.2.0" } }, "sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A=="],
 
     "eastasianwidth": ["eastasianwidth@0.2.0", "", {}, "sha512-I88TYZWc9XiYHRQ4/3c5rjjfgkjhLyW2luGIheGERbNQ6OY7yTybanSpDXZa8y7VUP9YmDcYa+eyq4ca7iLqWA=="],
+
+    "easy-currencies": ["easy-currencies@1.8.3", "", { "dependencies": { "axios": "^1.7.2" } }, "sha512-90jvPWyzk7UJArLX/8FB2XPHhi78ByF11EcpjDaWPhIN6ApTn4GHIDRzeU9OTNsJvFJmo57zKBlLfYfW7cvJAQ=="],
 
     "ecdsa-sig-formatter": ["ecdsa-sig-formatter@1.0.11", "", { "dependencies": { "safe-buffer": "^5.0.1" } }, "sha512-nagl3RYrbNv6kQkeJIpt6NJZy8twLB/2vtz6yN9Z4vRKHN4/QZJIEbqohALSgwKdnksuY3k5Addp5lg8sVoVcQ=="],
 

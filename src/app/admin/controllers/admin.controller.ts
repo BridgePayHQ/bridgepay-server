@@ -253,7 +253,7 @@ export class AdminController {
     summary: 'Admin Login Step 2 — Password Authentication',
     description: 'Validate password and trigger administrative OTP.',
   })
-  @ResponseMessage('Admin authenticated — Verification code sent')
+  @ResponseMessage('Admin authenticated')
   async authenticate(@Body() dto: LoginAuthenticateDto) {
     const data = await this.adminService.authenticateAdmin(dto.identity, dto.password);
     return data;
