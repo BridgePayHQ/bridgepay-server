@@ -1,5 +1,5 @@
 import * as moment from 'moment';
-import { Convert } from 'easy-currencies';
+// import { Convert } from 'easy-currencies';
 import {
   ConflictException,
   Injectable,
@@ -32,6 +32,7 @@ import { UpdateNotificationPreferencesDto } from '../dtos/update-notification-pr
 import { NotificationPreferences } from '../schemas/user.schema';
 import { Address, AddressDocument } from '@common/schemas/address.schema';
 import { SafeHavenAuditLogService, SafeHavenOperationType } from '../../audit/safehaven-audit-log.service';
+import { SettingsService } from '../../master/settings/services/settings.service';
 
 export type UserWithAddress = Partial<User> & { address?: Partial<Address> | null };
 
@@ -54,6 +55,7 @@ export class UsersService {
     private readonly notificationService: NotificationService,
     private readonly safeHavenAuditLog: SafeHavenAuditLogService,
     private readonly eventEmitter: EventEmitter2,
+    private readonly settingsService: SettingsService,
   ) {}
 
   /**
@@ -139,12 +141,16 @@ export class UsersService {
     // const EXCHANGE_RATE = 1500;
     // const usdEquivalent = parseFloat((nairaBalance / EXCHANGE_RATE).toFixed(2));
 
+    // const converted = await Convert(nairaBalance).from("NGN").to("USD");
+    // usdEquivalent = parseFloat(converted.toFixed(2));
+
     let usdEquivalent = 0;
     try {
-      const converted = await Convert(nairaBalance).from("NGN").to("USD");
-      usdEquivalent = parseFloat(converted.toFixed(2));
+      const ratesSetting = await this.settingsService.getManualRates();
+      const usdRate: number = Number(ratesSetting?.value?.USD) || 1500;
+      usdEquivalent = parseFloat((nairaBalance / usdRate).toFixed(2));
     } catch (err) {
-      this.logger.error(`Failed to convert currency: ${err instanceof Error ? err.message : String(err)}`);
+      this.logger.error(`Failed to fetch manual rate for conversion: ${err instanceof Error ? err.message : String(err)}`);
       const EXCHANGE_RATE = 1500; // fallback rate
       usdEquivalent = parseFloat((nairaBalance / EXCHANGE_RATE).toFixed(2));
     }

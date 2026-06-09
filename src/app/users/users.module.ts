@@ -13,6 +13,7 @@ import {
 import { AuthModule } from '../auth/auth.module';
 import { SafeHavenModule } from '../../common/http/safehaven/safehaven.module';
 import { AuditModule } from '../audit/audit.module';
+import { SettingsModule } from '../master/settings/settings.module';
 
 import { forwardRef } from '@nestjs/common';
 
@@ -28,6 +29,7 @@ import { forwardRef } from '@nestjs/common';
     forwardRef(() => AuthModule),
     SafeHavenModule,
     AuditModule,
+    SettingsModule,
   ],
   controllers: [UsersController],
   providers: [UsersService],
