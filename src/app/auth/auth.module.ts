@@ -1,4 +1,3 @@
-import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { SafeHavenModule } from '../../common/http/safehaven/safehaven.module';
 import {
@@ -23,8 +22,9 @@ import { SecurityModule } from '../security/security.module';
 import { AuditModule } from '../audit/audit.module';
 import { KYCModule } from '../master/kyc/kyc.module';
 
-import { forwardRef } from '@nestjs/common';
+import { Global, Module, forwardRef } from '@nestjs/common';
 
+@Global()
 @Module({
   imports: [
     MongooseModule.forFeature([
