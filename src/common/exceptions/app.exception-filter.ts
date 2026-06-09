@@ -8,6 +8,7 @@ import {
 import type { ArgumentsHost } from '@nestjs/common';
 import { Response, Request } from 'express';
 import { SentryExceptionCaptured } from '@sentry/nestjs';
+import * as Sentry from '@sentry/nestjs';
 import { ErrorResponse } from './error-response.interface';
 import { ErrorCodes } from './error-codes.enum';
 import { ConfigService } from '@nestjs/config';
@@ -42,6 +43,9 @@ export class AppExceptionFilter implements ExceptionFilter {
       exception instanceof Error ? exception : new Error(String(exception));
 
     this.logger.error(exceptionObj.message, exceptionObj.stack);
+
+    // Manually push the error to Sentry to guarantee it gets recorded
+    Sentry.captureException(exceptionObj);
 
     let errorResponse: ErrorResponse;
 
