@@ -1,4 +1,5 @@
-import * as Sentry from "@sentry/nestjs";
+// Import with `const Sentry = require("@sentry/nestjs");` if you are using CJS
+import * as Sentry from "@sentry/nestjs"
 import { nodeProfilingIntegration } from "@sentry/profiling-node";
 
 Sentry.init({
@@ -6,10 +7,6 @@ Sentry.init({
   integrations: [
     nodeProfilingIntegration(),
   ],
-
-  // Only enable Sentry on production
-  enabled: process.env.NODE_ENV === 'production',
-  environment: process.env.NODE_ENV || 'development',
 
   // Send structured logs to Sentry
   enableLogs: true,
