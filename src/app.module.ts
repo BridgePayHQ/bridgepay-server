@@ -8,6 +8,7 @@ import { MongooseModule } from '@nestjs/mongoose';
 import { JwtModule } from '@nestjs/jwt';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
+import { GlobalModelsModule } from './common/global-models.module';
 import { RedisModule } from './common/redis/redis.module';
 import { MailModule } from './app/modules/mail/mail.module';
 import { AuthModule } from './app/auth/auth.module';
@@ -73,6 +74,8 @@ import { AppController } from './app.controller';
         uri: configService.get<string>('MONGO_URL'),
       }),
     }),
+
+    GlobalModelsModule,
 
     BullModule.forRootAsync({
       inject: [ConfigService],
