@@ -231,7 +231,7 @@ export class KYCService {
     const docs = await this.documentModel.find({ _id: { $in: documentIds } });
     if (docs.length === 0) throw new NotFoundException('No documents found');
 
-    const updatedDocs: any[] = [];
+    const updatedDocs: KYCDocument[] = [];
     const userIdsToEvaluate = new Set<string>();
 
     for (const doc of docs) {
@@ -314,7 +314,6 @@ export class KYCService {
       KYCDocumentType.NIN,
     ];
     const hasGovId = GOV_ID_TYPES.some(type => docTypes.has(type));
-    const hasBothIdentities = docTypes.has(KYCDocumentType.BVN) && docTypes.has(KYCDocumentType.NIN);
     const hasUtility = docTypes.has(KYCDocumentType.UTILITY_BILL);
     const hasPhoto = approvedDocs.some(d => GOV_ID_TYPES.includes(d.type) && (d.files?.length ?? 0) >= 2);
 
