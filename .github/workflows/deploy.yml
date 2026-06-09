@@ -15,29 +15,42 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Deploy to Production
+      - name: Build Docker Image
+        run: |
+          docker build -t bridgepay-server:latest -f Dockerfile .
+          docker save -o server-prod.tar bridgepay-server:latest
+          sudo chmod 666 server-prod.tar
+
+      - name: Transfer Docker Image to VPS
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          source: "server-prod.tar,docker-compose.yml"
+          target: "/var/www/api"
+
+      - name: Load and Run on VPS
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           script: |
-            # 1. Bootstrap Target Directory if it doesn't exist
-            if [ ! -d "/var/www/api" ]; then
-              echo "Creating target directory /var/www/api..."
-              mkdir -p /var/www/api
-              cd /var/www
-              git clone https://github.com/BridgePayHQ/bridgepay-server.git api
-            fi
-
-            # 2. Enter directory and checkout production branch
             cd /var/www/api
-            git fetch origin
-            git checkout master
-            git pull origin master
-
-            # 3. Execute the parameterizable deploy script
-            bash deploy.sh /var/www/api master api
+            
+            echo "Loading Docker image..."
+            docker load -i server-prod.tar
+            rm server-prod.tar
+            
+            echo "Stopping old PM2 instance if it exists..."
+            pm2 delete api || true
+            
+            echo "Killing any zombie process on port 3300..."
+            fuser -k 3300/tcp || true
+            
+            echo "Restarting containers..."
+            PM2_NAME=api IMAGE_NAME=bridgepay-server:latest docker compose -p api up -d
 
   deploy-staging:
     if: github.ref == 'refs/heads/staging'
@@ -47,26 +60,39 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Deploy to Staging
+      - name: Build Docker Image
+        run: |
+          docker build -t bridgepay-server:staging -f Dockerfile .
+          docker save -o server-staging.tar bridgepay-server:staging
+          sudo chmod 666 server-staging.tar
+
+      - name: Transfer Docker Image to VPS
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          source: "server-staging.tar,docker-compose.yml"
+          target: "/var/www/staging"
+
+      - name: Load and Run on VPS
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           script: |
-            # 1. Bootstrap Target Directory if it doesn't exist
-            if [ ! -d "/var/www/staging" ]; then
-              echo "Creating target directory /var/www/staging..."
-              mkdir -p /var/www/staging
-              cd /var/www
-              git clone https://github.com/BridgePayHQ/bridgepay-server.git staging
-            fi
-
-            # 2. Enter directory and checkout staging branch
             cd /var/www/staging
-            git fetch origin
-            git checkout staging
-            git pull origin staging
-
-            # 3. Execute the parameterizable deploy script
-            bash deploy.sh /var/www/staging staging staging
+            
+            echo "Loading Docker image..."
+            docker load -i server-staging.tar
+            rm server-staging.tar
+            
+            echo "Stopping old PM2 instance if it exists..."
+            pm2 delete staging || true
+            
+            echo "Killing any zombie process on port 3301..."
+            fuser -k 3301/tcp || true
+            
+            echo "Restarting containers..."
+            PM2_NAME=staging IMAGE_NAME=bridgepay-server:staging docker compose -p staging up -d
