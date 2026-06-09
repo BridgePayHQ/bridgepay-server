@@ -26,6 +26,14 @@ git pull origin "$BRANCH"
 
 bun install
 
+# Force kill any hanging NestJS build processes from previous timed-out deployments
+echo "Cleaning up any stale build processes..."
+pkill -f "nest build" || true
+pkill -f "bun run build" || true
+
+# Limit Node memory to force garbage collection and prevent OOM kill
+export NODE_OPTIONS="--max-old-space-size=2048"
+
 bun run build
 
 # Launch or Restart Process under PM2
