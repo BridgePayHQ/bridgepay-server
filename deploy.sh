@@ -24,29 +24,10 @@ git fetch origin
 git checkout "$BRANCH"
 git pull origin "$BRANCH"
 
-bun install
+echo "Building Docker image for '$PM2_NAME'..."
+PM2_NAME=$PM2_NAME docker compose -p $PM2_NAME build
 
-bun run build
+echo "Managing Docker container '$PM2_NAME'..."
+PM2_NAME=$PM2_NAME docker compose -p $PM2_NAME up -d
 
-# Launch or Restart Process under PM2
-echo "Managing PM2 process '$PM2_NAME'..."
-
-# Prevent PM2 from prompting for telemetry or hanging in CI environments
-export PM2_INTERACT=false
-export CI=true
-
-# Ensure PM2 daemon is spawned in the background without hanging
-pm2 ping > /dev/null 2>&1 || true
-
-# Check if process exists before restart
-if pm2 show "$PM2_NAME" > /dev/null 2>&1; then
-  echo "PM2 process '$PM2_NAME' is active. Restarting with new build..."
-  pm2 restart "$PM2_NAME"
-else
-  echo "PM2 process '$PM2_NAME' not found. Registering a new process..."
-  pm2 start dist/src/main.js --name "$PM2_NAME" --max-memory-restart 500M
-fi
-
-# Save the PM2 configuration so it survives server reboots
-pm2 save
 echo "Deployed successfully"
