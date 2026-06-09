@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_GUARD, APP_FILTER } from '@nestjs/core';
+import { SentryModule, SentryGlobalFilter } from '@sentry/nestjs/setup';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import * as Joi from 'joi';
@@ -63,6 +64,8 @@ import { AppController } from './app.controller';
     }]),
 
     EventEmitterModule.forRoot(),
+
+    SentryModule.forRoot(),
 
     MongooseModule.forRootAsync({
       inject: [ConfigService],
@@ -144,6 +147,7 @@ import { AppController } from './app.controller';
   controllers: [AppController],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_FILTER, useClass: SentryGlobalFilter },
   ],
 })
 export class AppModule {}
