@@ -136,6 +136,9 @@ export class UsersService {
       }
     }
 
+    // const EXCHANGE_RATE = 1500;
+    // const usdEquivalent = parseFloat((nairaBalance / EXCHANGE_RATE).toFixed(2));
+
     let usdEquivalent = 0;
     try {
       const converted = await Convert(nairaBalance).from("NGN").to("USD");
