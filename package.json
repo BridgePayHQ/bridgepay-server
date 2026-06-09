@@ -39,6 +39,8 @@
     "@nestjs/throttler": "^6.5.0",
     "@nestjs/typeorm": "^11.0.1",
     "@nestjs/websockets": "^11.1.19",
+    "@sentry/nestjs": "^10.57.0",
+    "@sentry/profiling-node": "^10.57.0",
     "argon2": "^0.40.3",
     "axios": "^1.15.0",
     "bcrypt": "^5.1.1",
