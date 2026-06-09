@@ -15,6 +15,7 @@ import { SessionService } from '../../security/services/session.service';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { User, UserDocument } from '../../users/schemas/user.schema';
+import { Admin, AdminDocument } from '../../admin/schemas/admin.schema';
 
 interface JwtPayload {
   sub: string;
@@ -41,6 +42,7 @@ export class JwtAuthGuard implements CanActivate {
     private reflector: Reflector,
     private sessionService: SessionService,
     @InjectModel(User.name) private userModel: Model<UserDocument>,
+    @InjectModel(Admin.name) private adminModel: Model<AdminDocument>,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -71,17 +73,27 @@ export class JwtAuthGuard implements CanActivate {
       }
 
       // Check if user is deactivated or restricted
-      const user = await this.userModel.findById(payload.sub).select('is_deactivated status');
+      let isDeactivated = false;
+      let status: UserStatus | undefined;
+
+      if (payload.roles && !payload.roles.includes(UserRole.USER)) {
+        const admin = await this.adminModel.findById(payload.sub).select('status').lean();
+        status = admin?.status;
+      } else {
+        const user = await this.userModel.findById(payload.sub).select('is_deactivated status').lean();
+        isDeactivated = user?.is_deactivated ?? false;
+        status = user?.status;
+      }
       
-      if (user?.is_deactivated || user?.status === UserStatus.DEACTIVATED) {
+      if (isDeactivated || status === UserStatus.DEACTIVATED) {
         throw new UnauthorizedException('Your account has been deactivated. Please contact support for assistance.');
       }
       
-      if (user?.status === UserStatus.SUSPENDED) {
+      if (status === UserStatus.SUSPENDED) {
         throw new UnauthorizedException('Your account has been suspended. Please contact support for assistance.');
       }
       
-      if (user?.status === UserStatus.INACTIVE) {
+      if (status === UserStatus.INACTIVE) {
         throw new UnauthorizedException('Your account is inactive. Please contact support for assistance.');
       }
 
