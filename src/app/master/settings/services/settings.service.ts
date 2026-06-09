@@ -3,6 +3,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { Setting, SettingDocument } from '../schemas/setting.schema';
 import { DEFAULT_SETTINGS } from './setting.defaults';
+import { Convert } from 'easy-currencies';
 
 @Injectable()
 export class SettingsService implements OnModuleInit {
@@ -29,6 +30,32 @@ export class SettingsService implements OnModuleInit {
         this.logger.log(`Created default setting for key: ${defaultSetting.key}`);
       }
     }
+
+    // Check for manual_rates and initialize from open market if not present
+    const existingRates = await this.settingModel.findOne({ key: 'manual_rates' });
+    if (!existingRates) {
+      this.logger.log('Initializing default manual rates from open market...');
+      try {
+        const usdRate = await Convert(1).from('USD').to('NGN');
+        const cadRate = await Convert(1).from('CAD').to('NGN');
+        const eurRate = await Convert(1).from('EUR').to('NGN');
+        const gbpRate = await Convert(1).from('GBP').to('NGN');
+        
+        await this.settingModel.create({
+          key: 'manual_rates',
+          value: {
+            USD: Math.round(usdRate),
+            CAD: Math.round(cadRate),
+            EUR: Math.round(eurRate),
+            GBP: Math.round(gbpRate)
+          }
+        });
+        this.logger.log('Successfully initialized manual_rates setting.');
+      } catch (err) {
+        this.logger.error(`Failed to fetch initial manual rates: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
     this.logger.log('Settings sync complete.');
   }
 
@@ -56,5 +83,32 @@ export class SettingsService implements OnModuleInit {
     }
 
     return updatedSetting;
+  }
+
+  async getManualRates(): Promise<Setting> {
+    return this.getSettingByKey('manual_rates');
+  }
+
+  async updateManualRates(value: Record<string, any>): Promise<Setting> {
+    return this.updateSetting('manual_rates', value);
+  }
+
+  async fetchOpenMarketRates(): Promise<Record<string, number>> {
+    try {
+      const usdRate = await Convert(1).from('USD').to('NGN');
+      const cadRate = await Convert(1).from('CAD').to('NGN');
+      const eurRate = await Convert(1).from('EUR').to('NGN');
+      const gbpRate = await Convert(1).from('GBP').to('NGN');
+      
+      return {
+        USD: Math.round(usdRate),
+        CAD: Math.round(cadRate),
+        EUR: Math.round(eurRate),
+        GBP: Math.round(gbpRate)
+      };
+    } catch (err) {
+      this.logger.error(`Failed to fetch open market rates: ${err instanceof Error ? err.message : String(err)}`);
+      throw new Error('Could not fetch open market rates at this time');
+    }
   }
 }
