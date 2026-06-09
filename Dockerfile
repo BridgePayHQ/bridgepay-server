@@ -20,10 +20,12 @@ FROM node:20-alpine AS runner
 
 WORKDIR /app
 
-# Copy package configuration and compiled output from builder
+# Copy package configuration, compiled output, and necessary static files
 COPY --from=builder /app/package.json ./
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/public ./public
+COPY --from=builder /app/tsconfig.json ./tsconfig.json
 
-# Start the application using Node
-CMD ["node", "dist/src/main.js"]
+# Start the application using Node, registering tsconfig-paths so @common/* works
+CMD ["node", "-r", "tsconfig-paths/register", "dist/src/main.js"]
