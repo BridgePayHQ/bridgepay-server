@@ -44,7 +44,7 @@ if pm2 show "$PM2_NAME" > /dev/null 2>&1; then
   pm2 restart "$PM2_NAME"
 else
   echo "PM2 process '$PM2_NAME' not found. Registering a new process..."
-  pm2 start dist/src/main.js --name "$PM2_NAME"
+  pm2 start dist/src/main.js --name "$PM2_NAME" --max-memory-restart 500M
 fi
 
 # Save the PM2 configuration so it survives server reboots
