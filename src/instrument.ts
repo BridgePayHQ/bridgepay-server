@@ -3,7 +3,7 @@ import * as Sentry from "@sentry/nestjs"
 import { nodeProfilingIntegration } from "@sentry/profiling-node";
 
 Sentry.init({
-  dsn: "https://8a47de997e985d9dd3aac3b29496db61@o4511535948627968.ingest.de.sentry.io/4511535951249488",
+  dsn: "https://b74991e885217df9c472dbd4f58fd9cf@o4511535948627968.ingest.de.sentry.io/4511536117448784",
   integrations: [
     nodeProfilingIntegration(),
   ],
