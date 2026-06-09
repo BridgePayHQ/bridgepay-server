@@ -1,8 +1,6 @@
 services:
   api:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: ${IMAGE_NAME}
     container_name: ${PM2_NAME:-api}
     restart: unless-stopped
     env_file:
