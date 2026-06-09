@@ -19,6 +19,35 @@ export class SettingsController {
     return this.settingsService.getAllSettings();
   }
 
+  @Get('rates/open-market')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
+  @ApiBearerAuth('JWT')
+  @ApiOperation({ summary: 'Fetch live open market rates' })
+  @ResponseMessage('Open market rates fetched successfully')
+  async getOpenMarketRates() {
+    return this.settingsService.fetchOpenMarketRates();
+  }
+
+  @Get('rates/manual')
+  @ApiOperation({ summary: 'Get manual rates' })
+  @ResponseMessage('Manual rates retrieved successfully')
+  async getManualRates() {
+    return this.settingsService.getManualRates();
+  }
+
+  @Patch('rates/manual')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
+  @ApiBearerAuth('JWT')
+  @ApiOperation({ summary: 'Update manual rates' })
+  @ResponseMessage('Manual rates updated successfully')
+  async updateManualRates(
+    @Body() updateSettingDto: UpdateSettingDto,
+  ) {
+    return this.settingsService.updateManualRates(updateSettingDto.value);
+  }
+
   @Get(':key')
   @ApiOperation({ summary: 'Get a specific setting by key' })
   @ResponseMessage('Setting retrieved successfully')
