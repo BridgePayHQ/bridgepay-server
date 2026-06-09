@@ -25,7 +25,6 @@ import { PlatformTransactionFiltersDto } from '../dtos/platform-transactions.dto
 import {
   LoginCheckDto,
   LoginAuthenticateDto,
-  LoginOtpVerifyDto,
 } from '@app/auth/dtos/auth.dto';
 import {
   ForgotPasswordDto,
