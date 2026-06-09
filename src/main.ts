@@ -79,7 +79,7 @@ async function bootstrap() {
           callback(null, true); return;
         }
         mainLogger.warn(`Blocked CORS origin: ${origin}`);
-        callback(new Error(`Origin ${origin} not allowed by CORS`));
+        callback(null, false);
       },
       methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
       allowedHeaders: [
@@ -125,7 +125,7 @@ async function bootstrap() {
       },
       crossOriginEmbedderPolicy: true,
       crossOriginOpenerPolicy: { policy: 'same-origin' },
-      crossOriginResourcePolicy: { policy: 'same-origin' },
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
       referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
       permittedCrossDomainPolicies: { permittedPolicies: 'none' },
     }),
