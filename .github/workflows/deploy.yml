@@ -15,16 +15,10 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
       - name: Build Docker Image
         run: |
-          docker buildx build -t bridgepay-server:latest -f Dockerfile \
-            --cache-from=type=gha \
-            --cache-to=type=gha,mode=max \
-            --output type=docker,dest=server-prod.tar \
-            .
+          docker build -t bridgepay-server:latest -f Dockerfile .
+          docker save -o server-prod.tar bridgepay-server:latest
           sudo chmod 666 server-prod.tar
 
       - name: Transfer Docker Image to VPS
@@ -66,16 +60,10 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
       - name: Build Docker Image
         run: |
-          docker buildx build -t bridgepay-server:staging -f Dockerfile \
-            --cache-from=type=gha \
-            --cache-to=type=gha,mode=max \
-            --output type=docker,dest=server-staging.tar \
-            .
+          docker build -t bridgepay-server:staging -f Dockerfile .
+          docker save -o server-staging.tar bridgepay-server:staging
           sudo chmod 666 server-staging.tar
 
       - name: Transfer Docker Image to VPS
