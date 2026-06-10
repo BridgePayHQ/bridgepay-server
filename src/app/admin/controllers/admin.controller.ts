@@ -138,6 +138,36 @@ export class AdminController {
     return this.adminService.getAdminById(adminId);
   }
 
+  @Patch('admins/:id/suspend')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Suspend an admin account' })
+  @ResponseMessage('Admin suspended successfully')
+  async suspendAdmin(@Param('id') adminId: string) {
+    return this.adminService.suspendAdmin(adminId);
+  }
+
+  @Patch('admins/:id/deactivate')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Deactivate an admin account' })
+  @ResponseMessage('Admin deactivated successfully')
+  async deactivateAdmin(@Param('id') adminId: string) {
+    return this.adminService.deactivateAdmin(adminId);
+  }
+
+  @Patch('admins/:id/activate')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Activate a restricted admin account' })
+  @ResponseMessage('Admin activated successfully')
+  async activateAdmin(@Param('id') adminId: string) {
+    return this.adminService.activateAdmin(adminId);
+  }
+
   // ─── Users ────────────────────────────────────────────────────────────────
 
   @Get('users')

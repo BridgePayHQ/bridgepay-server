@@ -58,6 +58,12 @@ export class Admin {
   @Prop({ default: true })
   is_first_login: boolean;
 
+  @Prop({ default: false })
+  is_deactivated: boolean;
+
+  @Prop({ required: false, nullable: true })
+  deactivated_at?: Date;
+
   @Prop({ select: false })
   login_code?: string;
 

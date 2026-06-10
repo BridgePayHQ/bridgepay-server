@@ -596,6 +596,57 @@ export class AdminService {
     return { success: true, message: 'User activated successfully' };
   }
 
+  async suspendAdmin(adminId: string) {
+    const admin = await this.adminModel.findById(adminId);
+    if (!admin) {
+      throw new UnauthorizedException('Admin not found');
+    }
+    
+    await this.adminModel.updateOne(
+      { _id: adminId },
+      { $set: { status: UserStatus.SUSPENDED } }
+    );
+    return { success: true, message: 'Admin suspended successfully' };
+  }
+
+  async deactivateAdmin(adminId: string) {
+    const admin = await this.adminModel.findById(adminId);
+    if (!admin) {
+      throw new UnauthorizedException('Admin not found');
+    }
+    
+    await this.adminModel.updateOne(
+      { _id: adminId },
+      { 
+        $set: { 
+          status: UserStatus.DEACTIVATED, 
+          is_deactivated: true, 
+          deactivated_at: new Date() 
+        } 
+      }
+    );
+    return { success: true, message: 'Admin deactivated successfully' };
+  }
+
+  async activateAdmin(adminId: string) {
+    const admin = await this.adminModel.findById(adminId);
+    if (!admin) {
+      throw new UnauthorizedException('Admin not found');
+    }
+    
+    await this.adminModel.updateOne(
+      { _id: adminId },
+      { 
+        $set: { 
+          status: UserStatus.ACTIVE, 
+          is_deactivated: false 
+        },
+        $unset: { deactivated_at: 1 } 
+      }
+    );
+    return { success: true, message: 'Admin activated successfully' };
+  }
+
   async coldInviteAdmin(dto: ColdInviteAdminDto) {
     const adminSecret = this.configService.get<string>('ADMIN_SECRET');
     if (!adminSecret) {
@@ -706,7 +757,7 @@ export class AdminService {
 
               <!-- CTA Button -->
               <div style="text-align:center;margin:32px 0;">
-                <a href="${this.configService.get('DASHBOARD_URL')}/admin/login" target="_blank"
+                <a href="https://vault.bridgepay.com.ng" target="_blank"
                    style="display:inline-block;background-color:#6c63ff;color:#ffffff;padding:14px 28px;border-radius:8px;text-decoration:none;font-weight:700;font-size:15px;box-shadow:0 2px 6px rgba(108,99,255,0.25);">
                   Login to Admin Portal
                 </a>
