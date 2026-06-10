@@ -1,4 +1,4 @@
-import { Controller, Get, Patch, Body, Param, UseGuards } from '@nestjs/common';
+import { Controller, Get, Patch, Body, Param, UseGuards, Query } from '@nestjs/common';
 import { KYCService } from '../services/kyc.service';
 import { CurrentUser, Roles, ResponseMessage } from '@common/decorators';
 import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
@@ -20,6 +20,17 @@ export class AdminKYCController {
   @ResponseMessage('Pending documents retrieved successfully')
   async getPending() {
     return this.kycService.getPendingDocuments();
+  }
+
+  @Get('logs')
+  @ApiOperation({ summary: 'List all KYC documents with pagination' })
+  @ResponseMessage('KYC documents retrieved successfully')
+  async getLogs(
+    @Query('page') page: string = '1',
+    @Query('limit') limit: string = '50',
+    @Query('status') status?: VerificationStatus,
+  ) {
+    return this.kycService.getAllDocuments(Number(page), Number(limit), status);
   }
 
   @Patch('documents/:id/review')
