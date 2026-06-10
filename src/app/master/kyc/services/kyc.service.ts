@@ -2,6 +2,7 @@ import * as moment from 'moment';
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
+import type { PaginateModel } from 'mongoose';
 import { KYCDocument, VerificationStatus, KYCDocumentType } from '../schemas/kyc-document.schema';
 import { AccountType, User, UserDocument } from '../../../users/schemas/user.schema';
 import { Address, AddressDocument } from '@common/schemas/address.schema';
@@ -15,7 +16,7 @@ export class KYCService {
   private readonly logger = new Logger(KYCService.name);
 
   constructor(
-    @InjectModel(KYCDocument.name) private readonly documentModel: Model<KYCDocument>,
+    @InjectModel(KYCDocument.name) private readonly documentModel: PaginateModel<KYCDocument>,
     @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
     @InjectModel(Address.name) private readonly addressModel: Model<AddressDocument>,
     private readonly notificationService: NotificationService,
@@ -187,6 +188,38 @@ export class KYCService {
     }));
   }
 
+  async getAllDocuments(page = 1, limit = 50, status?: VerificationStatus) {
+    const query = status ? { status } : {};
+
+    const result = await this.documentModel.paginate(query, {
+      page,
+      limit,
+      sort: { createdAt: -1 },
+    });
+
+    const docsWithUrls = await this.attachFreshUrlsMany(result.docs);
+    
+    // Attach user objects
+    const userIds = [...new Set(docsWithUrls.map(d => String(d.user_id)))];
+    const users = await this.userModel.find({ _id: { $in: userIds } }, 'firstname lastname email').lean();
+    const userMap = new Map(users.map(u => [u._id.toString(), u]));
+
+    const data = docsWithUrls.map(doc => ({
+      ...doc,
+      user: userMap.get(String(doc.user_id)) || null
+    }));
+
+    return {
+      data,
+      meta: {
+        total: result.totalDocs,
+        page: result.page,
+        limit: result.limit,
+        totalPages: result.totalPages,
+      },
+    };
+  }
+
   async reviewDocument(documentId: string, adminId: string, status: VerificationStatus, reason?: string) {
     const doc = await this.documentModel.findById(documentId);
     if (!doc) throw new NotFoundException('Document not found');
@@ -209,6 +242,8 @@ export class KYCService {
         reference_type: 'kyc_document',
       });
     } else if (status === VerificationStatus.REJECTED) {
+      await this.evaluateUserTier(doc.user_id);
+
       await this.notificationService.enqueueNotification({
         receiver_id: doc.user_id,
         activity_type: NotificationActivityType.KYC,
@@ -269,10 +304,8 @@ export class KYCService {
       this.logger.log(`Document ${doc.type} (${doc._id.toString()}) reviewed by ${adminId}: ${status}`);
     }
 
-    if (status === VerificationStatus.APPROVED) {
-      for (const userId of userIdsToEvaluate) {
-        await this.evaluateUserTier(userId);
-      }
+    for (const userId of userIdsToEvaluate) {
+      await this.evaluateUserTier(userId);
     }
 
     return this.attachFreshUrlsMany(updatedDocs);
@@ -370,15 +403,21 @@ export class KYCService {
         { tier: newTier }
       );
 
+      const isDowngrade = oldTier !== undefined && (newTier as number) < (oldTier);
+      const title = isDowngrade ? 'KYC Tier Downgraded' : 'KYC Tier Upgraded';
+      const message = isDowngrade 
+        ? `Your account KYC tier has been downgraded to Tier ${newTier} due to revoked documents.`
+        : `Congratulations! Your account has been upgraded to Tier ${newTier}. You now have higher transaction limits.`;
+
       await this.notificationService.enqueueNotification({
         receiver_id: userId,
         activity_type: NotificationActivityType.KYC,
-        title: 'KYC Tier Upgraded',
-        message: `Congratulations! Your account has been upgraded to Tier ${newTier}. You now have higher transaction limits.`,
+        title,
+        message,
         metadata: { oldTier, newTier },
       });
 
-      this.logger.log(`User ${userId} tier upgraded from ${oldTier} to Level ${newTier}`);
+      this.logger.log(`User ${userId} tier changed from ${oldTier} to Level ${newTier}`);
     } else {
       this.logger.log(`User ${userId} tier remains at Level ${newTier}`);
     }
