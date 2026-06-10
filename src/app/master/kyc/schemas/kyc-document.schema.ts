@@ -1,6 +1,7 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document } from 'mongoose';
 import * as mongoose from 'mongoose';
+import mongoosePaginate from 'mongoose-paginate-v2';
 
 export enum VerificationStatus {
   PENDING = 'PENDING',
@@ -72,3 +73,4 @@ export class KYCDocument extends Document {
 }
 
 export const KYCDocumentSchema = SchemaFactory.createForClass(KYCDocument);
+KYCDocumentSchema.plugin(mongoosePaginate);
