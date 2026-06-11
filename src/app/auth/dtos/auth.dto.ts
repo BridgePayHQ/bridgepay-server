@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsString, MinLength, IsNotEmpty, Length, Matches } from 'class-validator';
+import { IsString, IsNotEmpty, Length, Matches } from 'class-validator';
 
 /**
  * Step 1: Identity Check
@@ -10,7 +10,7 @@ export class LoginCheckDto {
     example: 'user@example.com',
     description: 'Email or mobile number of the user',
   })
-  @IsNotEmpty()
+  @IsNotEmpty({ message: 'Identity is required' })
   @IsString()
   identity: string;
 }
@@ -20,13 +20,13 @@ export class LoginCheckDto {
  */
 export class LoginAuthenticateDto {
   @ApiProperty({ example: 'user@example.com' })
-  @IsNotEmpty()
+  @IsNotEmpty({ message: 'Identity is required' })
   @IsString()
   identity: string;
 
   @ApiProperty({ example: 'MyS3cureP@ss' })
   @IsString()
-  @MinLength(1)
+  @IsNotEmpty({ message: 'Password is required' })
   password: string;
 }
 
@@ -35,23 +35,23 @@ export class LoginAuthenticateDto {
  */
 export class LoginVerifyDto {
   @ApiProperty({ example: 'user@example.com' })
-  @IsNotEmpty()
+  @IsNotEmpty({ message: 'Identity is required' })
   @IsString()
   identity: string;
 
   @ApiProperty({ example: 'MyS3cureP@ss' })
   @IsString()
-  @MinLength(1)
+  @IsNotEmpty({ message: 'Password is required' })
   password: string;
 
   @ApiProperty({ example: 'pin', enum: ['pin', 'otp'] })
   @IsString()
-  @IsNotEmpty()
+  @IsNotEmpty({ message: 'Verification method is required' })
   method: 'pin' | 'otp';
 
   @ApiProperty({ example: '1234' })
   @IsString()
-  @IsNotEmpty()
+  @IsNotEmpty({ message: 'Verification code is required' })
   code: string;
 }
 
@@ -60,13 +60,13 @@ export class LoginVerifyDto {
  */
 export class LoginRequestOtpDto {
   @ApiProperty({ example: 'user@example.com' })
-  @IsNotEmpty()
+  @IsNotEmpty({ message: 'Identity is required' })
   @IsString()
   identity: string;
 
   @ApiProperty({ example: 'MyS3cureP@ss' })
   @IsString()
-  @MinLength(1)
+  @IsNotEmpty({ message: 'Password is required' })
   password: string;
 }
 
@@ -75,7 +75,7 @@ export class LoginRequestOtpDto {
  */
 export class LoginOtpVerifyDto {
   @ApiProperty({ example: 'admin@example.com' })
-  @IsNotEmpty()
+  @IsNotEmpty({ message: 'Identity is required' })
   @IsString()
   identity: string;
 
