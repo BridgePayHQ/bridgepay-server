@@ -12,6 +12,7 @@ import { join } from 'path';
 import { AppModule } from './app.module';
 import { AppExceptionFilter } from './common/exceptions/app.exception-filter';
 import { ResponseInterceptor } from './common/interceptors/response.interceptor';
+import { XssSanitizationPipe } from './common/pipes/xss.pipe';
 import { winstonLogger } from './config/logger.config';
 
 async function bootstrap() {
@@ -142,6 +143,7 @@ async function bootstrap() {
 
   // Global pipes, filters, interceptors
   app.useGlobalPipes(
+    new XssSanitizationPipe(),
     new ValidationPipe({
       whitelist: true,
       forbidNonWhitelisted: true,
