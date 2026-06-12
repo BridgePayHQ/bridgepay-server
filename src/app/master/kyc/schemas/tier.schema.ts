@@ -30,8 +30,6 @@ export class Tier extends Document {
   @Prop({ required: true, type: Object })
   limits: {
     daily_limit: number; // Max transfer per day (kobo)
-    weekly_limit: number; // Max transfer per week (kobo); 0 = unlimited
-    monthly_limit: number; // Max transfer per month (kobo)
     max_balance: number; // Max wallet balance (kobo)
     single_limit: number; // Max per single transaction (kobo)
     card_limit_per_day_usd: number; // Max card txn per day ($)
