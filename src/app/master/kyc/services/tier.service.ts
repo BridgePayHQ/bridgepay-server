@@ -15,7 +15,8 @@ interface ITierLimits {
   monthly_limit: number;
   max_balance: number;
   single_limit: number;
-  card_single_limit_usd: number;
+  card_limit_per_day_usd: number;
+  card_limit_per_month_usd: number;
   card_balance_limit_usd: number;
 }
 
@@ -58,7 +59,8 @@ export interface IFormattedTier {
     maximum_account_limit: string;
     maximum_transaction_limit: string;
     maximum_daily_transaction_limit: string;
-    card_limit_per_transaction: string;
+    card_limit_per_day: string;
+    card_limit_per_month: string;
     card_balance_limit: string;
   };
   requirements: Array<{
@@ -77,7 +79,8 @@ interface IStaticTier {
     maximum_account_limit: string;
     maximum_transaction_limit: string;
     maximum_daily_transaction_limit: string;
-    card_limit_per_transaction: string;
+    card_limit_per_day: string;
+    card_limit_per_month: string;
     card_balance_limit: string;
   };
   requirements: Array<{
@@ -219,12 +222,9 @@ export class TierService implements OnModuleInit {
               tier.limits.daily_limit > 100000000000
                 ? 'Unlimited'
                 : `₦${formatter.format(tier.limits.daily_limit / 100)}`,
-            card_limit_per_transaction: usdFormatter.format(
-              tier.limits.card_single_limit_usd,
-            ),
-            card_balance_limit: usdFormatter.format(
-              tier.limits.card_balance_limit_usd,
-            ),
+            card_limit_per_day: tier.limits.card_limit_per_day_usd === 0 ? '$-' : usdFormatter.format(tier.limits.card_limit_per_day_usd),
+            card_limit_per_month: tier.limits.card_limit_per_month_usd === 0 ? '$-' : usdFormatter.format(tier.limits.card_limit_per_month_usd),
+            card_balance_limit: tier.limits.card_balance_limit_usd === 0 ? '$-' : usdFormatter.format(tier.limits.card_balance_limit_usd),
           },
           requirements: tier.requirements.map((req) => ({
             label: req.label,

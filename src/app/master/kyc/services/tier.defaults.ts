@@ -14,10 +14,14 @@ export const DEFAULT_TIERS = [
       monthly_limit: 0,
       max_balance: 10000000,        // ₦100,000
       single_limit: 1000000,        // ₦10,000
-      card_single_limit_usd: 0,
+      card_limit_per_day_usd: 0,
+      card_limit_per_month_usd: 0,
       card_balance_limit_usd: 0,
     },
-    requirements: [{ label: 'Basic requirement' }],
+    requirements: [
+      { label: 'BVN/NIN' },
+      { label: 'Date of Birth' }
+    ],
   },
   {
     level: TierLevel.TIER_1,
@@ -30,8 +34,9 @@ export const DEFAULT_TIERS = [
       monthly_limit: 0,
       max_balance: 30000000,        // ₦300,000
       single_limit: 5000000,        // ₦50,000
-      card_single_limit_usd: 10000,
-      card_balance_limit_usd: 100000,
+      card_limit_per_day_usd: 0,
+      card_limit_per_month_usd: 0,
+      card_balance_limit_usd: 0,
     },
     requirements: [
       { label: 'BVN/NIN' },
@@ -51,8 +56,9 @@ export const DEFAULT_TIERS = [
       monthly_limit: 0,
       max_balance: 500000000,       // ₦5,000,000
       single_limit: 50000000,       // ₦500,000
-      card_single_limit_usd: 10000,
-      card_balance_limit_usd: 100000,
+      card_limit_per_day_usd: 0,
+      card_limit_per_month_usd: 0,
+      card_balance_limit_usd: 0,
     },
     requirements: [
       { label: "Valid Govt ID (International Passport, Voter's Card, or Driver's License)" },
@@ -72,8 +78,9 @@ export const DEFAULT_TIERS = [
       monthly_limit: 0,
       max_balance: 99999999999,     // Unlimited
       single_limit: 500000000,      // ₦5,000,000
-      card_single_limit_usd: 10000,
-      card_balance_limit_usd: 100000,
+      card_limit_per_day_usd: 0,
+      card_limit_per_month_usd: 0,
+      card_balance_limit_usd: 0,
     },
     requirements: [
       { label: 'Enhanced Due Diligence' },
@@ -94,8 +101,9 @@ export const DEFAULT_TIERS = [
       monthly_limit: 500000000,     // ₦5,000,000
       max_balance: 99999999999,
       single_limit: 50000000,       // ₦500,000
-      card_single_limit_usd: 10000,
-      card_balance_limit_usd: 100000,
+      card_limit_per_day_usd: 0,
+      card_limit_per_month_usd: 0,
+      card_balance_limit_usd: 0,
     },
     requirements: [
       { label: 'Business Information' },
@@ -115,8 +123,9 @@ export const DEFAULT_TIERS = [
       monthly_limit: 2000000000,    // ₦20,000,000
       max_balance: 99999999999,
       single_limit: 200000000,      // ₦2,000,000
-      card_single_limit_usd: 10000,
-      card_balance_limit_usd: 100000,
+      card_limit_per_day_usd: 0,
+      card_limit_per_month_usd: 0,
+      card_balance_limit_usd: 0,
     },
     requirements: [
       { label: 'All Level 1 requirements' },
@@ -136,8 +145,9 @@ export const DEFAULT_TIERS = [
       monthly_limit: 10000000000,   // ₦100,000,000
       max_balance: 99999999999,
       single_limit: 500000000,      // ₦5,000,000
-      card_single_limit_usd: 10000,
-      card_balance_limit_usd: 100000,
+      card_limit_per_day_usd: 0,
+      card_limit_per_month_usd: 0,
+      card_balance_limit_usd: 0,
     },
     requirements: [
       { label: 'All Level 1 & 2 requirements' },
