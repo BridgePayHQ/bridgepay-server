@@ -488,6 +488,7 @@ export class AdminService {
       return {
         basic_information: {
           fullName: `${user.firstname || ''} ${user.lastname || ''}`.trim() || 'N/A',
+          username: user.username || 'N/A',
           dob: user.dob || 'N/A',
           phone: user.phone ? `${user.phone.phone_country_code || ''} ${user.phone.phone_number || ''}`.trim() : 'N/A',
           gender: user.gender || 'N/A',
