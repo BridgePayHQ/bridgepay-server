@@ -222,9 +222,9 @@ export class TierService implements OnModuleInit {
               tier.limits.daily_limit > 100000000000
                 ? 'Unlimited'
                 : `₦${formatter.format(tier.limits.daily_limit / 100)}`,
-            card_limit_per_day: tier.limits.card_limit_per_day_usd === 0 ? '$-' : usdFormatter.format(tier.limits.card_limit_per_day_usd),
-            card_limit_per_month: tier.limits.card_limit_per_month_usd === 0 ? '$-' : usdFormatter.format(tier.limits.card_limit_per_month_usd),
-            card_balance_limit: tier.limits.card_balance_limit_usd === 0 ? '$-' : usdFormatter.format(tier.limits.card_balance_limit_usd),
+            card_limit_per_day: tier.level === 0 ? '-' : (tier.limits.card_limit_per_day_usd === 0 ? '$-' : usdFormatter.format(tier.limits.card_limit_per_day_usd)),
+            card_limit_per_month: tier.level === 0 ? '-' : (tier.limits.card_limit_per_month_usd === 0 ? '$-' : usdFormatter.format(tier.limits.card_limit_per_month_usd)),
+            card_balance_limit: tier.level === 0 ? '-' : (tier.limits.card_balance_limit_usd === 0 ? '$-' : usdFormatter.format(tier.limits.card_balance_limit_usd)),
           },
           requirements: tier.requirements.map((req) => ({
             label: req.label,
