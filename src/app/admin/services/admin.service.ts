@@ -477,7 +477,7 @@ export class AdminService {
   async getUserDetails(userId: string, query: GetUserByIdQueryDto) {
     const section = query.section || UserDetailsSection.ACCOUNT_INFO;
     
-    const user = await this.userModel.findById(userId);
+    const user = await this.userModel.findById(userId).select('+transaction_pin');
     if (!user) {
       throw new AuthException('User not found', ErrorCodes.RESOURCE_NOT_FOUND);
     }
@@ -510,6 +510,19 @@ export class AdminService {
           state: address?.state || 'N/A',
           city: address?.city || 'N/A',
           street: address?.street || 'N/A',
+        },
+        security_settings: {
+          hasTransactionPin: !!user.transaction_pin,
+          emailVerified: user.is_email_verified,
+        },
+        preferences: {
+          mailSupport: user.notification_preferences?.email_enabled ?? false,
+          productNotifications: user.notification_preferences?.product_updates ?? false,
+          alertNotifications: user.notification_preferences?.transaction_alerts ?? false,
+        },
+        employment_information: {
+          employmentStatus: user.employment_status || 'Not specified',
+          nextOfKinId: user.next_of_kin_id || 'Not set',
         }
       };
     }
