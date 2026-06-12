@@ -5,7 +5,7 @@ export const DEFAULT_TIERS = [
 
   {
     level: TierLevel.TIER_0,
-    name: 'Tier 0 (Starter)',
+    name: 'Tier 0 - Starter',
     description: 'Basic unverified access',
     account_type: TierAccountType.INDIVIDUAL,
     limits: {
@@ -25,7 +25,7 @@ export const DEFAULT_TIERS = [
   },
   {
     level: TierLevel.TIER_1,
-    name: 'Tier 1 (Essential)',
+    name: 'Tier 1 - Essential',
     description: 'Basic access (Identity Verified)',
     account_type: TierAccountType.INDIVIDUAL,
     limits: {
@@ -47,7 +47,7 @@ export const DEFAULT_TIERS = [
   },
   {
     level: TierLevel.TIER_2,
-    name: 'Tier 2 (Active)',
+    name: 'Tier 2 - Active',
     description: 'Verified access (ID + Utility Bill + Facial Photo)',
     account_type: TierAccountType.INDIVIDUAL,
     limits: {
@@ -69,7 +69,7 @@ export const DEFAULT_TIERS = [
   },
   {
     level: TierLevel.TIER_3,
-    name: 'Tier 3 (Global Trader)',
+    name: 'Tier 3 - Global Trader',
     description: 'Global Trader — high-value individual access',
     account_type: TierAccountType.INDIVIDUAL,
     limits: {
