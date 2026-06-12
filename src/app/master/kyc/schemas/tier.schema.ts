@@ -34,7 +34,8 @@ export class Tier extends Document {
     monthly_limit: number; // Max transfer per month (kobo)
     max_balance: number; // Max wallet balance (kobo)
     single_limit: number; // Max per single transaction (kobo)
-    card_single_limit_usd: number; // Max card txn ($)
+    card_limit_per_day_usd: number; // Max card txn per day ($)
+    card_limit_per_month_usd: number; // Max card txn per month ($)
     card_balance_limit_usd: number; // Max card balance ($)
   };
 
