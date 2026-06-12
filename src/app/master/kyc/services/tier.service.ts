@@ -11,8 +11,6 @@ import { AccountType } from '../../../users/schemas/user.schema';
 
 interface ITierLimits {
   daily_limit: number;
-  weekly_limit: number;
-  monthly_limit: number;
   max_balance: number;
   single_limit: number;
   card_limit_per_day_usd: number;
@@ -124,6 +122,7 @@ export class TierService implements OnModuleInit {
           { level: defaultTier.level },
           {
             $set: {
+              name: defaultTier.name,
               limits: updatedLimits,
               requirements: defaultTier.requirements,
               description: defaultTier.description,

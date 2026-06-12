@@ -10,8 +10,6 @@ export const DEFAULT_TIERS = [
     account_type: TierAccountType.INDIVIDUAL,
     limits: {
       daily_limit: 2000000,         // ₦20,000
-      weekly_limit: 0,
-      monthly_limit: 0,
       max_balance: 10000000,        // ₦100,000
       single_limit: 1000000,        // ₦10,000
       card_limit_per_day_usd: 0,
@@ -30,8 +28,6 @@ export const DEFAULT_TIERS = [
     account_type: TierAccountType.INDIVIDUAL,
     limits: {
       daily_limit: 20000000,        // ₦200,000
-      weekly_limit: 0,
-      monthly_limit: 0,
       max_balance: 30000000,        // ₦300,000
       single_limit: 5000000,        // ₦50,000
       card_limit_per_day_usd: 0,
@@ -52,8 +48,6 @@ export const DEFAULT_TIERS = [
     account_type: TierAccountType.INDIVIDUAL,
     limits: {
       daily_limit: 100000000,       // ₦1,000,000
-      weekly_limit: 0,
-      monthly_limit: 0,
       max_balance: 500000000,       // ₦5,000,000
       single_limit: 50000000,       // ₦500,000
       card_limit_per_day_usd: 0,
@@ -74,8 +68,6 @@ export const DEFAULT_TIERS = [
     account_type: TierAccountType.INDIVIDUAL,
     limits: {
       daily_limit: 2500000000,      // ₦25,000,000
-      weekly_limit: 0,
-      monthly_limit: 0,
       max_balance: 99999999999,     // Unlimited
       single_limit: 500000000,      // ₦5,000,000
       card_limit_per_day_usd: 0,
@@ -97,8 +89,6 @@ export const DEFAULT_TIERS = [
     account_type: TierAccountType.BUSINESS,
     limits: {
       daily_limit: 50000000,        // ₦500,000
-      weekly_limit: 0,
-      monthly_limit: 500000000,     // ₦5,000,000
       max_balance: 99999999999,
       single_limit: 50000000,       // ₦500,000
       card_limit_per_day_usd: 0,
@@ -119,8 +109,6 @@ export const DEFAULT_TIERS = [
     account_type: TierAccountType.BUSINESS,
     limits: {
       daily_limit: 1000000000,      // ₦10,000,000
-      weekly_limit: 0,
-      monthly_limit: 2000000000,    // ₦20,000,000
       max_balance: 99999999999,
       single_limit: 200000000,      // ₦2,000,000
       card_limit_per_day_usd: 0,
@@ -141,8 +129,6 @@ export const DEFAULT_TIERS = [
     account_type: TierAccountType.BUSINESS,
     limits: {
       daily_limit: 10000000000,     // ₦100,000,000
-      weekly_limit: 0,
-      monthly_limit: 10000000000,   // ₦100,000,000
       max_balance: 99999999999,
       single_limit: 500000000,      // ₦5,000,000
       card_limit_per_day_usd: 0,
