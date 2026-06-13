@@ -71,8 +71,8 @@ export class PaymentRequest {
   @Prop({ required: true, type: Number })
   service_fee_ngn: number;
 
-  @Prop({ required: true, type: String, enum: Object.values(FundingMethod) })
-  funding_method: FundingMethod;
+  @Prop({ required: false, type: String, enum: Object.values(FundingMethod) })
+  funding_method?: FundingMethod;
 
   @Prop({ required: false, type: String, index: true })
   safehaven_debit_reference?: string;

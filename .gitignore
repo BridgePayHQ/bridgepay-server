@@ -67,3 +67,4 @@ keys/
 *.crt
 *.p12
 *.pfx
+git-diffs/
