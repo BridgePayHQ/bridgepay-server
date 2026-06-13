@@ -1,0 +1,890 @@
+import { createCipheriv, createDecipheriv, randomBytes, createHash } from 'crypto';
+import {
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { ConfigService } from '@nestjs/config';
+import { Model } from 'mongoose';
+import { ulid } from 'ulid';
+import { OnEvent } from '@nestjs/event-emitter';
+import {
+  PaymentRequest,
+  PaymentRequestDocument,
+  PaymentRequestStatus,
+  FundingMethod,
+  EncryptedCredentials,
+} from '../schemas/payment-request.schema';
+import { Account, AccountDocument } from '../../auth/schemas/account.schema';
+import {
+  Transaction,
+  TransactionDocument,
+  TransactionType,
+  TransactionMode,
+} from '../../transactions/schemas/transaction.schema';
+import { TransactionStatus } from '@common/schemas/status.schema';
+import { WalletService } from '../../wallets/services/wallet.service';
+import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
+import { SettingsService } from '../../master/settings/services/settings.service';
+import { NotificationService } from '../../notifications/notification.service';
+import { NotificationActivityType } from '../../notifications/schemas/notification.schema';
+import {
+  SafeHavenAuditLogService,
+  SafeHavenOperationType,
+} from '../../audit/safehaven-audit-log.service';
+import { CustomException } from '@common/exceptions/custom.exception';
+import { ErrorCodes } from '@common/exceptions/error-codes.enum';
+import {
+  CreatePaymentRequestDto,
+  FundPaymentRequestDto,
+  QueryPaymentRequestsDto,
+} from '../dtos/payment-requests.dto';
+import {
+  CompletePaymentRequestDto,
+  RejectPaymentRequestDto,
+} from '../dtos/assistant-payment-requests.dto';
+import {
+  AdminQueryPaymentRequestsDto,
+  AssignPaymentRequestDto,
+} from '../dtos/admin-payment-requests.dto';
+
+// Emitted by SafeHavenWebhookService after a bank transfer credit is confirmed
+export interface WalletCreditedEvent {
+  user_id: string;
+  balance_kobo: number;
+}
+
+type PaginateModel<T> = Model<T> & {
+  paginate(
+    query?: Record<string, unknown>,
+    options?: Record<string, unknown>,
+  ): Promise<unknown>;
+};
+
+@Injectable()
+export class PaymentRequestsService {
+  private readonly logger = new Logger(PaymentRequestsService.name);
+
+  constructor(
+    @InjectModel(PaymentRequest.name)
+    private readonly paymentRequestModel: PaginateModel<PaymentRequestDocument>,
+    @InjectModel(Account.name)
+    private readonly accountModel: Model<AccountDocument>,
+    @InjectModel(Transaction.name)
+    private readonly transactionModel: Model<TransactionDocument>,
+    private readonly walletService: WalletService,
+    private readonly safeHavenService: SafeHavenService,
+    private readonly settingsService: SettingsService,
+    private readonly notificationService: NotificationService,
+    private readonly safeHavenAuditLog: SafeHavenAuditLogService,
+    private readonly configService: ConfigService,
+  ) {}
+
+  // ── Create ─────────────────────────────────────────────────────────────────
+
+  async create(
+    userId: string,
+    dto: CreatePaymentRequestDto,
+    idempotencyKey: string,
+  ) {
+    const currency = dto.target_currency.toUpperCase();
+
+    let fxRate: number;
+    try {
+      const ratesSetting = await this.settingsService.getManualRates();
+      const rates = ratesSetting.value as Record<string, number>;
+      fxRate = rates[currency];
+    } catch {
+      throw new CustomException(
+        'Exchange rates are temporarily unavailable. Please try again shortly.',
+        503,
+        ErrorCodes.PROVIDER_UNAVAILABLE,
+      );
+    }
+
+    if (!fxRate) {
+      throw new CustomException(
+        `Currency ${currency} is not supported. Supported: USD, CAD, EUR, GBP.`,
+        400,
+        ErrorCodes.INVALID_INPUT,
+      );
+    }
+
+    const equivalentNgn = Math.round(dto.target_amount * fxRate * 100) / 100;
+    const serviceFeeNgn = this.configService.get<number>(
+      'PAYMENT_REQUEST_SERVICE_FEE_NAIRA',
+      800,
+    );
+
+    const encryptedCredentials =
+      !dto.is_checkout_session && dto.password
+        ? this.encryptCredentials({
+            username: dto.username ?? '',
+            password: dto.password,
+          })
+        : undefined;
+
+    const hashedKey = createHash('sha256').update(idempotencyKey).digest('hex');
+
+    try {
+      const pr = await this.paymentRequestModel.create({
+        user_id: userId,
+        idempotency_key: hashedKey,
+        website_name: dto.website_name,
+        website_url: dto.website_url,
+        is_checkout_session: dto.is_checkout_session ?? false,
+        encrypted_credentials: encryptedCredentials,
+        comments: dto.comments,
+        target_amount: dto.target_amount,
+        target_currency: currency,
+        fx_rate_used: fxRate,
+        equivalent_ngn_amount: equivalentNgn,
+        service_fee_ngn: serviceFeeNgn,
+        status: PaymentRequestStatus.PENDING,
+      });
+
+      this.logger.log(
+        `Payment request created: id=${String(pr._id)}, user=${userId}, site=${dto.website_name}, amount=${dto.target_amount} ${currency}`,
+      );
+
+      return this.formatResponse(pr as PaymentRequestDocument);
+    } catch (err) {
+      if (
+        err &&
+        typeof err === 'object' &&
+        'code' in err &&
+        (err as { code: number }).code === 11000
+      ) {
+        const existing = await this.paymentRequestModel.findOne({
+          idempotency_key: hashedKey,
+        });
+        if (existing) return this.formatResponse(existing as PaymentRequestDocument);
+      }
+      throw err;
+    }
+  }
+
+  // ── Fund ───────────────────────────────────────────────────────────────────
+
+  async fund(
+    userId: string,
+    requestId: string,
+    dto: FundPaymentRequestDto,
+  ) {
+    const pr = await this.paymentRequestModel.findOne({
+      _id: requestId,
+      user_id: userId,
+    });
+
+    if (!pr) throw new NotFoundException('Payment request not found');
+
+    if (pr.status !== PaymentRequestStatus.PENDING) {
+      throw new CustomException(
+        `Cannot fund a request with status: ${pr.status}`,
+        400,
+        ErrorCodes.INVALID_TRANSACTION,
+      );
+    }
+
+    if (dto.funding_method === FundingMethod.WALLET) {
+      return this.fundViaWallet(userId, pr);
+    }
+
+    return this.initiateBankTransfer(userId, pr);
+  }
+
+  // ── Wallet funding path ────────────────────────────────────────────────────
+
+  private async fundViaWallet(userId: string, pr: PaymentRequestDocument) {
+    const totalNgn = pr.equivalent_ngn_amount + pr.service_fee_ngn;
+    const totalKobo = Math.round(totalNgn * 100);
+
+    const wallet = await this.walletService.findByUserId(userId);
+    if (!wallet || wallet.balance < totalKobo) {
+      throw new CustomException(
+        'Insufficient wallet balance to fund this payment request.',
+        400,
+        ErrorCodes.INSUFFICIENT_FUNDS,
+      );
+    }
+
+    const debitResult = await this.walletService.atomicDebit(userId, totalKobo);
+    if (!debitResult) {
+      throw new CustomException(
+        'Insufficient funds',
+        400,
+        ErrorCodes.INSUFFICIENT_FUNDS,
+      );
+    }
+
+    const reference = `BPT-PR-${ulid()}`;
+
+    try {
+      await this.executePrTransfer(userId, pr, totalNgn, reference);
+
+      const tx = await this.transactionModel.create({
+        user_id: userId,
+        amount: totalKobo,
+        fee: {
+          bridgepay_fee: Math.round(pr.service_fee_ngn * 100),
+          vat: 0,
+          total_bridgepay: Math.round(pr.service_fee_ngn * 100),
+          safehaven_fee: 0,
+          safehaven_vat: 0,
+          safehaven_stamp_duty: 0,
+        },
+        balance: debitResult.balance,
+        currency_code: 'NGN',
+        description: `Payment Request: ${pr.website_name}`,
+        reference,
+        type: TransactionType.PAYMENT_REQUEST,
+        mode: TransactionMode.DEBIT,
+        status: TransactionStatus.COMPLETED,
+        meta: {
+          payment_request_id: pr._id.toString(),
+          website_name: pr.website_name,
+          target_amount: pr.target_amount,
+          target_currency: pr.target_currency,
+          fx_rate: pr.fx_rate_used,
+          amount_naira: totalNgn,
+        },
+      } satisfies Partial<Transaction> as unknown as Transaction);
+
+      const updatedPr = await this.paymentRequestModel.findOneAndUpdate(
+        {
+          _id: pr._id,
+          status: { $in: [PaymentRequestStatus.PENDING, PaymentRequestStatus.FUNDING_INITIATED] },
+        },
+        {
+          status: PaymentRequestStatus.FUNDED,
+          funding_method: FundingMethod.WALLET,
+          safehaven_debit_reference: reference,
+          transaction_id: (tx as TransactionDocument)._id.toString(),
+          funding_confirmed_at: new Date(),
+        },
+        { new: true },
+      );
+
+      if (!updatedPr) {
+        await this.walletService.atomicCredit(userId, totalKobo);
+        this.logger.warn(`PR ${String(pr._id)} already funded by concurrent call — re-credited wallet`);
+        return { status: PaymentRequestStatus.FUNDED, message: 'Already funded' };
+      }
+
+      await this.notificationService.enqueueNotification({
+        receiver_id: userId,
+        activity_type: NotificationActivityType.TRANSFER,
+        title: 'Payment Request Funded',
+        message: `Your payment request for ${pr.website_name} (₦${totalNgn.toLocaleString()}) has been funded successfully.`,
+        reference_id: (tx as TransactionDocument)._id.toString(),
+        reference_type: 'transaction',
+        metadata: { balance: debitResult.balance },
+      });
+
+      this.notificationService.emitBalanceUpdate(userId, debitResult.balance);
+
+      this.logger.log(
+        `PR ${String(pr._id)} funded via wallet: user=${userId}, amount=₦${totalNgn}, ref=${reference}`,
+      );
+
+      return this.formatResponse(updatedPr as PaymentRequestDocument);
+    } catch (err) {
+      await this.walletService.atomicCredit(userId, totalKobo);
+      this.logger.error(
+        `Wallet funding failed for PR ${String(pr._id)}, re-credited: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      throw err;
+    }
+  }
+
+  // ── Bank transfer path ─────────────────────────────────────────────────────
+
+  private async initiateBankTransfer(userId: string, pr: PaymentRequestDocument) {
+    const account = await this.accountModel.findOne({ user_id: userId });
+    if (!account) {
+      throw new CustomException(
+        'No virtual account found for your profile.',
+        400,
+        ErrorCodes.ACCOUNT_CREATION_FAILED,
+      );
+    }
+
+    await this.paymentRequestModel.findByIdAndUpdate(pr._id, {
+      status: PaymentRequestStatus.FUNDING_INITIATED,
+      funding_method: FundingMethod.BANK_TRANSFER,
+    });
+
+    const totalNgn = pr.equivalent_ngn_amount + pr.service_fee_ngn;
+
+    this.logger.log(
+      `PR ${String(pr._id)} awaiting bank transfer: user=${userId}, amount=₦${totalNgn}`,
+    );
+
+    return {
+      status: PaymentRequestStatus.FUNDING_INITIATED,
+      total_ngn_amount: totalNgn,
+      account_details: {
+        bank: account.bank,
+        account_number: account.account_number,
+        account_name: account.name,
+      },
+      message:
+        'Transfer ₦' +
+        totalNgn.toLocaleString() +
+        ' to your virtual account. Your payment request will be funded automatically once the transfer is confirmed.',
+    };
+  }
+
+  // ── Auto-fund on bank transfer credit ──────────────────────────────────────
+
+  @OnEvent('wallet.credited')
+  async handleWalletCredited(event: WalletCreditedEvent): Promise<void> {
+    try {
+      const pendingPr = await this.paymentRequestModel.findOne({
+        user_id: event.user_id,
+        status: PaymentRequestStatus.FUNDING_INITIATED,
+        funding_method: FundingMethod.BANK_TRANSFER,
+      }).sort({ created_at: 1 }) as PaymentRequestDocument | null;
+
+      if (!pendingPr) return;
+
+      const totalKobo = Math.round(
+        (pendingPr.equivalent_ngn_amount + pendingPr.service_fee_ngn) * 100,
+      );
+
+      if (event.balance_kobo < totalKobo) {
+        this.logger.debug(
+          `wallet.credited: balance ${event.balance_kobo} kobo insufficient for PR ${String(pendingPr._id)} (needs ${totalKobo} kobo)`,
+        );
+        return;
+      }
+
+      this.logger.log(
+        `wallet.credited: auto-funding PR ${String(pendingPr._id)} for user ${event.user_id}`,
+      );
+
+      await this.fundViaWallet(event.user_id, pendingPr);
+    } catch (err) {
+      this.logger.error(
+        `Auto-fund failed for user ${event.user_id}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  // ── List ───────────────────────────────────────────────────────────────────
+
+  async findAll(userId: string, query: QueryPaymentRequestsDto) {
+    const filter: Record<string, unknown> = { user_id: userId };
+    if (query.status) filter.status = query.status;
+
+    return this.paymentRequestModel.paginate(filter, {
+      page: query.page ?? 1,
+      limit: query.limit ?? 10,
+      sort: { [query.sort ?? 'created_at']: -1 },
+    });
+  }
+
+  // ── Get One ────────────────────────────────────────────────────────────────
+
+  async findOne(userId: string, requestId: string) {
+    const pr = await this.paymentRequestModel.findOne({
+      _id: requestId,
+      user_id: userId,
+    });
+
+    if (!pr) throw new NotFoundException('Payment request not found');
+
+    return this.formatResponse(pr);
+  }
+
+  // ── Cancel ─────────────────────────────────────────────────────────────────
+
+  async cancel(userId: string, requestId: string) {
+    const pr = await this.paymentRequestModel.findOneAndUpdate(
+      {
+        _id: requestId,
+        user_id: userId,
+        status: {
+          $in: [
+            PaymentRequestStatus.PENDING,
+            PaymentRequestStatus.FUNDING_INITIATED,
+          ],
+        },
+      },
+      {
+        status: PaymentRequestStatus.CANCELLED,
+        cancellation_reason: 'Cancelled by user',
+        cancelled_at: new Date(),
+      },
+      { new: true },
+    );
+
+    if (!pr) {
+      const existing = await this.paymentRequestModel.findOne({
+        _id: requestId,
+        user_id: userId,
+      });
+      if (!existing) throw new NotFoundException('Payment request not found');
+      throw new CustomException(
+        `Cannot cancel a request with status: ${(existing as PaymentRequestDocument).status}`,
+        400,
+        ErrorCodes.INVALID_TRANSACTION,
+      );
+    }
+
+    this.logger.log(`PR ${requestId} cancelled by user ${userId}`);
+    return this.formatResponse(pr);
+  }
+
+  // ── Assistant: Global FUNDED queue ────────────────────────────────────────
+
+  async getQueue(query: QueryPaymentRequestsDto) {
+    return this.paymentRequestModel.paginate(
+      { status: PaymentRequestStatus.FUNDED },
+      {
+        page: query.page ?? 1,
+        limit: query.limit ?? 20,
+        sort: { created_at: 1 },
+      },
+    );
+  }
+
+  // ── Assistant: Own PROCESSING queue ───────────────────────────────────────
+
+  async getMyQueue(assistantId: string, query: QueryPaymentRequestsDto) {
+    return this.paymentRequestModel.paginate(
+      {
+        assigned_assistant_id: assistantId,
+        status: PaymentRequestStatus.PROCESSING,
+      },
+      {
+        page: query.page ?? 1,
+        limit: query.limit ?? 20,
+        sort: { created_at: 1 },
+      },
+    );
+  }
+
+  // ── Assistant: Pick a request ──────────────────────────────────────────────
+
+  async pickRequest(assistantId: string, requestId: string) {
+    const pr = await this.paymentRequestModel.findOneAndUpdate(
+      { _id: requestId, status: PaymentRequestStatus.FUNDED },
+      {
+        status: PaymentRequestStatus.PROCESSING,
+        assigned_assistant_id: assistantId,
+      },
+      { new: true },
+    );
+
+    if (!pr) {
+      const existing = await this.paymentRequestModel.findById(requestId);
+      if (!existing) throw new NotFoundException('Payment request not found');
+      throw new CustomException(
+        `Cannot pick request — current status: ${existing.status}`,
+        400,
+        ErrorCodes.INVALID_TRANSACTION,
+      );
+    }
+
+    this.logger.log(`PR ${requestId} picked by assistant ${assistantId}`);
+    return this.formatResponse(pr);
+  }
+
+  // ── Assistant: Drop a request back to FUNDED pool ─────────────────────────
+
+  async dropRequest(assistantId: string, requestId: string) {
+    const pr = await this.paymentRequestModel.findOneAndUpdate(
+      {
+        _id: requestId,
+        assigned_assistant_id: assistantId,
+        status: PaymentRequestStatus.PROCESSING,
+      },
+      {
+        status: PaymentRequestStatus.FUNDED,
+        $unset: { assigned_assistant_id: 1 },
+      },
+      { new: true },
+    );
+
+    if (!pr) throw new NotFoundException('Payment request not found or not assigned to you');
+
+    this.logger.log(`PR ${requestId} dropped back to queue by assistant ${assistantId}`);
+    return this.formatResponse(pr);
+  }
+
+  // ── Assistant: Complete a request ──────────────────────────────────────────
+
+  async completeRequest(
+    assistantId: string,
+    requestId: string,
+    dto: CompletePaymentRequestDto,
+  ) {
+    const pr = await this.paymentRequestModel.findOneAndUpdate(
+      {
+        _id: requestId,
+        assigned_assistant_id: assistantId,
+        status: PaymentRequestStatus.PROCESSING,
+      },
+      {
+        status: PaymentRequestStatus.COMPLETED,
+        card_used: { first_6: dto.first_6, last_4: dto.last_4 },
+        completed_at: new Date(),
+      },
+      { new: true },
+    );
+
+    if (!pr) throw new NotFoundException('Payment request not found or not assigned to you');
+
+    await this.notificationService.enqueueNotification({
+      receiver_id: pr.user_id,
+      activity_type: NotificationActivityType.TRANSFER,
+      title: 'Payment Request Completed',
+      message: `Your payment request for ${pr.website_name} has been completed successfully.`,
+      reference_id: String(pr._id),
+      reference_type: 'payment_request',
+      metadata: {},
+    });
+
+    this.logger.log(`PR ${requestId} completed by assistant ${assistantId}`);
+    return this.formatResponse(pr);
+  }
+
+  // ── Assistant: Reject a request (triggers refund) ─────────────────────────
+
+  async rejectRequest(
+    assistantId: string,
+    requestId: string,
+    dto: RejectPaymentRequestDto,
+  ) {
+    const pr = await this.paymentRequestModel.findOneAndUpdate(
+      {
+        _id: requestId,
+        assigned_assistant_id: assistantId,
+        status: PaymentRequestStatus.PROCESSING,
+      },
+      {
+        status: PaymentRequestStatus.CANCELLED,
+        cancellation_reason: dto.reason,
+        cancelled_at: new Date(),
+      },
+      { new: true },
+    );
+
+    if (!pr) throw new NotFoundException('Payment request not found or not assigned to you');
+
+    await this.issueRefund(pr, dto.reason);
+    this.logger.log(`PR ${requestId} rejected by assistant ${assistantId}: ${dto.reason}`);
+    return this.formatResponse(pr);
+  }
+
+  // ── Assistant: Get decrypted credentials ──────────────────────────────────
+
+  async getCredentials(assistantId: string, requestId: string) {
+    const pr = await this.paymentRequestModel
+      .findOne({
+        _id: requestId,
+        assigned_assistant_id: assistantId,
+        status: PaymentRequestStatus.PROCESSING,
+      })
+      .select('+encrypted_credentials');
+
+    if (!pr) throw new NotFoundException('Payment request not found or not assigned to you');
+
+    if (pr.is_checkout_session || !pr.encrypted_credentials) {
+      throw new CustomException(
+        'No credentials stored for this payment request.',
+        400,
+        ErrorCodes.INVALID_INPUT,
+      );
+    }
+
+    const credentials = this.decryptCredentials(pr.encrypted_credentials);
+    return { username: credentials.username, password: credentials.password };
+  }
+
+  // ── Admin: List all ───────────────────────────────────────────────────────
+
+  async adminFindAll(query: AdminQueryPaymentRequestsDto) {
+    const filter: Record<string, unknown> = {};
+    if (query.user_id) filter.user_id = query.user_id;
+    if (query.assigned_assistant_id) filter.assigned_assistant_id = query.assigned_assistant_id;
+    if (query.status) filter.status = query.status;
+
+    return this.paymentRequestModel.paginate(filter, {
+      page: query.page ?? 1,
+      limit: query.limit ?? 20,
+      sort: { [query.sort ?? 'created_at']: -1 },
+    });
+  }
+
+  // ── Admin: Get one ─────────────────────────────────────────────────────────
+
+  async adminFindOne(requestId: string) {
+    const pr = await this.paymentRequestModel.findById(requestId);
+    if (!pr) throw new NotFoundException('Payment request not found');
+    return this.formatResponse(pr);
+  }
+
+  // ── Admin: Assign to assistant ────────────────────────────────────────────
+
+  async adminAssign(requestId: string, dto: AssignPaymentRequestDto) {
+    const pr = await this.paymentRequestModel.findOneAndUpdate(
+      { _id: requestId, status: PaymentRequestStatus.FUNDED },
+      {
+        status: PaymentRequestStatus.PROCESSING,
+        assigned_assistant_id: dto.assistant_id,
+      },
+      { new: true },
+    );
+
+    if (!pr) {
+      const existing = await this.paymentRequestModel.findById(requestId);
+      if (!existing) throw new NotFoundException('Payment request not found');
+      throw new CustomException(
+        `Cannot assign — current status: ${existing.status}`,
+        400,
+        ErrorCodes.INVALID_TRANSACTION,
+      );
+    }
+
+    this.logger.log(
+      `PR ${requestId} assigned to assistant ${dto.assistant_id} by admin`,
+    );
+    return this.formatResponse(pr);
+  }
+
+  // ── Admin: Cancel (with refund if needed) ────────────────────────────────
+
+  async adminCancel(requestId: string, reason: string) {
+    const existing = await this.paymentRequestModel.findById(requestId);
+    if (!existing) throw new NotFoundException('Payment request not found');
+
+    if (existing.status === PaymentRequestStatus.CANCELLED) {
+      throw new CustomException(
+        'Payment request is already cancelled.',
+        400,
+        ErrorCodes.INVALID_TRANSACTION,
+      );
+    }
+
+    const needsRefund = (
+      [PaymentRequestStatus.FUNDED, PaymentRequestStatus.PROCESSING] as string[]
+    ).includes(existing.status);
+
+    const pr = await this.paymentRequestModel.findByIdAndUpdate(
+      requestId,
+      {
+        status: PaymentRequestStatus.CANCELLED,
+        cancellation_reason: reason,
+        cancelled_at: new Date(),
+      },
+      { new: true },
+    ) as PaymentRequestDocument;
+
+    if (needsRefund) {
+      await this.issueRefund(pr, reason);
+    }
+
+    this.logger.log(`PR ${requestId} cancelled by admin: ${reason}`);
+    return this.formatResponse(pr);
+  }
+
+  // ── SafeHaven transfer helper ──────────────────────────────────────────────
+
+  private async executePrTransfer(
+    userId: string,
+    pr: PaymentRequestDocument,
+    amountNaira: number,
+    reference: string,
+  ): Promise<void> {
+    const senderAccount = await this.accountModel.findOne({ user_id: userId });
+    if (!senderAccount?.account_number) {
+      throw new CustomException(
+        'No virtual account found for your profile.',
+        400,
+        ErrorCodes.TRANSFER_FAILED,
+      );
+    }
+
+    const prAccount =
+      this.configService.get<string>('SAFEHAVEN_PR_ACCOUNT') ||
+      this.configService.get<string>('SAFEHAVEN_ACCOUNT') ||
+      this.configService.get<string>('SAFEHAVEN_DEBIT_ACCOUNT');
+
+    if (!prAccount) {
+      throw new CustomException(
+        'Payment request funding account is not configured.',
+        500,
+        ErrorCodes.INTERNAL_SERVER_ERROR,
+      );
+    }
+
+    const bankCode =
+      this.configService.get<string>('SAFEHAVEN_BANK_CODE') ?? '999240';
+
+    const enquiry = await this.safeHavenService.transfers().nameEnquiry({
+      bankCode,
+      accountNumber: prAccount,
+    });
+
+    this.safeHavenAuditLog.log({
+      user_id: userId,
+      operation_type: SafeHavenOperationType.NAME_ENQUIRY,
+      request_payload: { bankCode, accountNumber: prAccount },
+      raw_response: enquiry as unknown as Record<string, unknown>,
+      outcome: 'success',
+      reference: enquiry.sessionId ?? null,
+    });
+
+    const transferPayload = {
+      nameEnquiryReference: enquiry.sessionId,
+      debitAccountNumber: senderAccount.account_number,
+      beneficiaryAccountNumber: prAccount,
+      beneficiaryAccountName: enquiry.accountName,
+      beneficiaryBankCode: bankCode,
+      amount: amountNaira,
+      narration: `BridgePay Payment Request: ${pr.website_name}`,
+      paymentReference: reference,
+      saveBeneficiary: false,
+    };
+
+    const response = await this.safeHavenService
+      .transfers()
+      .transfer(transferPayload);
+
+    this.safeHavenAuditLog.log({
+      user_id: userId,
+      operation_type: SafeHavenOperationType.TRANSFER,
+      request_payload: transferPayload as unknown as Record<string, unknown>,
+      raw_response: response as unknown as Record<string, unknown>,
+      outcome: response.status === 'Failed' ? 'failed' : 'success',
+      reference,
+    });
+
+    if (response.status === 'Failed') {
+      throw new CustomException(
+        response.message || 'Transfer to payment request account failed.',
+        400,
+        ErrorCodes.PROVIDER_ERROR,
+      );
+    }
+  }
+
+  // ── Refund helper ──────────────────────────────────────────────────────────
+
+  private async issueRefund(pr: PaymentRequestDocument, reason: string): Promise<void> {
+    const totalNgn = pr.equivalent_ngn_amount + pr.service_fee_ngn;
+    const totalKobo = Math.round(totalNgn * 100);
+
+    const creditResult = await this.walletService.atomicCredit(pr.user_id, totalKobo);
+    if (!creditResult) {
+      this.logger.error(`Refund credit failed for PR ${String(pr._id)}, user ${pr.user_id}`);
+      return;
+    }
+
+    const refundRef = `BPT-REF-${ulid()}`;
+    await this.transactionModel.create({
+      user_id: pr.user_id,
+      amount: totalKobo,
+      fee: {
+        bridgepay_fee: 0,
+        vat: 0,
+        total_bridgepay: 0,
+        safehaven_fee: 0,
+        safehaven_vat: 0,
+        safehaven_stamp_duty: 0,
+      },
+      balance: creditResult.balance,
+      currency_code: 'NGN',
+      description: `Refund: Payment Request ${pr.website_name}`,
+      reference: refundRef,
+      type: TransactionType.REFUND,
+      mode: TransactionMode.CREDIT,
+      status: TransactionStatus.COMPLETED,
+      meta: {
+        payment_request_id: String(pr._id),
+        website_name: pr.website_name,
+        reason,
+      },
+    } satisfies Partial<Transaction> as unknown as Transaction);
+
+    await this.notificationService.enqueueNotification({
+      receiver_id: pr.user_id,
+      activity_type: NotificationActivityType.CREDIT,
+      title: 'Payment Request Refunded',
+      message: `Your payment request for ${pr.website_name} was unsuccessful. ₦${totalNgn.toLocaleString()} has been refunded to your wallet.`,
+      reference_id: refundRef,
+      reference_type: 'transaction',
+      metadata: { balance: creditResult.balance },
+    });
+
+    this.notificationService.emitBalanceUpdate(pr.user_id, creditResult.balance);
+    this.logger.log(`Refund issued for PR ${String(pr._id)}: ₦${totalNgn} → user ${pr.user_id}`);
+  }
+
+  // ── Credential encryption ──────────────────────────────────────────────────
+
+  private encryptCredentials(data: {
+    username: string;
+    password: string;
+  }): EncryptedCredentials {
+    const keyHex = this.configService.get<string>(
+      'PAYMENT_REQUEST_ENCRYPTION_KEY',
+    );
+
+    if (!keyHex || keyHex.length < 64) {
+      throw new CustomException(
+        'Credential encryption is not configured. Contact support.',
+        500,
+        ErrorCodes.INTERNAL_SERVER_ERROR,
+      );
+    }
+
+    const iv = randomBytes(16);
+    const cipher = createCipheriv(
+      'aes-256-cbc',
+      Buffer.from(keyHex, 'hex'),
+      iv,
+    );
+    let encrypted = cipher.update(JSON.stringify(data), 'utf8', 'hex');
+    encrypted += cipher.final('hex');
+
+    return { encrypted_data: encrypted, iv: iv.toString('hex') };
+  }
+
+  // ── Credential decryption ─────────────────────────────────────────────────
+
+  private decryptCredentials(
+    encrypted: EncryptedCredentials,
+  ): { username: string; password: string } {
+    const keyHex = this.configService.get<string>(
+      'PAYMENT_REQUEST_ENCRYPTION_KEY',
+    );
+
+    if (!keyHex || keyHex.length < 64) {
+      throw new CustomException(
+        'Credential decryption is not configured. Contact support.',
+        500,
+        ErrorCodes.INTERNAL_SERVER_ERROR,
+      );
+    }
+
+    const decipher = createDecipheriv(
+      'aes-256-cbc',
+      Buffer.from(keyHex, 'hex'),
+      Buffer.from(encrypted.iv, 'hex'),
+    );
+    let decrypted = decipher.update(encrypted.encrypted_data, 'hex', 'utf8');
+    decrypted += decipher.final('utf8');
+
+    return JSON.parse(decrypted) as { username: string; password: string };
+  }
+
+  // ── Response formatter ─────────────────────────────────────────────────────
+
+  private formatResponse(pr: PaymentRequestDocument) {
+    return pr.toObject({ virtuals: true });
+  }
+}

@@ -5,6 +5,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { ulid } from 'ulid';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { CacheService } from '@common/redis/cache.service';
 import { Account, AccountDocument } from '../auth/schemas/account.schema';
 import { Wallet, WalletDocument } from '../wallets/schemas/wallet.schema';
@@ -18,6 +19,7 @@ import { TransactionStatus } from '@common/schemas/status.schema';
 import { NotificationService } from '../notifications/notification.service';
 import { NotificationActivityType } from '../notifications/schemas/notification.schema';
 import { SafeHavenAuditLogService, SafeHavenOperationType } from '../audit/safehaven-audit-log.service';
+import type { WalletCreditedEvent } from '../payment-requests/services/payment-requests.service';
 
 // ─── Payload types (mirrors the actual SafeHaven webhook schema) ──────────────
 
@@ -107,6 +109,7 @@ export class SafeHavenWebhookService {
     private readonly notificationService: NotificationService,
     private readonly safeHavenAuditLog: SafeHavenAuditLogService,
     private readonly cacheService: CacheService,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
 
   async handleWebhook(payload: SafeHavenWebhookPayload): Promise<void> {
@@ -128,7 +131,10 @@ export class SafeHavenWebhookService {
       const isInternalTransfer =
         data.paymentReference?.startsWith('BPT-SWP-') ||
         data.narration?.startsWith('BridgePay Fee Sweep:') ||
-        data.paymentReference?.startsWith('BPT-COM-');
+        data.paymentReference?.startsWith('BPT-COM-') ||
+        // Payment request transfers: handled entirely in PaymentRequestsService.
+        // Bypassed here to prevent double-debit from the user's subaccount.
+        data.paymentReference?.startsWith('BPT-PR-');
 
       if (isInternalTransfer) {
         this.logger.log(
@@ -405,6 +411,12 @@ export class SafeHavenWebhookService {
 
     // Immediate balance update for UI refresh
     this.notificationService.emitBalanceUpdate(String(account.user_id), updatedWallet.balance);
+
+    // Notify PaymentRequestsService so it can auto-fund any FUNDING_INITIATED request
+    this.eventEmitter.emit('wallet.credited', {
+      user_id: String(account.user_id),
+      balance_kobo: updatedWallet.balance,
+    } satisfies WalletCreditedEvent);
 
     this.logger.log(
       `SafeHaven credit webhook: credited ₦${data.amount} to user ${account.user_id} (account ${account.account_number}) — new balance ${updatedWallet.balance} kobo`,

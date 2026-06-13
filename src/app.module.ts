@@ -23,6 +23,7 @@ import { SecurityModule } from './app/security/security.module';
 import { StorageModule } from './common/storage/storage.module';
 import { ReferralModule } from './app/referral/referral.module';
 import { SettingsModule } from './app/master/settings/settings.module';
+import { PaymentRequestsModule } from './app/payment-requests/payment-requests.module';
 import { AppController } from './app.controller';
 
 /**
@@ -146,6 +147,7 @@ import { AppController } from './app.controller';
 
     // ── Phase 5 ──────────────────────────────────────────────────────────────
     ReferralModule,
+    PaymentRequestsModule,
   ],
   controllers: [AppController],
   providers: [
