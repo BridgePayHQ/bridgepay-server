@@ -125,13 +125,14 @@ export class SafeHavenWebhookService {
 
     // ── Bypass internal fee sweeps from user transaction history & double-debiting ──
     if (data) {
-      const isFeeSweep =
+      const isInternalTransfer =
         data.paymentReference?.startsWith('BPT-SWP-') ||
-        data.narration?.startsWith('BridgePay Fee Sweep:');
+        data.narration?.startsWith('BridgePay Fee Sweep:') ||
+        data.paymentReference?.startsWith('BPT-COM-');
 
-      if (isFeeSweep) {
+      if (isInternalTransfer) {
         this.logger.log(
-          `SafeHaven webhook ignored (Fee Sweep bypass): ref=${data.paymentReference ?? 'N/A'}, narration=${data.narration ?? 'N/A'}`,
+          `SafeHaven webhook ignored (Internal Transfer bypass): ref=${data.paymentReference ?? 'N/A'}, narration=${data.narration ?? 'N/A'}`,
         );
         return;
       }
