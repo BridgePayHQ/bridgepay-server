@@ -41,9 +41,10 @@ export class VerifyEmailDto {
 // ─── Step 3 ───────────────────────────────────────────────────────────────────
 
 export class SubmitIdentityDto {
-  @ApiProperty({ enum: AccountType, description: 'Personal or Business account', example: AccountType.PERSONAL })
+  @ApiPropertyOptional({ enum: AccountType, description: 'Personal or Business account (omit for payment assistants)', example: AccountType.PERSONAL })
+  @IsOptional()
   @IsEnum(AccountType)
-  account_type: AccountType;
+  account_type?: AccountType;
 
   @ApiProperty({ enum: IdentityType, description: 'BVN or NIN' })
   @IsEnum(IdentityType)

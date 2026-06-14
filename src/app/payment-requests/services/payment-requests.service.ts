@@ -53,7 +53,14 @@ import {
   Assistant,
   AssistantDocument,
 } from '../../assistants/schemas/assistant.schema';
+import {
+  AssistantInvite,
+  AssistantInviteDocument,
+  AssistantInviteStatus,
+} from '../../assistants/schemas/assistant-invite.schema';
 import { UserStatus } from '@common/enums/status.enum';
+import { MailService } from '../../modules/mail/mail.service';
+import { AssistantRegistrationService } from '../../assistants/services/assistant-registration.service';
 
 
 // Emitted by SafeHavenWebhookService after a bank transfer credit is confirmed
@@ -82,7 +89,10 @@ export class PaymentRequestsService {
     private readonly transactionModel: Model<TransactionDocument>,
     @InjectModel(Assistant.name)
     private readonly assistantModel: PaginateModel<AssistantDocument>,
+    @InjectModel(AssistantInvite.name)
+    private readonly assistantInviteModel: Model<AssistantInviteDocument>,
     private readonly walletService: WalletService,
+    private readonly mailService: MailService,
     private readonly safeHavenService: SafeHavenService,
     private readonly settingsService: SettingsService,
     private readonly notificationService: NotificationService,
@@ -807,6 +817,137 @@ export class PaymentRequestsService {
       { $set: { status: UserStatus.ACTIVE, is_deactivated: false }, $unset: { deactivated_at: 1 } },
     );
     return { success: true, message: 'Payment assistant activated successfully' };
+  }
+
+  async getAssistantsMetrics() {
+    const [totalAssistants, activeAssistants, inactiveAssistants] =
+      await Promise.all([
+        this.assistantModel.countDocuments(),
+        this.assistantModel.countDocuments({ status: UserStatus.ACTIVE }),
+        this.assistantModel.countDocuments({ status: { $ne: UserStatus.ACTIVE } }),
+      ]);
+
+    return { totalAssistants, activeAssistants, inactiveAssistants };
+  }
+
+  async inviteAssistant(
+    adminId: string,
+    dto: { email: string; firstname: string; lastname: string },
+  ) {
+    const email = dto.email.toLowerCase().trim();
+
+    const existingAssistant = await this.assistantModel.findOne({ email });
+    if (existingAssistant) {
+      throw new NotFoundException(
+        'A payment assistant account with this email already exists.',
+      );
+    }
+
+    // Cancel any existing pending invite for this email before creating a new one
+    await this.assistantInviteModel.deleteMany({ email, status: AssistantInviteStatus.PENDING });
+
+    const token = AssistantRegistrationService.generateToken();
+    await this.assistantInviteModel.create({
+      email,
+      firstname: dto.firstname,
+      lastname: dto.lastname,
+      token,
+      invited_by_id: adminId,
+    });
+
+    const registrationUrl = `https://assistant.bridgepay.com.ng/register?token=${token}`;
+
+    await this.mailService.sendMail({
+      from: this.configService.get<string>('MAIL_FROM', 'noreply@bridgepay.com.ng'),
+      to: email,
+      subject: "You're invited to join BridgePay as a Payment Assistant",
+      html: `
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BridgePay Payment Assistant Invitation</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Rethink+Sans:ital,wght@0,400..800;1,400..800&display=swap" rel="stylesheet">
+  <style>
+    body, table, td, p, a, li, h1, h2, h3, h4, h5, h6, div, span, strong {
+      font-family: 'Rethink Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif !important;
+    }
+  </style>
+</head>
+<body style="margin:0;padding:0;background-color:#f4f4f7;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#f4f4f7;padding:40px 0;">
+    <tr>
+      <td align="center">
+        <table width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background-color:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 4px 12px rgba(0,0,0,0.05);border:1px solid #eef0f3;">
+          <tr>
+            <td style="background-color:#6c63ff;height:6px;font-size:0;line-height:0;">&nbsp;</td>
+          </tr>
+          <tr>
+            <td style="padding:32px 40px 16px 40px;">
+              <table width="100%" cellpadding="0" cellspacing="0">
+                <tr>
+                  <td style="vertical-align:middle;padding-right:8px;">
+                    <img src="https://api.bridgepay.com.ng/public/Bridgepay_logo.png" alt="BridgePay" style="height:24px;width:auto;display:block;" />
+                  </td>
+                  <td style="vertical-align:middle;">
+                    <div style="font-size:22px;font-weight:800;color:#1a1a2e;letter-spacing:-0.5px;line-height:24px;margin-bottom:2px;">BridgePay</div>
+                    <div style="font-size:11px;color:#6c63ff;font-weight:700;text-transform:uppercase;letter-spacing:1px;line-height:1;">Payment Assistant Invitation</div>
+                  </td>
+                </tr>
+              </table>
+              <div style="border-bottom:1px dashed #e5e5ed;margin-top:20px;height:0;line-height:0;font-size:0;">&nbsp;</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:16px 40px 32px 40px;">
+              <h2 style="margin:0 0 16px;color:#1a1a2e;font-size:20px;font-weight:700;">Hi ${dto.firstname},</h2>
+              <p style="margin:0 0 20px;font-size:15px;color:#4f4f66;line-height:1.6;">
+                You have been invited to join BridgePay as a <strong style="color:#1a1a2e;">Payment Assistant</strong>. Click the button below to set up your account — you'll verify your identity with your BVN or NIN and create a secure password.
+              </p>
+              <p style="margin:0 0 12px;font-size:13px;color:#88889d;">
+                This invite link expires in <strong>7 days</strong>.
+              </p>
+              <div style="text-align:center;margin:32px 0;">
+                <a href="${registrationUrl}" target="_blank"
+                   style="display:inline-block;background-color:#6c63ff;color:#ffffff;padding:14px 28px;border-radius:8px;text-decoration:none;font-weight:700;font-size:15px;box-shadow:0 2px 6px rgba(108,99,255,0.25);">
+                  Set Up My Account
+                </a>
+              </div>
+              <div style="background-color:#fffdf6;border:1px solid #ffeeba;border-radius:8px;padding:16px;margin-bottom:24px;">
+                <p style="margin:0;font-size:13px;color:#856404;line-height:1.6;">
+                  🔒&nbsp; If the button doesn't work, copy and paste this link into your browser:<br>
+                  <a href="${registrationUrl}" style="color:#6c63ff;word-break:break-all;">${registrationUrl}</a>
+                </p>
+              </div>
+              <p style="margin:0;font-size:13px;color:#a3a3bb;line-height:1.5;">
+                If you did not expect this invitation, you can safely ignore this email.
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:24px 40px;background-color:#f9f9fb;border-top:1px solid #eef0f3;text-align:center;">
+              <p style="margin:0 0 12px;font-size:12px;color:#88889d;line-height:1.8;">
+                &#x2709;&nbsp; <a href="mailto:support@bridgepay.com.ng" style="color:#6c63ff;text-decoration:none;">support@bridgepay.com.ng</a>&nbsp;&nbsp;
+                &#x1F4DE;&nbsp; <a href="https://wa.me/2349133820885" style="color:#6c63ff;text-decoration:none;">+234 913 382 0885</a>
+              </p>
+              <p style="margin:0;font-size:12px;color:#a3a3bb;">
+                &copy; ${new Date().getFullYear()} BridgePay. All rights reserved.
+              </p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`,
+    });
+
+    this.logger.log(`Assistant invite sent to ${email} by admin ${adminId}`);
+    return { success: true, message: `Invitation sent to ${email}` };
   }
 
   // ── SafeHaven transfer helper ──────────────────────────────────────────────

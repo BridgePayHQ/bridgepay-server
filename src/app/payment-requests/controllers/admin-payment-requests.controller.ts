@@ -26,7 +26,9 @@ import {
   AssignPaymentRequestDto,
   AdminCancelPaymentRequestDto,
   GetAssistantsDto,
+  InviteAssistantDto,
 } from '../dtos/admin-payment-requests.dto';
+import { CurrentUser } from '@common/decorators';
 
 @ApiTags('Admin — Payment Requests')
 @ApiBearerAuth()
@@ -83,6 +85,24 @@ export class AdminPaymentRequestsController {
   }
 
   // ─── Payment Assistants ───────────────────────────────────────────────────
+
+  @Get('assistants/metrics')
+  @ApiOperation({ summary: 'Get payment assistant metrics (total, active, inactive)' })
+  @ResponseMessage('Payment assistant metrics retrieved successfully')
+  async getAssistantsMetrics() {
+    return this.paymentRequestsService.getAssistantsMetrics();
+  }
+
+  @Post('assistants/invite')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Invite a new payment assistant — sends a registration link by email' })
+  @ResponseMessage('Invitation sent successfully')
+  async inviteAssistant(
+    @CurrentUser('id') adminId: string,
+    @Body() dto: InviteAssistantDto,
+  ) {
+    return this.paymentRequestsService.inviteAssistant(adminId, dto);
+  }
 
   @Get('assistants')
   @ApiOperation({ summary: 'List all payment assistants with optional filters' })

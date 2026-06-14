@@ -1,4 +1,4 @@
-import { IsString, IsNotEmpty, IsOptional, IsEnum } from 'class-validator';
+import { IsString, IsNotEmpty, IsOptional, IsEnum, IsEmail } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PaginationDto } from '@common/dtos/pagination.dto';
 import { PaymentRequestStatus } from '../schemas/payment-request.schema';
@@ -33,6 +33,22 @@ export class AdminCancelPaymentRequestDto {
   @IsOptional()
   @IsString()
   reason?: string;
+}
+
+export class InviteAssistantDto {
+  @ApiProperty({ example: 'assistant@example.com' })
+  @IsEmail()
+  email: string;
+
+  @ApiProperty({ example: 'Jane' })
+  @IsString()
+  @IsNotEmpty()
+  firstname: string;
+
+  @ApiProperty({ example: 'Doe' })
+  @IsString()
+  @IsNotEmpty()
+  lastname: string;
 }
 
 export class GetAssistantsDto extends PaginationDto {
