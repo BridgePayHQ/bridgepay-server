@@ -5,7 +5,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { Reflector } from '@nestjs/core';
+import { ModuleRef, Reflector } from '@nestjs/core';
 import { Request } from 'express';
 import { IS_PUBLIC_KEY } from '../../../common/decorators';
 
@@ -13,6 +13,7 @@ import { UserRole } from '../../../common/enums/roles.enum';
 import { UserStatus } from '../../../common/enums/status.enum';
 import { SessionService } from '../../security/services/session.service';
 import { InjectModel } from '@nestjs/mongoose';
+import { getModelToken } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { User, UserDocument } from '../../users/schemas/user.schema';
 import { Admin, AdminDocument } from '../../admin/schemas/admin.schema';
@@ -44,8 +45,12 @@ export class JwtAuthGuard implements CanActivate {
     private sessionService: SessionService,
     @InjectModel(User.name) private userModel: Model<UserDocument>,
     @InjectModel(Admin.name) private adminModel: Model<AdminDocument>,
-    @InjectModel(Assistant.name) private assistantModel: Model<AssistantDocument>,
+    private moduleRef: ModuleRef,
   ) {}
+
+  private get assistantModel(): Model<AssistantDocument> {
+    return this.moduleRef.get(getModelToken(Assistant.name), { strict: false });
+  }
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
