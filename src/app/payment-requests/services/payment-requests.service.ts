@@ -190,8 +190,20 @@ export class PaymentRequestsService {
     if (!pr) throw new NotFoundException('Payment request not found');
 
     if (pr.status !== PaymentRequestStatus.PENDING) {
+      const statusMessages: Partial<Record<PaymentRequestStatus, string>> = {
+        [PaymentRequestStatus.FUNDING_INITIATED]:
+          'This payment request is already awaiting your bank transfer. Please complete the transfer, or cancel this request to fund it a different way.',
+        [PaymentRequestStatus.FUNDED]:
+          'This payment request has already been funded.',
+        [PaymentRequestStatus.PROCESSING]:
+          'This payment request is currently being processed and cannot be modified.',
+        [PaymentRequestStatus.COMPLETED]:
+          'This payment request has already been completed.',
+        [PaymentRequestStatus.CANCELLED]:
+          'This payment request has been cancelled and can no longer be funded.',
+      };
       throw new CustomException(
-        `Cannot fund a request with status: ${pr.status}`,
+        statusMessages[pr.status] ?? 'This payment request cannot be funded in its current state.',
         400,
         ErrorCodes.INVALID_TRANSACTION,
       );
