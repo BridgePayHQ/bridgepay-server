@@ -2,6 +2,7 @@ import { Controller, Get, Patch, Param, Body, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { SettingsService } from '../services/settings.service';
 import { UpdateSettingDto } from '../dtos/update-setting.dto';
+import { UpdatePaymentRequestFeesDto } from '../dtos/update-payment-request-fees.dto';
 import { JwtAuthGuard } from '@app/auth/guards/jwt-auth.guard';
 import { RolesGuard } from '@common/guards/roles.guard';
 import { Roles, ResponseMessage } from '@common/decorators';
@@ -46,6 +47,25 @@ export class SettingsController {
     @Body() updateSettingDto: UpdateSettingDto,
   ) {
     return this.settingsService.updateManualRates(updateSettingDto.value);
+  }
+
+  @Get('payment-request-fees')
+  @ApiOperation({ summary: 'Get payment request fee tiers' })
+  @ResponseMessage('Payment request fees retrieved successfully')
+  async getPaymentRequestFees() {
+    return this.settingsService.getPaymentRequestFees();
+  }
+
+  @Patch('payment-request-fees')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
+  @ApiBearerAuth('JWT')
+  @ApiOperation({ summary: 'Update payment request fee tiers' })
+  @ResponseMessage('Payment request fees updated successfully')
+  async updatePaymentRequestFees(
+    @Body() dto: UpdatePaymentRequestFeesDto,
+  ) {
+    return this.settingsService.updatePaymentRequestFees(dto.value);
   }
 
   @Get(':key')

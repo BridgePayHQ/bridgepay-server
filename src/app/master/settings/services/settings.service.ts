@@ -1,4 +1,11 @@
 import { Injectable, OnModuleInit, Logger, NotFoundException } from '@nestjs/common';
+
+export interface FeeTier {
+  min: number;
+  max: number | null;
+  type: 'flat' | 'percent';
+  fee: number;
+}
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { Setting, SettingDocument } from '../schemas/setting.schema';
@@ -91,6 +98,23 @@ export class SettingsService implements OnModuleInit {
 
   async updateManualRates(value: Record<string, any>): Promise<Setting> {
     return this.updateSetting('manual_rates', value);
+  }
+
+  async getPaymentRequestFees(): Promise<FeeTier[]> {
+    const setting = await this.getSettingByKey('payment_request_fees');
+    return setting.value as FeeTier[];
+  }
+
+  async updatePaymentRequestFees(tiers: FeeTier[]): Promise<Setting> {
+    const updated = await this.settingModel.findOneAndUpdate(
+      { key: 'payment_request_fees' },
+      { $set: { value: tiers } },
+      { new: true, runValidators: true },
+    ).exec();
+    if (!updated) {
+      throw new NotFoundException('Setting with key payment_request_fees not found');
+    }
+    return updated;
   }
 
   async fetchOpenMarketRates(): Promise<Record<string, number>> {

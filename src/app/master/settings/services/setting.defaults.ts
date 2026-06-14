@@ -1,5 +1,15 @@
 export const DEFAULT_SETTINGS = [
   {
+    key: 'payment_request_fees',
+    value: [
+      { min: 1,    max: 99.99,  type: 'flat',    fee: 3   },
+      { min: 100,  max: 299.99, type: 'flat',    fee: 5   },
+      { min: 300,  max: 499.99, type: 'percent', fee: 2   },
+      { min: 500,  max: 999.99, type: 'percent', fee: 1.5 },
+      { min: 1000, max: null,   type: 'percent', fee: 1   },
+    ],
+  },
+  {
     key: 'platform',
     value: {
       platform_name: 'Bridgepay',

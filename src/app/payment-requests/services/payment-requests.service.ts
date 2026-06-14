@@ -26,7 +26,7 @@ import {
 import { TransactionStatus } from '@common/schemas/status.schema';
 import { WalletService } from '../../wallets/services/wallet.service';
 import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
-import { SettingsService } from '../../master/settings/services/settings.service';
+import { SettingsService, FeeTier } from '../../master/settings/services/settings.service';
 import { NotificationService } from '../../notifications/notification.service';
 import { NotificationActivityType } from '../../notifications/schemas/notification.schema';
 import {
@@ -91,10 +91,12 @@ export class PaymentRequestsService {
     const currency = dto.target_currency.toUpperCase();
 
     let fxRate: number;
+    let usdRate: number;
     try {
       const ratesSetting = await this.settingsService.getManualRates();
       const rates = ratesSetting.value as Record<string, number>;
       fxRate = rates[currency];
+      usdRate = rates['USD'];
     } catch {
       throw new CustomException(
         'Exchange rates are temporarily unavailable. Please try again shortly.',
@@ -112,10 +114,18 @@ export class PaymentRequestsService {
     }
 
     const equivalentNgn = Math.round(dto.target_amount * fxRate * 100) / 100;
-    const serviceFeeNgn = this.configService.get<number>(
-      'PAYMENT_REQUEST_SERVICE_FEE_NAIRA',
-      800,
-    );
+
+    let serviceFeeNgn: number;
+    try {
+      const feeTiers = await this.settingsService.getPaymentRequestFees();
+      const usdEquivalent = dto.target_amount * (fxRate / usdRate);
+      const feeInUsd = this.calculateServiceFee(usdEquivalent, feeTiers);
+      serviceFeeNgn = Math.round(feeInUsd * usdRate * 100) / 100;
+    } catch {
+      this.logger.warn('Failed to load fee tiers, falling back to 1% of USD equivalent');
+      const usdEquivalent = dto.target_amount * (fxRate / usdRate);
+      serviceFeeNgn = Math.round(usdEquivalent * 0.01 * usdRate * 100) / 100;
+    }
 
     const encryptedCredentials =
       !dto.is_checkout_session && dto.password
@@ -825,6 +835,19 @@ export class PaymentRequestsService {
   }
 
   // ── Credential encryption ──────────────────────────────────────────────────
+
+  private calculateServiceFee(usdAmount: number, tiers: FeeTier[]): number {
+    const tier = tiers.find(
+      (t) => usdAmount >= t.min && (t.max === null || usdAmount <= t.max),
+    );
+    if (!tier) {
+      this.logger.warn(
+        `No fee tier matched for USD amount ${usdAmount}, falling back to 1%`,
+      );
+      return usdAmount * 0.01;
+    }
+    return tier.type === 'flat' ? tier.fee : (tier.fee / 100) * usdAmount;
+  }
 
   private encryptCredentials(data: {
     username: string;
