@@ -747,7 +747,7 @@ export class PaymentRequestsService {
 
   async getAssistants(query: GetAssistantsDto) {
     // Invited tab: query the assistant_invites collection for pending invites
-    if (query.status === 'INVITED') {
+    if (query.status === UserStatus.INVITED) {
       const filter: FilterQuery<AssistantInviteDocument> = {
         status: AssistantInviteStatus.PENDING,
       };
