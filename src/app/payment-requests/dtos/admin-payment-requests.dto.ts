@@ -2,6 +2,7 @@ import { IsString, IsNotEmpty, IsOptional, IsEnum } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PaginationDto } from '@common/dtos/pagination.dto';
 import { PaymentRequestStatus } from '../schemas/payment-request.schema';
+import { UserStatus } from '@common/enums/status.enum';
 
 export class AdminQueryPaymentRequestsDto extends PaginationDto {
   @ApiPropertyOptional({ description: 'Filter by user ID' })
@@ -32,4 +33,16 @@ export class AdminCancelPaymentRequestDto {
   @IsOptional()
   @IsString()
   reason?: string;
+}
+
+export class GetAssistantsDto extends PaginationDto {
+  @ApiPropertyOptional({ description: 'Search by email, firstname, or lastname' })
+  @IsOptional()
+  @IsString()
+  search?: string;
+
+  @ApiPropertyOptional({ enum: UserStatus, description: 'Filter by status' })
+  @IsOptional()
+  @IsEnum(UserStatus)
+  status?: UserStatus;
 }

@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ConfigService } from '@nestjs/config';
-import { Model } from 'mongoose';
+import { Model, FilterQuery } from 'mongoose';
 import { ulid } from 'ulid';
 import { OnEvent } from '@nestjs/event-emitter';
 import {
@@ -47,7 +47,14 @@ import {
 import {
   AdminQueryPaymentRequestsDto,
   AssignPaymentRequestDto,
+  GetAssistantsDto,
 } from '../dtos/admin-payment-requests.dto';
+import {
+  Assistant,
+  AssistantDocument,
+} from '../../assistants/schemas/assistant.schema';
+import { UserStatus } from '@common/enums/status.enum';
+
 
 // Emitted by SafeHavenWebhookService after a bank transfer credit is confirmed
 export interface WalletCreditedEvent {
@@ -73,6 +80,8 @@ export class PaymentRequestsService {
     private readonly accountModel: Model<AccountDocument>,
     @InjectModel(Transaction.name)
     private readonly transactionModel: Model<TransactionDocument>,
+    @InjectModel(Assistant.name)
+    private readonly assistantModel: PaginateModel<AssistantDocument>,
     private readonly walletService: WalletService,
     private readonly safeHavenService: SafeHavenService,
     private readonly settingsService: SettingsService,
@@ -724,6 +733,82 @@ export class PaymentRequestsService {
     return this.formatResponse(pr);
   }
 
+  // ── Admin: Assistant management ────────────────────────────────────────────
+
+  async getAssistants(query: GetAssistantsDto) {
+    const filter: FilterQuery<AssistantDocument> = {};
+
+    if (query.status) {
+      filter.status = query.status;
+    }
+
+    if (query.search) {
+      const regex = new RegExp(query.search, 'i');
+      filter.$or = [
+        { email: regex },
+        { firstname: regex },
+        { lastname: regex },
+      ];
+    }
+
+    const result = await this.assistantModel.paginate(filter, {
+      page: query.page ?? 1,
+      limit: query.limit ?? 20,
+      select: '-password -login_otp -login_otp_expires_at -login_otp_attempts -security_otp -security_otp_expires_at -security_otp_attempts -transaction_pin',
+      sort: { created_at: -1 },
+    }) as { docs: AssistantDocument[]; totalDocs: number; page: number; limit: number; totalPages: number; hasNextPage: boolean; hasPrevPage: boolean };
+
+    return {
+      assistants: result.docs,
+      meta: {
+        total: result.totalDocs,
+        page: result.page,
+        limit: result.limit,
+        totalPages: result.totalPages,
+        hasNextPage: result.hasNextPage,
+        hasPrevPage: result.hasPrevPage,
+      },
+    };
+  }
+
+  async getAssistantById(assistantId: string) {
+    const assistant = await this.assistantModel
+      .findById(assistantId)
+      .select('-password -login_otp -login_otp_expires_at -login_otp_attempts -security_otp -security_otp_expires_at -security_otp_attempts -transaction_pin');
+    if (!assistant) throw new NotFoundException('Payment assistant not found');
+    return assistant;
+  }
+
+  async suspendAssistant(assistantId: string) {
+    const assistant = await this.assistantModel.findById(assistantId);
+    if (!assistant) throw new NotFoundException('Payment assistant not found');
+    await this.assistantModel.updateOne(
+      { _id: assistantId },
+      { $set: { status: UserStatus.SUSPENDED } },
+    );
+    return { success: true, message: 'Payment assistant suspended successfully' };
+  }
+
+  async deactivateAssistant(assistantId: string) {
+    const assistant = await this.assistantModel.findById(assistantId);
+    if (!assistant) throw new NotFoundException('Payment assistant not found');
+    await this.assistantModel.updateOne(
+      { _id: assistantId },
+      { $set: { status: UserStatus.DEACTIVATED, is_deactivated: true, deactivated_at: new Date() } },
+    );
+    return { success: true, message: 'Payment assistant deactivated successfully' };
+  }
+
+  async activateAssistant(assistantId: string) {
+    const assistant = await this.assistantModel.findById(assistantId);
+    if (!assistant) throw new NotFoundException('Payment assistant not found');
+    await this.assistantModel.updateOne(
+      { _id: assistantId },
+      { $set: { status: UserStatus.ACTIVE, is_deactivated: false }, $unset: { deactivated_at: 1 } },
+    );
+    return { success: true, message: 'Payment assistant activated successfully' };
+  }
+
   // ── SafeHaven transfer helper ──────────────────────────────────────────────
 
   private async executePrTransfer(
@@ -743,7 +828,6 @@ export class PaymentRequestsService {
 
     const prAccount =
       this.configService.get<string>('SAFEHAVEN_PR_ACCOUNT') ||
-      this.configService.get<string>('SAFEHAVEN_ACCOUNT') ||
       this.configService.get<string>('SAFEHAVEN_DEBIT_ACCOUNT');
 
     if (!prAccount) {

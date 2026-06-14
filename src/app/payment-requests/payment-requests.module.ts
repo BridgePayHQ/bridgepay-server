@@ -13,6 +13,7 @@ import {
   Transaction,
   TransactionSchema,
 } from '../transactions/schemas/transaction.schema';
+import { Assistant, AssistantSchema } from '../assistants/schemas/assistant.schema';
 import { WalletsModule } from '../wallets/wallets.module';
 import { SafeHavenModule } from '../../common/http/safehaven/safehaven.module';
 import { SettingsModule } from '../master/settings/settings.module';
@@ -25,6 +26,7 @@ import { AuditModule } from '../audit/audit.module';
       { name: PaymentRequest.name, schema: PaymentRequestSchema },
       { name: Account.name, schema: AccountSchema },
       { name: Transaction.name, schema: TransactionSchema },
+      { name: Assistant.name, schema: AssistantSchema },
     ]),
     WalletsModule,
     SafeHavenModule,

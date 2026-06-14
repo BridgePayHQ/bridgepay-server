@@ -16,6 +16,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { User, UserDocument } from '../../users/schemas/user.schema';
 import { Admin, AdminDocument } from '../../admin/schemas/admin.schema';
+import { Assistant, AssistantDocument } from '../../assistants/schemas/assistant.schema';
 
 interface JwtPayload {
   sub: string;
@@ -43,6 +44,7 @@ export class JwtAuthGuard implements CanActivate {
     private sessionService: SessionService,
     @InjectModel(User.name) private userModel: Model<UserDocument>,
     @InjectModel(Admin.name) private adminModel: Model<AdminDocument>,
+    @InjectModel(Assistant.name) private assistantModel: Model<AssistantDocument>,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -76,13 +78,17 @@ export class JwtAuthGuard implements CanActivate {
       let isDeactivated = false;
       let status: UserStatus | undefined;
 
-      if (payload.roles && !payload.roles.includes(UserRole.USER)) {
-        const admin = await this.adminModel.findById(payload.sub).select('status').lean();
-        status = admin?.status;
-      } else {
+      if (payload.roles?.includes(UserRole.USER)) {
         const user = await this.userModel.findById(payload.sub).select('is_deactivated status').lean();
         isDeactivated = user?.is_deactivated ?? false;
         status = user?.status;
+      } else if (payload.roles?.includes(UserRole.PAYMENT_ASSISTANT)) {
+        const assistant = await this.assistantModel.findById(payload.sub).select('status is_deactivated').lean();
+        isDeactivated = (assistant as { is_deactivated?: boolean } | null)?.is_deactivated ?? false;
+        status = assistant?.status;
+      } else {
+        const admin = await this.adminModel.findById(payload.sub).select('status').lean();
+        status = admin?.status;
       }
       
       if (isDeactivated || status === UserStatus.DEACTIVATED) {

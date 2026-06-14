@@ -129,12 +129,12 @@ export class CommissionService {
       `Commission: Ref ${refereeName} - ${transactionId}`.substring(0, 100);
 
     // 3. Initiate SafeHaven Intra-bank Transfer
-    const debitAccount = this.configService.get<string>(
-      'SAFEHAVEN_DEBIT_ACCOUNT',
-    );
+    const debitAccount =
+      this.configService.get<string>('SAFEHAVEN_REVENUE_ACCOUNT') ||
+      this.configService.get<string>('SAFEHAVEN_DEBIT_ACCOUNT');
     if (!debitAccount) {
       this.logger.error(
-        'SAFEHAVEN_DEBIT_ACCOUNT not configured — payout failed',
+        'SAFEHAVEN_REVENUE_ACCOUNT (or fallback SAFEHAVEN_DEBIT_ACCOUNT) not configured — commission payout failed',
       );
       return;
     }
