@@ -182,7 +182,7 @@ export class RegistrationService {
    */
   async submitIdentity(
     session: RegistrationSessionDocument,
-    accountType: AccountType,
+    accountType: AccountType | undefined,
     identityType: IdentityType,
     identityNumber: string,
     dob: string,

@@ -94,6 +94,13 @@ export class Assistant {
   @Prop({ required: false, nullable: true, default: null })
   safehaven_id?: string;
 
+  /** Virtual account number assigned by SafeHaven at registration. Used for commission payouts. */
+  @Prop({ required: false, nullable: true, default: null })
+  account_number?: string;
+
+  @Prop({ required: false, default: 'Safe Haven MFB' })
+  bank?: string;
+
   @Prop({ required: false, type: String, nullable: true, default: null })
   next_of_kin_id?: string;
 
