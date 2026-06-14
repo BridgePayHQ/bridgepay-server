@@ -746,6 +746,57 @@ export class PaymentRequestsService {
   // ── Admin: Assistant management ────────────────────────────────────────────
 
   async getAssistants(query: GetAssistantsDto) {
+    // Invited tab: query the assistant_invites collection for pending invites
+    if (query.status === 'INVITED') {
+      const filter: FilterQuery<AssistantInviteDocument> = {
+        status: AssistantInviteStatus.PENDING,
+      };
+
+      if (query.search) {
+        const regex = new RegExp(query.search, 'i');
+        filter.$or = [{ email: regex }, { firstname: regex }, { lastname: regex }];
+      }
+
+      const page = query.page ?? 1;
+      const limit = query.limit ?? 20;
+      const skip = (page - 1) * limit;
+
+      const [invites, totalDocs] = await Promise.all([
+        this.assistantInviteModel
+          .find(filter)
+          .sort({ created_at: -1 })
+          .skip(skip)
+          .limit(limit)
+          .lean(),
+        this.assistantInviteModel.countDocuments(filter),
+      ]);
+
+      const totalPages = Math.ceil(totalDocs / limit);
+      return {
+        assistants: invites.map((inv) => ({
+          _id: inv._id,
+          email: inv.email,
+          firstname: inv.firstname,
+          lastname: inv.lastname,
+          status: 'INVITED',
+          expires_at: inv.expires_at,
+          created_at: inv.created_at,
+          _isInvite: true,
+        })),
+        meta: {
+          total: totalDocs,
+          page,
+          limit,
+          totalPages,
+          totalItems: totalDocs,
+          totalDocs,
+          hasNextPage: page < totalPages,
+          hasPrevPage: page > 1,
+        },
+      };
+    }
+
+    // All other tabs: query the assistants collection
     const filter: FilterQuery<AssistantDocument> = {};
 
     if (query.status) {
@@ -775,6 +826,8 @@ export class PaymentRequestsService {
         page: result.page,
         limit: result.limit,
         totalPages: result.totalPages,
+        totalItems: result.totalDocs,
+        totalDocs: result.totalDocs,
         hasNextPage: result.hasNextPage,
         hasPrevPage: result.hasPrevPage,
       },
@@ -820,14 +873,15 @@ export class PaymentRequestsService {
   }
 
   async getAssistantsMetrics() {
-    const [totalAssistants, activeAssistants, inactiveAssistants] =
+    const [totalAssistants, activeAssistants, inactiveAssistants, pendingInvites] =
       await Promise.all([
         this.assistantModel.countDocuments(),
         this.assistantModel.countDocuments({ status: UserStatus.ACTIVE }),
         this.assistantModel.countDocuments({ status: { $ne: UserStatus.ACTIVE } }),
+        this.assistantInviteModel.countDocuments({ status: AssistantInviteStatus.PENDING }),
       ]);
 
-    return { totalAssistants, activeAssistants, inactiveAssistants };
+    return { totalAssistants, activeAssistants, inactiveAssistants, pendingInvites };
   }
 
   async inviteAssistant(
