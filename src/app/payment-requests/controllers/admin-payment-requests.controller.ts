@@ -5,6 +5,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  Patch,
   Post,
   Query,
   UseGuards,
@@ -24,6 +25,7 @@ import {
   AdminQueryPaymentRequestsDto,
   AssignPaymentRequestDto,
   AdminCancelPaymentRequestDto,
+  GetAssistantsDto,
 } from '../dtos/admin-payment-requests.dto';
 
 @ApiTags('Admin — Payment Requests')
@@ -78,5 +80,49 @@ export class AdminPaymentRequestsController {
       id,
       dto.reason ?? 'Cancelled by admin',
     );
+  }
+
+  // ─── Payment Assistants ───────────────────────────────────────────────────
+
+  @Get('assistants')
+  @ApiOperation({ summary: 'List all payment assistants with optional filters' })
+  @ResponseMessage('Payment assistants retrieved successfully')
+  async getAssistants(@Query() query: GetAssistantsDto) {
+    return this.paymentRequestsService.getAssistants(query);
+  }
+
+  @Get('assistants/:id')
+  @ApiOperation({ summary: 'Get a single payment assistant by ID' })
+  @ApiParam({ name: 'id', description: 'Payment assistant ID' })
+  @ResponseMessage('Payment assistant retrieved successfully')
+  async getAssistantById(@Param('id') id: string) {
+    return this.paymentRequestsService.getAssistantById(id);
+  }
+
+  @Patch('assistants/:id/suspend')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Suspend a payment assistant account' })
+  @ApiParam({ name: 'id', description: 'Payment assistant ID' })
+  @ResponseMessage('Payment assistant suspended successfully')
+  async suspendAssistant(@Param('id') id: string) {
+    return this.paymentRequestsService.suspendAssistant(id);
+  }
+
+  @Patch('assistants/:id/deactivate')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Deactivate a payment assistant account' })
+  @ApiParam({ name: 'id', description: 'Payment assistant ID' })
+  @ResponseMessage('Payment assistant deactivated successfully')
+  async deactivateAssistant(@Param('id') id: string) {
+    return this.paymentRequestsService.deactivateAssistant(id);
+  }
+
+  @Patch('assistants/:id/activate')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Activate a restricted payment assistant account' })
+  @ApiParam({ name: 'id', description: 'Payment assistant ID' })
+  @ResponseMessage('Payment assistant activated successfully')
+  async activateAssistant(@Param('id') id: string) {
+    return this.paymentRequestsService.activateAssistant(id);
   }
 }

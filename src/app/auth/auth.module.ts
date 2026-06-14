@@ -7,6 +7,7 @@ import {
 import { Account, AccountSchema } from './schemas/account.schema';
 import { User, UserSchema } from '../users/schemas/user.schema';
 import { Admin, AdminSchema } from '../admin/schemas/admin.schema';
+import { Assistant, AssistantSchema } from '../assistants/schemas/assistant.schema';
 import { Address, AddressSchema } from '@common/schemas/address.schema';
 import { RefreshToken, RefreshTokenSchema } from './schemas/refresh-token.schema';
 import { WalletsModule } from '../wallets/wallets.module';
@@ -32,6 +33,7 @@ import { Global, Module, forwardRef } from '@nestjs/common';
       { name: Account.name, schema: AccountSchema },
       { name: User.name, schema: UserSchema },
       { name: Admin.name, schema: AdminSchema },
+      { name: Assistant.name, schema: AssistantSchema },
       { name: Address.name, schema: AddressSchema },
       { name: RefreshToken.name, schema: RefreshTokenSchema },
     ]),
