@@ -105,9 +105,11 @@ export class PaymentRequestsService {
       );
     }
 
-    if (!fxRate) {
+    if (currency === 'NGN') {
+      fxRate = 1;
+    } else if (!fxRate) {
       throw new CustomException(
-        `Currency ${currency} is not supported. Supported: USD, CAD, EUR, GBP.`,
+        `Currency ${currency} is not supported. Supported: USD, CAD, EUR, GBP, NGN.`,
         400,
         ErrorCodes.INVALID_INPUT,
       );
@@ -188,6 +190,15 @@ export class PaymentRequestsService {
     });
 
     if (!pr) throw new NotFoundException('Payment request not found');
+
+    // Idempotent re-fetch: client is asking for bank details on an already-initiated transfer
+    if (
+      pr.status === PaymentRequestStatus.FUNDING_INITIATED &&
+      pr.funding_method === FundingMethod.BANK_TRANSFER &&
+      dto.funding_method === FundingMethod.BANK_TRANSFER
+    ) {
+      return this.initiateBankTransfer(userId, pr);
+    }
 
     if (pr.status !== PaymentRequestStatus.PENDING) {
       const statusMessages: Partial<Record<PaymentRequestStatus, string>> = {
