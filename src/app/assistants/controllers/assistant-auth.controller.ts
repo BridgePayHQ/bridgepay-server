@@ -6,12 +6,14 @@ import {
   HttpStatus,
   Request as NestRequest,
   Res,
+  UseGuards,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { type Request, type Response } from 'express';
 import { ResponseMessage } from '@common/decorators';
 import { getUserIpAddress } from '@common/utils/request.util';
+import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { AssistantAuthService } from '../services/assistant-auth.service';
 import {
   LoginCheckDto,
@@ -22,7 +24,12 @@ import {
 import {
   ForgotPasswordDto,
   ResetPasswordDto,
+  CreatePinDto,
 } from '../../users/dtos/security.dto';
+
+interface AuthenticatedRequest extends Request {
+  user: { id: string; email: string; roles: string[] };
+}
 
 @ApiTags('Assistant Login')
 @Controller('auth/assistant')
@@ -120,6 +127,20 @@ export class AssistantAuthController {
   @ResponseMessage('Password reset successfully')
   async resetPassword(@Body() dto: ResetPasswordDto) {
     await this.assistantAuthService.resetPassword(dto.email, dto.otp, dto.password);
+    return null;
+  }
+
+  @Post('pin')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Assistant — Set transaction PIN (first-time setup)' })
+  @ResponseMessage('Transaction PIN created successfully')
+  async createPin(
+    @NestRequest() req: AuthenticatedRequest,
+    @Body() dto: CreatePinDto,
+  ) {
+    await this.assistantAuthService.createPin(req.user.id, dto.pin);
     return null;
   }
 }

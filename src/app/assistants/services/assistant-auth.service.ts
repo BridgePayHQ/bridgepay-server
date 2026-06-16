@@ -3,6 +3,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  ConflictException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
@@ -256,6 +257,32 @@ export class AssistantAuthService {
         roles: assistant.roles,
       },
     };
+  }
+
+  /**
+   * Set the transaction PIN for an authenticated assistant.
+   * PIN is hashed with bcrypt before storage.
+   */
+  async createPin(assistantId: string, pin: string): Promise<void> {
+    const assistant = await this.assistantModel
+      .findById(assistantId)
+      .select('+transaction_pin');
+
+    if (!assistant) {
+      throw new NotFoundException('Assistant not found');
+    }
+
+    if (assistant.transaction_pin) {
+      throw new ConflictException('A transaction PIN is already set. Use change PIN to update it.');
+    }
+
+    const hashedPin = await bcrypt.hash(pin, 10);
+    await this.assistantModel.updateOne(
+      { _id: assistantId },
+      { transaction_pin: hashedPin },
+    );
+
+    this.logger.log(`Transaction PIN set for assistant ${assistantId}`);
   }
 
   /**
