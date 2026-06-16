@@ -1,0 +1,125 @@
+import {
+  Body,
+  Controller,
+  Post,
+  HttpCode,
+  HttpStatus,
+  Request as NestRequest,
+  Res,
+} from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { type Request, type Response } from 'express';
+import { ResponseMessage } from '@common/decorators';
+import { getUserIpAddress } from '@common/utils/request.util';
+import { AssistantAuthService } from '../services/assistant-auth.service';
+import {
+  LoginCheckDto,
+  LoginAuthenticateDto,
+  LoginRequestOtpDto,
+  LoginVerifyDto,
+} from '../../auth/dtos/auth.dto';
+import {
+  ForgotPasswordDto,
+  ResetPasswordDto,
+} from '../../users/dtos/security.dto';
+
+@ApiTags('Assistant Login')
+@Controller('auth/assistant')
+export class AssistantAuthController {
+  constructor(private readonly assistantAuthService: AssistantAuthService) {}
+
+  @Post('login/check')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Assistant Login Step 1 — Check Identity',
+    description: 'Check if an assistant account exists for the given email.',
+  })
+  @ResponseMessage('Email Checked for Login')
+  async check(@Body() dto: LoginCheckDto) {
+    return this.assistantAuthService.checkIdentity(dto.identity);
+  }
+
+  @Post('login/authenticate')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Assistant Login Step 2 — Authenticate',
+    description: 'Verify password. Returns whether a PIN is set (determines 2FA method).',
+  })
+  @ResponseMessage('Account authenticated')
+  async authenticate(@Body() dto: LoginAuthenticateDto) {
+    return this.assistantAuthService.authenticate(dto.identity, dto.password);
+  }
+
+  @Post('login/request-otp')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Assistant Login — Request Email OTP',
+    description: 'Sends a 6-digit OTP to the assistant email for 2FA (used when no PIN is set).',
+  })
+  @ResponseMessage('OTP sent to your email')
+  async requestOtp(@Body() dto: LoginRequestOtpDto) {
+    await this.assistantAuthService.requestLoginOtp(dto.identity, dto.password);
+    return null;
+  }
+
+  @Post('login/verify')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Assistant Login Step 3 — Verify 2FA',
+    description:
+      'Submit 4-digit PIN or 6-digit OTP to complete login and receive a JWT + refresh token.',
+  })
+  @ResponseMessage('Login successful')
+  async verifyLogin(
+    @NestRequest() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Body() dto: LoginVerifyDto,
+  ) {
+    const ipAddress = getUserIpAddress(req);
+    const userAgent = req.headers['user-agent'];
+
+    const { refreshToken, ...result } = await this.assistantAuthService.verifyLogin(
+      dto.identity,
+      dto.password,
+      dto.method,
+      dto.code,
+      ipAddress,
+      userAgent,
+    );
+
+    res.cookie('refresh_token', refreshToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      path: '/api/v1/auth',
+      maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
+    });
+
+    return result;
+  }
+
+  @Post('password/forgot')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Assistant — Initiate password reset' })
+  @ResponseMessage('If an account exists, a reset code has been sent to your email')
+  async forgotPassword(@Body() dto: ForgotPasswordDto) {
+    await this.assistantAuthService.initiatePasswordReset(dto.email);
+    return null;
+  }
+
+  @Post('password/reset')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Assistant — Reset password with OTP' })
+  @ResponseMessage('Password reset successfully')
+  async resetPassword(@Body() dto: ResetPasswordDto) {
+    await this.assistantAuthService.resetPassword(dto.email, dto.otp, dto.password);
+    return null;
+  }
+}

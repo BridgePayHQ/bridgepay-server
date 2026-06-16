@@ -13,6 +13,8 @@ import {
 } from '../auth/schemas/registration-session.schema';
 import { AssistantRegistrationService } from './services/assistant-registration.service';
 import { AssistantRegistrationController } from './controllers/assistant-registration.controller';
+import { AssistantAuthService } from './services/assistant-auth.service';
+import { AssistantAuthController } from './controllers/assistant-auth.controller';
 
 @Module({
   imports: [
@@ -24,8 +26,8 @@ import { AssistantRegistrationController } from './controllers/assistant-registr
     SafeHavenModule,
     AuditModule,
   ],
-  controllers: [AssistantRegistrationController],
-  providers: [AssistantRegistrationService],
-  exports: [AssistantRegistrationService],
+  controllers: [AssistantRegistrationController, AssistantAuthController],
+  providers: [AssistantRegistrationService, AssistantAuthService],
+  exports: [AssistantRegistrationService, AssistantAuthService],
 })
 export class AssistantsModule {}
