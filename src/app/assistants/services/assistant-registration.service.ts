@@ -226,7 +226,7 @@ export class AssistantRegistrationService {
     return {
       accessToken,
       refreshToken,
-      assistant: {
+      user: {
         id: assistantId,
         email: assistant.email,
         firstname: assistant.firstname,
