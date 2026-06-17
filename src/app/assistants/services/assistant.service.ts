@@ -31,6 +31,9 @@ import {
   InitiateWithdrawalDto,
   ConfirmWithdrawalDto,
   AddCardDto,
+  SavePayoutAccountDto,
+  CommissionsQueryDto,
+  InitiateCommissionWithdrawalDto,
 } from '../dtos/assistant.dto';
 import {
   AssistantCard,
@@ -492,6 +495,360 @@ export class AssistantService {
     return null;
   }
 
+  // ─── Commissions ──────────────────────────────────────────────────────────
+
+  async getCommissions(assistantId: string, query: CommissionsQueryDto) {
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 20;
+    const skip = (page - 1) * limit;
+
+    const baseFilter: Record<string, unknown> = {
+      user_id: assistantId,
+      type: { $in: [TransactionType.PAYMENT_REQUEST_COMMISSION, TransactionType.COMMISSION_WITHDRAWAL] },
+    };
+    if (query.status) {
+      baseFilter.status = query.status;
+    }
+
+    const [docs, totalDocs, statsAgg, assistant] = await Promise.all([
+      this.transactionModel
+        .find(baseFilter)
+        .sort({ created_at: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      this.transactionModel.countDocuments(baseFilter),
+      this.transactionModel.aggregate([
+        {
+          $match: {
+            user_id: assistantId,
+            status: 'COMPLETED',
+          },
+        },
+        {
+          $group: {
+            _id: null,
+            total_earned_kobo: {
+              $sum: {
+                $cond: [
+                  { $eq: ['$type', TransactionType.PAYMENT_REQUEST_COMMISSION] },
+                  '$amount',
+                  0,
+                ],
+              },
+            },
+            total_withdrawn_kobo: {
+              $sum: {
+                $cond: [
+                  { $eq: ['$type', TransactionType.COMMISSION_WITHDRAWAL] },
+                  '$amount',
+                  0,
+                ],
+              },
+            },
+          },
+        },
+      ]),
+      this.assistantModel.findById(assistantId).lean(),
+    ]);
+
+    type StatsRow = { total_earned_kobo?: number; total_withdrawn_kobo?: number };
+    const row = (statsAgg[0] ?? {}) as StatsRow;
+
+    let balance_kobo = 0;
+    if (assistant?.safehaven_id) {
+      try {
+        const liveAccount = await this.safeHavenService
+          .accounts()
+          .getAccount(assistant.safehaven_id);
+        balance_kobo = Math.round((liveAccount.accountBalance ?? 0) * 100);
+      } catch {
+        this.logger.warn(`Could not fetch live balance for assistant=${assistantId}`);
+      }
+    }
+
+    const totalPages = Math.ceil(totalDocs / limit);
+
+    return {
+      stats: {
+        total_earned_kobo: row.total_earned_kobo ?? 0,
+        total_withdrawn_kobo: row.total_withdrawn_kobo ?? 0,
+        balance_kobo,
+      },
+      payout_account: assistant?.payout_account ?? null,
+      docs,
+      totalDocs,
+      page,
+      limit,
+      totalPages,
+      hasNextPage: page < totalPages,
+      hasPrevPage: page > 1,
+    };
+  }
+
+  // ─── Payout Account ────────────────────────────────────────────────────────
+
+  async getPayoutAccount(assistantId: string) {
+    const assistant = await this.assistantModel
+      .findById(assistantId)
+      .select('payout_account')
+      .lean();
+    if (!assistant) throw new NotFoundException('Assistant not found');
+    return assistant.payout_account ?? null;
+  }
+
+  async savePayoutAccount(assistantId: string, dto: SavePayoutAccountDto) {
+    const assistant = await this.assistantModel.findByIdAndUpdate(
+      assistantId,
+      {
+        $set: {
+          payout_account: {
+            account_number: dto.account_number,
+            account_name: dto.account_name,
+            bank_name: dto.bank_name,
+            bank_code: dto.bank_code,
+          },
+        },
+      },
+      { new: true },
+    );
+    if (!assistant) throw new NotFoundException('Assistant not found');
+    return assistant.payout_account;
+  }
+
+  async deletePayoutAccount(assistantId: string) {
+    await this.assistantModel.findByIdAndUpdate(assistantId, {
+      $set: { payout_account: null },
+    });
+    return null;
+  }
+
+  // ─── Commission Withdrawal ─────────────────────────────────────────────────
+
+  async initiateCommissionWithdrawal(
+    assistantId: string,
+    dto: InitiateCommissionWithdrawalDto,
+    idempotencyKey?: string,
+  ) {
+    const assistant = await this.assistantModel.findById(assistantId);
+    if (!assistant) throw new NotFoundException('Assistant not found');
+
+    if (!assistant.payout_account) {
+      throw new BadRequestException(
+        'No payout account linked. Please add a payout account first.',
+      );
+    }
+
+    if (!assistant.safehaven_id || !assistant.account_number) {
+      throw new BadRequestException(
+        'Your virtual account is not yet provisioned. Please contact support.',
+      );
+    }
+
+    const liveAccount = await this.safeHavenService
+      .accounts()
+      .getAccount(assistant.safehaven_id);
+    const liveBalanceNaira = liveAccount.accountBalance ?? 0;
+
+    if (liveBalanceNaira < dto.amount) {
+      throw new CustomException(
+        'Insufficient balance for this withdrawal.',
+        400,
+        ErrorCodes.INSUFFICIENT_FUNDS,
+      );
+    }
+
+    // Fresh name enquiry to get a valid session_id for the transfer
+    const enquiry = await this.safeHavenService.transfers().nameEnquiry({
+      bankCode: assistant.payout_account.bank_code,
+      accountNumber: assistant.payout_account.account_number,
+    });
+
+    const amountKobo = Math.round(dto.amount * 100);
+    const reference = `ASST-CWD-${ulid()}`;
+    const hashedIdempotencyKey = idempotencyKey
+      ? createHash('sha256').update(idempotencyKey).digest('hex')
+      : undefined;
+
+    let pendingTx: TransactionDocument;
+    try {
+      pendingTx = await this.transactionModel.create({
+        user_id: assistantId,
+        amount: amountKobo,
+        fee: { bridgepay_fee: 0, vat: 0, safehaven_fee: 0, safehaven_vat: 0, safehaven_stamp_duty: 0, total_bridgepay: 0 },
+        currency_code: 'NGN',
+        description: 'Commission Withdrawal',
+        reference,
+        type: TransactionType.COMMISSION_WITHDRAWAL,
+        mode: TransactionMode.DEBIT,
+        status: TransactionStatus.PENDING,
+        idempotency_key: hashedIdempotencyKey,
+        meta: {
+          amount_naira: dto.amount,
+          recipient_account_number: assistant.payout_account.account_number,
+          recipient_name: assistant.payout_account.account_name,
+          bank_code: assistant.payout_account.bank_code,
+          bank_name: assistant.payout_account.bank_name,
+          session_id: enquiry.sessionId,
+          debit_account_number: assistant.account_number,
+        },
+      });
+    } catch (err) {
+      const isMongoDuplicate =
+        typeof err === 'object' && err !== null && 'code' in err &&
+        (err as { code: unknown }).code === 11000;
+
+      if (isMongoDuplicate && hashedIdempotencyKey) {
+        const existing = await this.transactionModel
+          .findOne({ user_id: assistantId, idempotency_key: hashedIdempotencyKey })
+          .select('+idempotency_key');
+        if (existing) return this.formatCommissionWithdrawalSummary(existing, assistant.payout_account);
+      }
+      throw err;
+    }
+
+    this.logger.log(
+      `Commission withdrawal initiated: ref=${reference}, assistant=${assistantId}, amount=₦${dto.amount}`,
+    );
+
+    return this.formatCommissionWithdrawalSummary(pendingTx, assistant.payout_account);
+  }
+
+  async confirmCommissionWithdrawal(
+    assistantId: string,
+    transactionId: string,
+    dto: ConfirmWithdrawalDto,
+  ) {
+    // Atomic PENDING → PROCESSING lock to prevent double-execution
+    const pendingTx = await this.transactionModel.findOneAndUpdate(
+      { _id: transactionId, user_id: assistantId, status: TransactionStatus.PENDING },
+      { $set: { status: TransactionStatus.PROCESSING } },
+      { new: true },
+    );
+
+    if (!pendingTx) {
+      const existing = await this.transactionModel.findOne({
+        _id: transactionId,
+        user_id: assistantId,
+      });
+      if (!existing) throw new NotFoundException('Withdrawal not found');
+      if (existing.status === TransactionStatus.COMPLETED) return existing;
+      if (existing.status === TransactionStatus.PROCESSING) {
+        throw new CustomException(
+          'This withdrawal is being processed. Please wait.',
+          409,
+          ErrorCodes.IDEMPOTENCY_CONFLICT,
+        );
+      }
+      throw new CustomException(
+        `Cannot confirm — status: ${existing.status}`,
+        400,
+        ErrorCodes.INVALID_TRANSACTION,
+      );
+    }
+
+    // Verify PIN — release lock on failure so the user can retry
+    let assistant: AssistantDocument | null;
+    try {
+      assistant = await this.assistantModel.findById(assistantId).select('+transaction_pin');
+      if (!assistant) throw new NotFoundException('Assistant not found');
+
+      if (!assistant.transaction_pin) {
+        throw new CustomException(
+          'Transaction PIN is not set. Please create a PIN first.',
+          400,
+          ErrorCodes.PIN_REQUIRED,
+        );
+      }
+
+      const pinMatch = await bcrypt.compare(dto.pin, assistant.transaction_pin);
+      if (!pinMatch) {
+        throw new AuthException('Incorrect transaction PIN', ErrorCodes.INVALID_CREDENTIALS);
+      }
+    } catch (err) {
+      await this.transactionModel.findByIdAndUpdate(pendingTx._id, {
+        $set: { status: TransactionStatus.PENDING },
+      });
+      throw err;
+    }
+
+    // Fresh name enquiry — session_id from initiate can expire
+    let freshSessionId: string;
+    try {
+      const freshEnquiry = await this.safeHavenService.transfers().nameEnquiry({
+        bankCode: pendingTx.meta.bank_code as string,
+        accountNumber: pendingTx.meta.recipient_account_number as string,
+      });
+      this.safeHavenAuditLog.log({
+        user_id: assistantId,
+        operation_type: SafeHavenOperationType.NAME_ENQUIRY,
+        request_payload: { bankCode: pendingTx.meta.bank_code, accountNumber: pendingTx.meta.recipient_account_number },
+        raw_response: freshEnquiry as unknown as Record<string, unknown>,
+        outcome: 'success',
+        reference: freshEnquiry.sessionId ?? null,
+      });
+      freshSessionId = freshEnquiry.sessionId;
+    } catch (err) {
+      await this.transactionModel.findByIdAndUpdate(pendingTx._id, {
+        $set: { status: TransactionStatus.FAILED, meta: { ...pendingTx.meta, error: String(err) } },
+      });
+      throw new CustomException(
+        'Failed to verify recipient account. Please try again.',
+        400,
+        ErrorCodes.PROVIDER_ERROR,
+      );
+    }
+
+    const transferPayload = {
+      nameEnquiryReference: freshSessionId,
+      debitAccountNumber: pendingTx.meta.debit_account_number as string,
+      beneficiaryAccountNumber: pendingTx.meta.recipient_account_number as string,
+      beneficiaryAccountName: pendingTx.meta.recipient_name as string,
+      beneficiaryBankCode: pendingTx.meta.bank_code as string,
+      amount: pendingTx.meta.amount_naira as number,
+      narration: 'BridgePay Commission Withdrawal',
+      paymentReference: pendingTx.reference,
+      saveBeneficiary: false,
+    };
+
+    try {
+      const safeHavenResponse = await this.safeHavenService.transfers().transfer(transferPayload);
+
+      this.safeHavenAuditLog.log({
+        user_id: assistantId,
+        operation_type: SafeHavenOperationType.TRANSFER,
+        request_payload: transferPayload as unknown as Record<string, unknown>,
+        raw_response: safeHavenResponse as unknown as Record<string, unknown>,
+        outcome: safeHavenResponse.status === 'Failed' ? 'failed' : 'success',
+        reference: pendingTx.reference,
+      });
+
+      if (safeHavenResponse.status === 'Failed') {
+        throw new CustomException(
+          safeHavenResponse.message || 'Transfer rejected by provider',
+          400,
+          ErrorCodes.PROVIDER_ERROR,
+        );
+      }
+
+      pendingTx.status = TransactionStatus.COMPLETED;
+      pendingTx.safehaven_request = transferPayload as unknown as Record<string, unknown>;
+      pendingTx.safehaven_response = safeHavenResponse as unknown as Record<string, unknown>;
+      await pendingTx.save();
+
+      this.logger.log(
+        `Commission withdrawal completed: ref=${pendingTx.reference}, assistant=${assistantId}, amount=₦${pendingTx.meta.amount_naira}`,
+      );
+
+      return pendingTx;
+    } catch (error) {
+      pendingTx.status = TransactionStatus.FAILED;
+      pendingTx.meta = { ...pendingTx.meta, error: error instanceof Error ? error.message : String(error) };
+      await pendingTx.save();
+      throw error;
+    }
+  }
+
   // ─── Private helpers ──────────────────────────────────────────────────────
 
   private formatSummary(tx: TransactionDocument) {
@@ -500,6 +857,19 @@ export class AssistantService {
       amount: tx.amount / 100,
       recipient: tx.meta.recipient_name as string,
       bank: tx.meta.bank_name as string,
+    };
+  }
+
+  private formatCommissionWithdrawalSummary(
+    tx: TransactionDocument,
+    payoutAccount: { account_number: string; account_name: string; bank_name: string; bank_code: string } | null | undefined,
+  ) {
+    return {
+      transaction_id: tx._id.toString(),
+      amount: tx.amount / 100,
+      recipient_name: payoutAccount?.account_name ?? (tx.meta.recipient_name as string),
+      bank_name: payoutAccount?.bank_name ?? (tx.meta.bank_name as string),
+      account_number: payoutAccount?.account_number ?? (tx.meta.recipient_account_number as string),
     };
   }
 }

@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsString,
   IsNotEmpty,
@@ -10,6 +10,7 @@ import {
   Length,
   IsNumberString,
 } from 'class-validator';
+import { PaginationDto } from '@common/dtos/pagination.dto';
 
 export class ResolveAccountDto {
   @ApiProperty({ example: '0123456789' })
@@ -122,4 +123,43 @@ export class UpdateOnlineStatusDto {
   @ApiProperty({ example: true })
   @IsBoolean()
   is_online: boolean;
+}
+
+// ─── Commissions & Payouts ────────────────────────────────────────────────────
+
+export class SavePayoutAccountDto {
+  @ApiProperty({ example: '0123456789' })
+  @IsString()
+  @IsNotEmpty()
+  @Length(10, 10)
+  account_number: string;
+
+  @ApiProperty({ example: 'JOHN DOE' })
+  @IsString()
+  @IsNotEmpty()
+  account_name: string;
+
+  @ApiProperty({ example: 'Providus Bank' })
+  @IsString()
+  @IsNotEmpty()
+  bank_name: string;
+
+  @ApiProperty({ example: '101' })
+  @IsString()
+  @IsNotEmpty()
+  bank_code: string;
+}
+
+export class CommissionsQueryDto extends PaginationDto {
+  @ApiPropertyOptional({ enum: ['PENDING', 'COMPLETED', 'FAILED'] })
+  @IsOptional()
+  @IsString()
+  status?: string;
+}
+
+export class InitiateCommissionWithdrawalDto {
+  @ApiProperty({ example: 5000, description: 'Amount in Naira (min ₦100)' })
+  @IsNumber()
+  @Min(100)
+  amount: number;
 }
