@@ -4,6 +4,7 @@ import {
   Logger,
   NotFoundException,
   ConflictException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
@@ -257,6 +258,33 @@ export class AssistantAuthService {
         roles: assistant.roles,
       },
     };
+  }
+
+  /**
+   * Rotate the refresh token and issue a new access token for an assistant.
+   * Called by POST /auth/assistant/token/refresh via the HttpOnly refresh_token cookie.
+   */
+  async refreshToken(rawToken: string): Promise<{ accessToken: string; newRefreshToken: string }> {
+    const { newRawToken, userId, sessionId } =
+      await this.refreshTokenService.rotateRefreshToken(rawToken);
+
+    const assistant = await this.assistantModel.findById(userId);
+    if (
+      !assistant ||
+      assistant.is_deactivated ||
+      assistant.status === UserStatus.DEACTIVATED
+    ) {
+      throw new UnauthorizedException('Assistant not found or deactivated');
+    }
+
+    const accessToken = this.jwtService.sign({
+      sub: assistant._id.toString(),
+      email: assistant.email,
+      roles: [UserRole.PAYMENT_ASSISTANT],
+      sid: sessionId,
+    });
+
+    return { accessToken, newRefreshToken: newRawToken };
   }
 
   /**
