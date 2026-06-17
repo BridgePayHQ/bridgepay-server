@@ -9,6 +9,8 @@ export enum PaymentRequestStatus {
   FUNDING_INITIATED = 'FUNDING_INITIATED',
   FUNDED = 'FUNDED',
   PROCESSING = 'PROCESSING',
+  AWAITING_CONFIRMATION = 'AWAITING_CONFIRMATION',
+  DISPUTED = 'DISPUTED',
   COMPLETED = 'COMPLETED',
   CANCELLED = 'CANCELLED',
 }
@@ -100,6 +102,25 @@ export class PaymentRequest {
 
   @Prop({ required: false, type: String, maxlength: 1000 })
   cancellation_reason?: string;
+
+  /** Commission amount owed to the assistant (kobo). Calculated when assistant marks complete. */
+  @Prop({ required: false, type: Number, default: null })
+  commission_kobo?: number;
+
+  /** Timestamp when the assistant marked this request as complete. */
+  @Prop({ required: false, type: Date })
+  assistant_completed_at?: Date;
+
+  /** Timestamp when the user confirmed receipt and commission was released. */
+  @Prop({ required: false, type: Date })
+  commission_paid_at?: Date;
+
+  /** Reason provided by the user when disputing the request. */
+  @Prop({ required: false, type: String, maxlength: 1000 })
+  dispute_reason?: string;
+
+  @Prop({ required: false, type: Date })
+  disputed_at?: Date;
 
   @Prop({ required: false, type: Date })
   processed_at?: Date;

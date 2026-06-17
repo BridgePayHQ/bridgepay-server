@@ -117,6 +117,21 @@ export class SettingsService implements OnModuleInit {
     return updated;
   }
 
+  async getAssistantCommissionRate(): Promise<number> {
+    try {
+      const setting = await this.getSettingByKey('assistant_commission_rate');
+      const value = setting.value as { rate?: number };
+      const rate = typeof value?.rate === 'number' ? value.rate : 0.25;
+      return Math.min(1, Math.max(0, rate));
+    } catch {
+      return 0.25;
+    }
+  }
+
+  async updateAssistantCommissionRate(rate: number): Promise<Setting> {
+    return this.updateSetting('assistant_commission_rate', { rate });
+  }
+
   async fetchOpenMarketRates(): Promise<Record<string, number>> {
     try {
       const usdRate = await Convert(1).from('USD').to('NGN');

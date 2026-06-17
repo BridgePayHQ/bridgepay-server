@@ -3,6 +3,7 @@ import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { SettingsService } from '../services/settings.service';
 import { UpdateSettingDto } from '../dtos/update-setting.dto';
 import { UpdatePaymentRequestFeesDto } from '../dtos/update-payment-request-fees.dto';
+import { UpdateAssistantCommissionDto } from '../dtos/update-assistant-commission.dto';
 import { JwtAuthGuard } from '@app/auth/guards/jwt-auth.guard';
 import { RolesGuard } from '@common/guards/roles.guard';
 import { Roles, ResponseMessage } from '@common/decorators';
@@ -66,6 +67,23 @@ export class SettingsController {
     @Body() dto: UpdatePaymentRequestFeesDto,
   ) {
     return this.settingsService.updatePaymentRequestFees(dto.value);
+  }
+
+  @Get('assistant-commission')
+  @ApiOperation({ summary: 'Get assistant commission rate' })
+  @ResponseMessage('Assistant commission rate retrieved successfully')
+  async getAssistantCommissionRate() {
+    return { rate: await this.settingsService.getAssistantCommissionRate() };
+  }
+
+  @Patch('assistant-commission')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
+  @ApiBearerAuth('JWT')
+  @ApiOperation({ summary: 'Update assistant commission rate (0–1 decimal)' })
+  @ResponseMessage('Assistant commission rate updated successfully')
+  async updateAssistantCommissionRate(@Body() dto: UpdateAssistantCommissionDto) {
+    return this.settingsService.updateAssistantCommissionRate(dto.rate);
   }
 
   @Get(':key')

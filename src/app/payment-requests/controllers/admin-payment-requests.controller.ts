@@ -28,6 +28,7 @@ import {
   GetAssistantsDto,
   InviteAssistantDto,
 } from '../dtos/admin-payment-requests.dto';
+import { ResolveDisputeDto } from '../dtos/assistant-payment-requests.dto';
 import { CurrentUser } from '@common/decorators';
 
 @ApiTags('Admin — Payment Requests')
@@ -150,5 +151,17 @@ export class AdminPaymentRequestsController {
       id,
       dto.reason ?? 'Cancelled by admin',
     );
+  }
+
+  @Post(':id/resolve-dispute')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Resolve a disputed payment request — complete (pay commission) or refund' })
+  @ApiParam({ name: 'id', description: 'Payment request ID' })
+  @ResponseMessage('Dispute resolved successfully')
+  async resolveDispute(
+    @Param('id') id: string,
+    @Body() dto: ResolveDisputeDto,
+  ) {
+    return this.paymentRequestsService.adminResolveDispute(id, dto.outcome, dto.note);
   }
 }
