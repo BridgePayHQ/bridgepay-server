@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { SafeHavenModule } from '../../common/http/safehaven/safehaven.module';
 import { AuditModule } from '../audit/audit.module';
+import { SettingsModule } from '../master/settings/settings.module';
 import {
   AssistantInvite,
   AssistantInviteSchema,
@@ -11,10 +12,16 @@ import {
   RegistrationSession,
   RegistrationSessionSchema,
 } from '../auth/schemas/registration-session.schema';
+import {
+  Transaction,
+  TransactionSchema,
+} from '../transactions/schemas/transaction.schema';
 import { AssistantRegistrationService } from './services/assistant-registration.service';
 import { AssistantRegistrationController } from './controllers/assistant-registration.controller';
 import { AssistantAuthService } from './services/assistant-auth.service';
 import { AssistantAuthController } from './controllers/assistant-auth.controller';
+import { AssistantService } from './services/assistant.service';
+import { AssistantController } from './controllers/assistant.controller';
 
 @Module({
   imports: [
@@ -22,12 +29,22 @@ import { AssistantAuthController } from './controllers/assistant-auth.controller
       { name: AssistantInvite.name, schema: AssistantInviteSchema },
       { name: Assistant.name, schema: AssistantSchema },
       { name: RegistrationSession.name, schema: RegistrationSessionSchema },
+      { name: Transaction.name, schema: TransactionSchema },
     ]),
     SafeHavenModule,
     AuditModule,
+    SettingsModule,
   ],
-  controllers: [AssistantRegistrationController, AssistantAuthController],
-  providers: [AssistantRegistrationService, AssistantAuthService],
-  exports: [AssistantRegistrationService, AssistantAuthService],
+  controllers: [
+    AssistantRegistrationController,
+    AssistantAuthController,
+    AssistantController,
+  ],
+  providers: [
+    AssistantRegistrationService,
+    AssistantAuthService,
+    AssistantService,
+  ],
+  exports: [AssistantRegistrationService, AssistantAuthService, AssistantService],
 })
 export class AssistantsModule {}
