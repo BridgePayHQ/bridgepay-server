@@ -3,6 +3,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  BadRequestException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ConfigService } from '@nestjs/config';
@@ -43,6 +44,8 @@ import {
 import {
   CompletePaymentRequestDto,
   RejectPaymentRequestDto,
+  SavePaymentRequestDetailsDto,
+  AssistantHistoryQueryDto,
 } from '../dtos/assistant-payment-requests.dto';
 import {
   AdminQueryPaymentRequestsDto,
@@ -540,6 +543,9 @@ export class PaymentRequestsService {
       );
     }
 
+    // Set assigned_at timestamp now that we know the update succeeded
+    await this.paymentRequestModel.updateOne({ _id: requestId }, { assigned_at: new Date() });
+
     this.logger.log(`PR ${requestId} picked by assistant ${assistantId}`);
     return this.formatResponse(pr);
   }
@@ -582,13 +588,20 @@ export class PaymentRequestsService {
 
     if (!pr) throw new NotFoundException('Payment request not found or not assigned to you');
 
+    // Use card from DTO if provided, otherwise fall back to pre-saved card_used on the PR
+    const cardFirst6 = dto.first_6 ?? pr.card_used?.first_6;
+    const cardLast4 = dto.last_4 ?? pr.card_used?.last_4;
+    if (!cardFirst6 || !cardLast4) {
+      throw new BadRequestException('Card details are required to complete this request. Select a card first.');
+    }
+
     const commissionKobo = Math.round(pr.service_fee_ngn * 100 * commissionRate);
 
     const updated = await this.paymentRequestModel.findOneAndUpdate(
       { _id: requestId, status: PaymentRequestStatus.PROCESSING },
       {
         status: PaymentRequestStatus.AWAITING_CONFIRMATION,
-        card_used: { first_6: dto.first_6, last_4: dto.last_4 },
+        card_used: { ...(pr.card_used ?? {}), first_6: cardFirst6, last_4: cardLast4 },
         commission_kobo: commissionKobo,
         assistant_completed_at: new Date(),
       },
@@ -930,6 +943,172 @@ export class PaymentRequestsService {
     await this.issueRefund(pr, dto.reason);
     this.logger.log(`PR ${requestId} rejected by assistant ${assistantId}: ${dto.reason}`);
     return this.formatResponse(pr);
+  }
+
+  // ── Assistant: Payment history (all assigned PRs + stats) ─────────────────
+
+  async getAssistantHistory(assistantId: string, query: AssistantHistoryQueryDto) {
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 10;
+    const skip = (page - 1) * limit;
+
+    // Build status filter
+    const statusFilter: Record<string, unknown> = {};
+    if (query.tab === 'completed') {
+      statusFilter.status = { $in: [PaymentRequestStatus.AWAITING_CONFIRMATION, PaymentRequestStatus.COMPLETED] };
+    } else if (query.tab === 'processing') {
+      statusFilter.status = PaymentRequestStatus.PROCESSING;
+    } else if (query.tab === 'cancelled') {
+      statusFilter.status = PaymentRequestStatus.CANCELLED;
+    }
+
+    const baseMatch: Record<string, unknown> = { assigned_assistant_id: assistantId };
+    if (query.search) {
+      baseMatch.website_name = { $regex: query.search, $options: 'i' };
+    }
+
+    const listMatch = { ...baseMatch, ...statusFilter };
+
+    const [docs, totalDocs, statsAgg, counts] = await Promise.all([
+      // Paginated list with user info lookup
+      this.paymentRequestModel.aggregate([
+        { $match: listMatch },
+        { $lookup: {
+            from: 'users',
+            let: { uid: '$user_id' },
+            pipeline: [
+              { $match: { $expr: { $eq: ['$_id', { $toObjectId: '$$uid' }] } } },
+              { $project: { email: 1, firstname: 1, lastname: 1, _id: 0 } },
+            ],
+            as: '_user',
+        } },
+        { $addFields: { user_info: { $arrayElemAt: ['$_user', 0] } } },
+        { $unset: '_user' },
+        { $sort: { created_at: -1 } },
+        { $skip: skip },
+        { $limit: limit },
+      ]),
+
+      // Total matching docs count
+      this.paymentRequestModel.countDocuments(listMatch),
+
+      // Stats (always over all assigned PRs, ignoring tab filter)
+      this.paymentRequestModel.aggregate([
+        { $match: { assigned_assistant_id: assistantId } },
+        { $facet: {
+            processed: [
+              { $match: { status: { $in: [PaymentRequestStatus.AWAITING_CONFIRMATION, PaymentRequestStatus.COMPLETED] } } },
+              { $group: { _id: null, total_usd: { $sum: '$target_amount' }, commission_kobo: { $sum: '$commission_kobo' } } },
+            ],
+            timings: [
+              { $match: { status: { $in: [PaymentRequestStatus.AWAITING_CONFIRMATION, PaymentRequestStatus.COMPLETED] }, assigned_at: { $exists: true, $ne: null }, assistant_completed_at: { $exists: true, $ne: null } } },
+              { $project: { hours: { $divide: [{ $subtract: ['$assistant_completed_at', '$assigned_at'] }, 3600000] } } },
+              { $group: { _id: null, avg_hours: { $avg: '$hours' } } },
+            ],
+        } },
+      ]),
+
+      // Status counts
+      Promise.all([
+        this.paymentRequestModel.countDocuments({ assigned_assistant_id: assistantId }),
+        this.paymentRequestModel.countDocuments({ assigned_assistant_id: assistantId, status: { $in: [PaymentRequestStatus.AWAITING_CONFIRMATION, PaymentRequestStatus.COMPLETED] } }),
+        this.paymentRequestModel.countDocuments({ assigned_assistant_id: assistantId, status: PaymentRequestStatus.PROCESSING }),
+        this.paymentRequestModel.countDocuments({ assigned_assistant_id: assistantId, status: PaymentRequestStatus.CANCELLED }),
+        this.paymentRequestModel.countDocuments({ status: PaymentRequestStatus.FUNDED, assigned_assistant_id: { $exists: false } }),
+      ]),
+    ]);
+
+    type StatsProcessed = { total_usd?: number; commission_kobo?: number };
+    type StatsTiming = { avg_hours?: number };
+    type StatsFacet = { processed?: StatsProcessed[]; timings?: StatsTiming[] };
+
+    const facet = (statsAgg[0] ?? {}) as StatsFacet;
+    const processed: StatsProcessed = (facet.processed ?? [])[0] ?? { total_usd: 0, commission_kobo: 0 };
+    const avgHours: number = ((facet.timings ?? [])[0] ?? { avg_hours: 0 }).avg_hours ?? 0;
+    const [countAll, countCompleted, countProcessing, countCancelled, countQueue] = counts as number[];
+
+    const successRate = countCompleted + countCancelled > 0
+      ? Math.round((countCompleted / (countCompleted + countCancelled)) * 100)
+      : 0;
+
+    return {
+      docs,
+      totalDocs,
+      page,
+      limit,
+      totalPages: Math.ceil(totalDocs / limit),
+      hasNextPage: page * limit < totalDocs,
+      hasPrevPage: page > 1,
+      stats: {
+        total_processed_usd: processed.total_usd ?? 0,
+        commission_ngn: (processed.commission_kobo ?? 0) / 100,
+        avg_processing_hours: Math.round(avgHours * 10) / 10,
+        payment_success_rate: successRate,
+      },
+      counts: {
+        all: countAll,
+        completed: countCompleted,
+        processing: countProcessing,
+        cancelled: countCancelled,
+        queue: countQueue,
+      },
+    };
+  }
+
+  // ── Assistant: Get single PR detail ───────────────────────────────────────
+
+  async getAssistantPaymentRequest(assistantId: string, requestId: string) {
+    const pr = await this.paymentRequestModel.findOne({
+      _id: requestId,
+      $or: [
+        { assigned_assistant_id: assistantId },
+        { status: PaymentRequestStatus.FUNDED, assigned_assistant_id: { $exists: false } },
+      ],
+    });
+
+    if (!pr) throw new NotFoundException('Payment request not found');
+    return this.formatResponse(pr);
+  }
+
+  // ── Assistant: Save draft details (card + note) ────────────────────────────
+
+  async saveAssistantDetails(
+    assistantId: string,
+    requestId: string,
+    dto: SavePaymentRequestDetailsDto,
+  ) {
+    const pr = await this.paymentRequestModel.findOne({
+      _id: requestId,
+      assigned_assistant_id: assistantId,
+      status: PaymentRequestStatus.PROCESSING,
+    });
+
+    if (!pr) throw new NotFoundException('Payment request not found or not assigned to you');
+
+    const updates: Record<string, unknown> = {};
+
+    if (dto.assistant_note !== undefined) {
+      updates.assistant_note = dto.assistant_note;
+    }
+
+    if (dto.first_6 && dto.last_4) {
+      updates.card_used = {
+        first_6: dto.first_6,
+        last_4: dto.last_4,
+        card_id: dto.card_id,
+        bank_name: dto.bank_name,
+        cardholder_name: dto.cardholder_name,
+      };
+    }
+
+    const updated = await this.paymentRequestModel.findByIdAndUpdate(
+      requestId,
+      { $set: updates },
+      { new: true },
+    );
+
+    this.logger.log(`PR ${requestId} details saved by assistant ${assistantId}`);
+    return this.formatResponse(updated as PaymentRequestDocument);
   }
 
   // ── Assistant: Get decrypted credentials ──────────────────────────────────

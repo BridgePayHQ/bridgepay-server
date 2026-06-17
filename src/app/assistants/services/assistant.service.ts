@@ -30,7 +30,17 @@ import {
   ResolveAccountDto,
   InitiateWithdrawalDto,
   ConfirmWithdrawalDto,
+  AddCardDto,
 } from '../dtos/assistant.dto';
+import {
+  AssistantCard,
+  AssistantCardDocument,
+} from '../schemas/assistant-card.schema';
+import {
+  PaymentRequest,
+  PaymentRequestDocument,
+  PaymentRequestStatus,
+} from '../../payment-requests/schemas/payment-request.schema';
 
 @Injectable()
 export class AssistantService {
@@ -41,6 +51,10 @@ export class AssistantService {
     private readonly assistantModel: Model<AssistantDocument>,
     @InjectModel(Transaction.name)
     private readonly transactionModel: Model<TransactionDocument>,
+    @InjectModel(PaymentRequest.name)
+    private readonly paymentRequestModel: Model<PaymentRequestDocument>,
+    @InjectModel(AssistantCard.name)
+    private readonly assistantCardModel: Model<AssistantCardDocument>,
     private readonly safeHavenService: SafeHavenService,
     private readonly safeHavenAuditLog: SafeHavenAuditLogService,
     private readonly settingsService: SettingsService,
@@ -49,10 +63,39 @@ export class AssistantService {
   // ─── Dashboard ─────────────────────────────────────────────────────────────
 
   async getDashboard(assistantId: string) {
-    const assistant = await this.assistantModel.findById(assistantId);
+    const [assistant, completedPRs] = await Promise.all([
+      this.assistantModel.findById(assistantId),
+      this.paymentRequestModel
+        .find({
+          assigned_assistant_id: assistantId,
+          status: PaymentRequestStatus.COMPLETED,
+        })
+        .select('target_amount fx_rate_used commission_kobo')
+        .lean(),
+    ]);
+
     if (!assistant) throw new NotFoundException('Assistant not found');
 
-    let nairaBalance = 0;
+    // Compute lifetime stats from completed payment requests
+    let total_processed_usd = 0;
+    let total_processed_ngn = 0;
+    let total_commission_usd = 0;
+
+    for (const pr of completedPRs) {
+      const rate = pr.fx_rate_used || 1500;
+      total_processed_usd += pr.target_amount || 0;
+      total_processed_ngn += (pr.target_amount || 0) * rate;
+      if (pr.commission_kobo) {
+        total_commission_usd += pr.commission_kobo / 100 / rate;
+      }
+    }
+
+    total_processed_usd = parseFloat(total_processed_usd.toFixed(2));
+    total_processed_ngn = parseFloat(total_processed_ngn.toFixed(2));
+    total_commission_usd = parseFloat(total_commission_usd.toFixed(2));
+
+    // Live SafeHaven wallet balance
+    let naira_balance = 0;
 
     if (assistant.safehaven_id) {
       try {
@@ -69,7 +112,7 @@ export class AssistantService {
           reference: assistant.safehaven_id,
         });
 
-        nairaBalance = liveAccount.accountBalance ?? 0;
+        naira_balance = liveAccount.accountBalance ?? 0;
       } catch (err) {
         this.safeHavenAuditLog.log({
           user_id: assistantId,
@@ -85,27 +128,41 @@ export class AssistantService {
       }
     }
 
-    let usdEquivalent = 0;
+    let usd_equivalent = 0;
     try {
       const ratesSetting = await this.settingsService.getManualRates();
       const usdRate = Number(ratesSetting?.value?.USD) || 1500;
-      usdEquivalent = parseFloat((nairaBalance / usdRate).toFixed(2));
+      usd_equivalent = parseFloat((naira_balance / usdRate).toFixed(2));
     } catch {
-      usdEquivalent = parseFloat((nairaBalance / 1500).toFixed(2));
+      usd_equivalent = parseFloat((naira_balance / 1500).toFixed(2));
     }
 
     return {
       firstname: assistant.firstname,
       lastname: assistant.lastname,
-      naira_balance: nairaBalance,
-      usd_equivalent: usdEquivalent,
+      is_online: assistant.is_online ?? false,
+      naira_balance,
+      usd_equivalent,
       account: assistant.account_number
         ? {
             account_number: assistant.account_number,
             bank_name: assistant.bank ?? 'Safe Haven MFB',
           }
         : null,
+      total_processed_usd,
+      total_processed_ngn,
+      total_commission_usd,
     };
+  }
+
+  async toggleOnlineStatus(assistantId: string, is_online: boolean): Promise<{ is_online: boolean }> {
+    const assistant = await this.assistantModel.findByIdAndUpdate(
+      assistantId,
+      { $set: { is_online } },
+      { new: true },
+    );
+    if (!assistant) throw new NotFoundException('Assistant not found');
+    return { is_online: assistant.is_online };
   }
 
   // ─── Transactions ──────────────────────────────────────────────────────────
@@ -392,6 +449,47 @@ export class AssistantService {
 
       throw error;
     }
+  }
+
+  // ─── Cards ────────────────────────────────────────────────────────────────
+
+  async getCards(assistantId: string) {
+    return this.assistantCardModel
+      .find({ assistant_id: assistantId })
+      .sort({ created_at: -1 })
+      .lean();
+  }
+
+  async addCard(assistantId: string, dto: AddCardDto) {
+    const count = await this.assistantCardModel.countDocuments({ assistant_id: assistantId });
+    if (count >= 5) {
+      throw new BadRequestException('You can save a maximum of 5 cards.');
+    }
+
+    const card = await this.assistantCardModel.create({
+      assistant_id: assistantId,
+      first_6: dto.first_6,
+      last_4: dto.last_4,
+      cardholder_name: dto.cardholder_name.toUpperCase(),
+      expiry_month: dto.expiry_month,
+      expiry_year: dto.expiry_year,
+      card_brand: dto.card_brand,
+      card_type: dto.card_type,
+      bank_name: dto.bank_name,
+      nickname: dto.nickname,
+    });
+
+    return card;
+  }
+
+  async removeCard(assistantId: string, cardId: string) {
+    const card = await this.assistantCardModel.findOneAndDelete({
+      _id: cardId,
+      assistant_id: assistantId,
+    });
+
+    if (!card) throw new NotFoundException('Card not found');
+    return null;
   }
 
   // ─── Private helpers ──────────────────────────────────────────────────────

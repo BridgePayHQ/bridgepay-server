@@ -28,6 +28,9 @@ export interface EncryptedCredentials {
 export interface CardUsed {
   first_6: string;
   last_4: string;
+  card_id?: string;
+  bank_name?: string;
+  cardholder_name?: string;
 }
 
 @Schema({
@@ -130,6 +133,14 @@ export class PaymentRequest {
 
   @Prop({ required: false, type: Date })
   cancelled_at?: Date;
+
+  /** When this assistant picked up (assigned themselves to) the request. */
+  @Prop({ required: false, type: Date })
+  assigned_at?: Date;
+
+  /** Assistant's internal note about processing this request (max 200 chars). */
+  @Prop({ required: false, type: String, maxlength: 200 })
+  assistant_note?: string;
 
   /** Managed automatically by Mongoose timestamps option. */
   created_at: Date;
