@@ -10,6 +10,10 @@ export const DEFAULT_SETTINGS = [
     ],
   },
   {
+    key: 'assistant_commission_rate',
+    value: { rate: 0.25 },
+  },
+  {
     key: 'platform',
     value: {
       platform_name: 'Bridgepay',

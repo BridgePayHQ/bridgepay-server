@@ -31,6 +31,7 @@ import {
   FundPaymentRequestDto,
   QueryPaymentRequestsDto,
 } from '../dtos/payment-requests.dto';
+import { DisputePaymentRequestDto } from '../dtos/assistant-payment-requests.dto';
 
 interface AuthenticatedRequest extends Request {
   user: { id: string; email: string; roles: string[] };
@@ -147,5 +148,30 @@ export class UserPaymentRequestsController {
     @Param('id') id: string,
   ) {
     return this.paymentRequestsService.cancel(req.user.id, id);
+  }
+
+  @Post(':id/confirm')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Confirm receipt — releases commission to the assistant' })
+  @ApiParam({ name: 'id', description: 'Payment request ID' })
+  @ResponseMessage('Payment request confirmed successfully')
+  async confirm(
+    @NestRequest() req: AuthenticatedRequest,
+    @Param('id') id: string,
+  ) {
+    return this.paymentRequestsService.confirmCompletion(req.user.id, id);
+  }
+
+  @Post(':id/dispute')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Dispute a completed request — triggers admin review' })
+  @ApiParam({ name: 'id', description: 'Payment request ID' })
+  @ResponseMessage('Dispute submitted successfully')
+  async dispute(
+    @NestRequest() req: AuthenticatedRequest,
+    @Param('id') id: string,
+    @Body() dto: DisputePaymentRequestDto,
+  ) {
+    return this.paymentRequestsService.disputeCompletion(req.user.id, id, dto.reason);
   }
 }

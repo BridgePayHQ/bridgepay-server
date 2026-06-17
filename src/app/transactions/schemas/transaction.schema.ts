@@ -13,6 +13,7 @@ export enum TransactionType {
   REFUND = 'refund',
   COMMISSION_WITHDRAWAL = 'commission-withdrawal',
   REFERRAL_COMMISSION = 'referral-commission',
+  PAYMENT_REQUEST_COMMISSION = 'payment-request-commission',
 }
 
 export enum TransactionMode {

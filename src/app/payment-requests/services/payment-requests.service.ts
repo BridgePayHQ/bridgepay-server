@@ -508,7 +508,7 @@ export class PaymentRequestsService {
     return this.paymentRequestModel.paginate(
       {
         assigned_assistant_id: assistantId,
-        status: PaymentRequestStatus.PROCESSING,
+        status: { $in: [PaymentRequestStatus.PROCESSING, PaymentRequestStatus.AWAITING_CONFIRMATION] },
       },
       {
         page: query.page ?? 1,
@@ -573,34 +573,335 @@ export class PaymentRequestsService {
     requestId: string,
     dto: CompletePaymentRequestDto,
   ) {
-    const pr = await this.paymentRequestModel.findOneAndUpdate(
+    const commissionRate = await this.settingsService.getAssistantCommissionRate();
+    const pr = await this.paymentRequestModel.findOne({
+      _id: requestId,
+      assigned_assistant_id: assistantId,
+      status: PaymentRequestStatus.PROCESSING,
+    });
+
+    if (!pr) throw new NotFoundException('Payment request not found or not assigned to you');
+
+    const commissionKobo = Math.round(pr.service_fee_ngn * 100 * commissionRate);
+
+    const updated = await this.paymentRequestModel.findOneAndUpdate(
+      { _id: requestId, status: PaymentRequestStatus.PROCESSING },
       {
-        _id: requestId,
-        assigned_assistant_id: assistantId,
-        status: PaymentRequestStatus.PROCESSING,
+        status: PaymentRequestStatus.AWAITING_CONFIRMATION,
+        card_used: { first_6: dto.first_6, last_4: dto.last_4 },
+        commission_kobo: commissionKobo,
+        assistant_completed_at: new Date(),
       },
+      { new: true },
+    );
+
+    if (!updated) throw new NotFoundException('Payment request not found or not assigned to you');
+
+    await this.notificationService.enqueueNotification({
+      receiver_id: updated.user_id,
+      activity_type: NotificationActivityType.TRANSFER,
+      title: 'Confirm Your Payment Request',
+      message: `Your payment request for ${updated.website_name} has been processed. Please confirm receipt to release the assistant's commission.`,
+      reference_id: String(updated._id),
+      reference_type: 'payment_request',
+      metadata: {},
+    });
+
+    this.logger.log(
+      `PR ${requestId} moved to AWAITING_CONFIRMATION by assistant ${assistantId}, commission_kobo=${commissionKobo}`,
+    );
+    return this.formatResponse(updated);
+  }
+
+  // ── User: Confirm receipt → release commission ────────────────────────────
+
+  async confirmCompletion(userId: string, requestId: string) {
+    const pr = await this.paymentRequestModel.findOne({
+      _id: requestId,
+      user_id: userId,
+      status: PaymentRequestStatus.AWAITING_CONFIRMATION,
+    });
+
+    if (!pr) throw new NotFoundException('Payment request not found or not awaiting confirmation');
+    if (!pr.assigned_assistant_id) {
+      throw new NotFoundException('No assistant assigned to this payment request');
+    }
+
+    const assistant = await this.assistantModel
+      .findById(pr.assigned_assistant_id)
+      .select('account_number bank safehaven_id firstname lastname');
+
+    if (!assistant?.account_number) {
+      throw new CustomException(
+        'Assistant does not have a virtual account for commission payout.',
+        400,
+        ErrorCodes.ACCOUNT_CREATION_FAILED,
+      );
+    }
+
+    const commissionNgn = (pr.commission_kobo ?? 0) / 100;
+    const reference = `ASST-COM-${ulid()}`;
+
+    const prAccount =
+      this.configService.get<string>('SAFEHAVEN_PR_ACCOUNT') ||
+      this.configService.get<string>('SAFEHAVEN_DEBIT_ACCOUNT');
+
+    if (!prAccount) {
+      throw new CustomException(
+        'Payment request payout account is not configured.',
+        500,
+        ErrorCodes.INTERNAL_SERVER_ERROR,
+      );
+    }
+
+    const bankCode = this.configService.get<string>('SAFEHAVEN_BANK_CODE') ?? '999240';
+
+    const enquiry = await this.safeHavenService.transfers().nameEnquiry({
+      bankCode,
+      accountNumber: assistant.account_number,
+    });
+
+    this.safeHavenAuditLog.log({
+      user_id: pr.assigned_assistant_id,
+      operation_type: SafeHavenOperationType.NAME_ENQUIRY,
+      request_payload: { bankCode, accountNumber: assistant.account_number },
+      raw_response: enquiry as unknown as Record<string, unknown>,
+      outcome: 'success',
+      reference: enquiry.sessionId ?? null,
+    });
+
+    const transferPayload = {
+      nameEnquiryReference: enquiry.sessionId,
+      debitAccountNumber: prAccount,
+      beneficiaryAccountNumber: assistant.account_number,
+      beneficiaryAccountName: enquiry.accountName,
+      beneficiaryBankCode: bankCode,
+      amount: commissionNgn,
+      narration: `BridgePay Commission: ${pr.website_name}`,
+      paymentReference: reference,
+      saveBeneficiary: false,
+    };
+
+    const transferResponse = await this.safeHavenService.transfers().transfer(transferPayload);
+
+    this.safeHavenAuditLog.log({
+      user_id: pr.assigned_assistant_id,
+      operation_type: SafeHavenOperationType.TRANSFER,
+      request_payload: transferPayload as unknown as Record<string, unknown>,
+      raw_response: transferResponse as unknown as Record<string, unknown>,
+      outcome: transferResponse.status === 'Failed' ? 'failed' : 'success',
+      reference,
+    });
+
+    if (transferResponse.status === 'Failed') {
+      throw new CustomException(
+        transferResponse.message || 'Commission payout transfer failed.',
+        400,
+        ErrorCodes.PROVIDER_ERROR,
+      );
+    }
+
+    await this.transactionModel.create({
+      user_id: pr.assigned_assistant_id,
+      amount: pr.commission_kobo ?? 0,
+      fee: {
+        bridgepay_fee: 0,
+        vat: 0,
+        total_bridgepay: 0,
+        safehaven_fee: 0,
+        safehaven_vat: 0,
+        safehaven_stamp_duty: 0,
+      },
+      balance: undefined,
+      currency_code: 'NGN',
+      description: `Commission: ${pr.website_name}`,
+      reference,
+      type: TransactionType.PAYMENT_REQUEST_COMMISSION,
+      mode: TransactionMode.CREDIT,
+      status: TransactionStatus.COMPLETED,
+      meta: {
+        payment_request_id: String(pr._id),
+        website_name: pr.website_name,
+        user_id: userId,
+      },
+    } satisfies Partial<Transaction> as unknown as Transaction);
+
+    const completed = await this.paymentRequestModel.findByIdAndUpdate(
+      pr._id,
       {
         status: PaymentRequestStatus.COMPLETED,
-        card_used: { first_6: dto.first_6, last_4: dto.last_4 },
+        commission_paid_at: new Date(),
         completed_at: new Date(),
       },
       { new: true },
     );
 
-    if (!pr) throw new NotFoundException('Payment request not found or not assigned to you');
+    await this.notificationService.enqueueNotification({
+      receiver_id: pr.assigned_assistant_id,
+      activity_type: NotificationActivityType.CREDIT,
+      title: 'Commission Paid',
+      message: `Your commission of ₦${commissionNgn.toLocaleString()} for ${pr.website_name} has been sent to your account.`,
+      reference_id: reference,
+      reference_type: 'transaction',
+      metadata: {},
+    });
+
+    this.logger.log(
+      `PR ${requestId} confirmed by user ${userId}, commission ₦${commissionNgn} paid to assistant ${pr.assigned_assistant_id}, ref=${reference}`,
+    );
+    return this.formatResponse(completed as PaymentRequestDocument);
+  }
+
+  // ── User: Dispute completion ───────────────────────────────────────────────
+
+  async disputeCompletion(userId: string, requestId: string, reason: string) {
+    const pr = await this.paymentRequestModel.findOneAndUpdate(
+      {
+        _id: requestId,
+        user_id: userId,
+        status: PaymentRequestStatus.AWAITING_CONFIRMATION,
+      },
+      {
+        status: PaymentRequestStatus.DISPUTED,
+        dispute_reason: reason,
+        disputed_at: new Date(),
+      },
+      { new: true },
+    );
+
+    if (!pr) throw new NotFoundException('Payment request not found or not awaiting confirmation');
 
     await this.notificationService.enqueueNotification({
-      receiver_id: pr.user_id,
+      receiver_id: userId,
       activity_type: NotificationActivityType.TRANSFER,
-      title: 'Payment Request Completed',
-      message: `Your payment request for ${pr.website_name} has been completed successfully.`,
+      title: 'Dispute Received',
+      message: `Your dispute for ${pr.website_name} has been received. Our team will review and resolve within 24–48 hours.`,
       reference_id: String(pr._id),
       reference_type: 'payment_request',
       metadata: {},
     });
 
-    this.logger.log(`PR ${requestId} completed by assistant ${assistantId}`);
+    this.logger.log(
+      `PR ${requestId} disputed by user ${userId}: ${reason}`,
+    );
     return this.formatResponse(pr);
+  }
+
+  // ── Admin: Resolve a dispute ───────────────────────────────────────────────
+
+  async adminResolveDispute(
+    requestId: string,
+    outcome: 'complete' | 'refund',
+    note?: string,
+  ) {
+    const pr = await this.paymentRequestModel.findOne({
+      _id: requestId,
+      status: PaymentRequestStatus.DISPUTED,
+    });
+
+    if (!pr) throw new NotFoundException('Disputed payment request not found');
+
+    if (outcome === 'complete') {
+      // Re-use confirmCompletion logic but skip user ownership check
+      const commissionNgn = (pr.commission_kobo ?? 0) / 100;
+      const reference = `ASST-COM-${ulid()}`;
+
+      if (commissionNgn > 0 && pr.assigned_assistant_id) {
+        const assistant = await this.assistantModel
+          .findById(pr.assigned_assistant_id)
+          .select('account_number');
+
+        if (assistant?.account_number) {
+          const prAccount =
+            this.configService.get<string>('SAFEHAVEN_PR_ACCOUNT') ||
+            this.configService.get<string>('SAFEHAVEN_DEBIT_ACCOUNT');
+
+          const bankCode = this.configService.get<string>('SAFEHAVEN_BANK_CODE') ?? '999240';
+
+          if (prAccount) {
+            const enquiry = await this.safeHavenService.transfers().nameEnquiry({
+              bankCode,
+              accountNumber: assistant.account_number,
+            });
+
+            const transferPayload = {
+              nameEnquiryReference: enquiry.sessionId,
+              debitAccountNumber: prAccount,
+              beneficiaryAccountNumber: assistant.account_number,
+              beneficiaryAccountName: enquiry.accountName,
+              beneficiaryBankCode: bankCode,
+              amount: commissionNgn,
+              narration: `BridgePay Commission (Admin Resolved): ${pr.website_name}`,
+              paymentReference: reference,
+              saveBeneficiary: false,
+            };
+
+            const transferResponse = await this.safeHavenService.transfers().transfer(transferPayload);
+
+            if (transferResponse.status !== 'Failed') {
+              await this.transactionModel.create({
+                user_id: pr.assigned_assistant_id,
+                amount: pr.commission_kobo ?? 0,
+                fee: { bridgepay_fee: 0, vat: 0, total_bridgepay: 0, safehaven_fee: 0, safehaven_vat: 0, safehaven_stamp_duty: 0 },
+                balance: undefined,
+                currency_code: 'NGN',
+                description: `Commission (Admin Resolved): ${pr.website_name}`,
+                reference,
+                type: TransactionType.PAYMENT_REQUEST_COMMISSION,
+                mode: TransactionMode.CREDIT,
+                status: TransactionStatus.COMPLETED,
+                meta: { payment_request_id: String(pr._id), website_name: pr.website_name, admin_resolved: true, note },
+              } satisfies Partial<Transaction> as unknown as Transaction);
+
+              await this.notificationService.enqueueNotification({
+                receiver_id: pr.assigned_assistant_id,
+                activity_type: NotificationActivityType.CREDIT,
+                title: 'Commission Paid',
+                message: `Your commission of ₦${commissionNgn.toLocaleString()} for ${pr.website_name} has been paid following dispute resolution.`,
+                reference_id: reference,
+                reference_type: 'transaction',
+                metadata: {},
+              });
+            }
+          }
+        }
+      }
+
+      const updated = await this.paymentRequestModel.findByIdAndUpdate(
+        pr._id,
+        { status: PaymentRequestStatus.COMPLETED, commission_paid_at: new Date(), completed_at: new Date() },
+        { new: true },
+      );
+
+      await this.notificationService.enqueueNotification({
+        receiver_id: pr.user_id,
+        activity_type: NotificationActivityType.TRANSFER,
+        title: 'Dispute Resolved',
+        message: `Your dispute for ${pr.website_name} has been reviewed. The request has been marked as completed.`,
+        reference_id: String(pr._id),
+        reference_type: 'payment_request',
+        metadata: {},
+      });
+
+      this.logger.log(`PR ${requestId} dispute resolved as COMPLETE by admin`);
+      return this.formatResponse(updated as PaymentRequestDocument);
+    }
+
+    // outcome === 'refund'
+    const updated = await this.paymentRequestModel.findByIdAndUpdate(
+      pr._id,
+      {
+        status: PaymentRequestStatus.CANCELLED,
+        cancellation_reason: `Dispute resolved with refund: ${note ?? ''}`.trim(),
+        cancelled_at: new Date(),
+      },
+      { new: true },
+    ) as PaymentRequestDocument;
+
+    await this.issueRefund(updated, `Dispute resolved with refund by admin`);
+
+    this.logger.log(`PR ${requestId} dispute resolved as REFUND by admin`);
+    return this.formatResponse(updated);
   }
 
   // ── Assistant: Reject a request (triggers refund) ─────────────────────────
