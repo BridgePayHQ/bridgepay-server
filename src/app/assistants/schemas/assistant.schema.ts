@@ -25,6 +25,13 @@ export interface SavedPaymentCard {
   alias?: string;
 }
 
+export interface PayoutAccount {
+  account_number: string;
+  account_name: string;
+  bank_name: string;
+  bank_code: string;
+}
+
 @Schema({
   timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' },
   collection: 'assistants',
@@ -217,6 +224,18 @@ export class Assistant {
   /** Whether the assistant is currently accepting payment requests. */
   @Prop({ default: false })
   is_online: boolean;
+
+  @Prop({
+    required: false,
+    default: null,
+    type: {
+      account_number: { type: String },
+      account_name: { type: String },
+      bank_name: { type: String },
+      bank_code: { type: String },
+    },
+  })
+  payout_account?: PayoutAccount | null;
 }
 
 export const AssistantSchema = SchemaFactory.createForClass(Assistant);

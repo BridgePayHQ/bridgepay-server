@@ -24,6 +24,9 @@ import {
   InitiateWithdrawalDto,
   ConfirmWithdrawalDto,
   AddCardDto,
+  SavePayoutAccountDto,
+  CommissionsQueryDto,
+  InitiateCommissionWithdrawalDto,
 } from '../dtos/assistant.dto';
 
 interface AuthenticatedRequest extends Request {
@@ -133,5 +136,73 @@ export class AssistantController {
     @Body() dto: ConfirmWithdrawalDto,
   ) {
     return this.assistantService.confirmWithdrawal(req.user.id, transactionId, dto);
+  }
+
+  // ─── Commissions ───────────────────────────────────────────────────────────
+
+  @Get('commissions')
+  @ApiOperation({ summary: 'Get commission history + stats + payout account' })
+  @ResponseMessage('Commissions fetched')
+  async getCommissions(
+    @NestRequest() req: AuthenticatedRequest,
+    @Query() query: CommissionsQueryDto,
+  ) {
+    return this.assistantService.getCommissions(req.user.id, query);
+  }
+
+  // ─── Payout Account ────────────────────────────────────────────────────────
+
+  @Get('payout-account')
+  @ApiOperation({ summary: 'Get linked payout bank account' })
+  @ResponseMessage('Payout account fetched')
+  async getPayoutAccount(@NestRequest() req: AuthenticatedRequest) {
+    return this.assistantService.getPayoutAccount(req.user.id);
+  }
+
+  @Post('payout-account')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Link a payout bank account' })
+  @ResponseMessage('Payout account saved')
+  async savePayoutAccount(
+    @NestRequest() req: AuthenticatedRequest,
+    @Body() dto: SavePayoutAccountDto,
+  ) {
+    return this.assistantService.savePayoutAccount(req.user.id, dto);
+  }
+
+  @Delete('payout-account')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Remove linked payout account' })
+  @ResponseMessage('Payout account removed')
+  async deletePayoutAccount(@NestRequest() req: AuthenticatedRequest) {
+    return this.assistantService.deletePayoutAccount(req.user.id);
+  }
+
+  // ─── Commission Withdrawal ─────────────────────────────────────────────────
+
+  @Post('commissions/withdraw/initiate')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Initiate a commission withdrawal to linked payout account' })
+  @ResponseMessage('Withdrawal initiated')
+  async initiateCommissionWithdrawal(
+    @NestRequest() req: AuthenticatedRequest,
+    @Body() dto: InitiateCommissionWithdrawalDto,
+    @Headers('x-idempotency-key') idempotencyKey?: string,
+  ) {
+    return this.assistantService.initiateCommissionWithdrawal(req.user.id, dto, idempotencyKey);
+  }
+
+  @Post('commissions/withdraw/confirm/:transactionId')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Confirm commission withdrawal with PIN' })
+  @ResponseMessage('Withdrawal successful')
+  async confirmCommissionWithdrawal(
+    @NestRequest() req: AuthenticatedRequest,
+    @Param('transactionId') transactionId: string,
+    @Body() dto: ConfirmWithdrawalDto,
+  ) {
+    return this.assistantService.confirmCommissionWithdrawal(req.user.id, transactionId, dto);
   }
 }
