@@ -38,19 +38,44 @@ jobs:
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           script: |
             cd /var/www/api
-            
+
             echo "Loading Docker image..."
             docker load -i server-prod.tar
-            rm server-prod.tar
-            
+            rm -f server-prod.tar
+
             echo "Stopping old PM2 instance if it exists..."
             pm2 delete api || true
-            
+
             echo "Killing any zombie process on port 3300..."
             fuser -k 3300/tcp || true
-            
+
             echo "Restarting containers..."
             PM2_NAME=api IMAGE_NAME=bridgepay-server:latest docker compose -p api up -d
+
+  cleanup-production:
+    needs: deploy-production
+    runs-on: ubuntu-latest
+    continue-on-error: true
+
+    steps:
+      - name: Prune old images and build cache on VPS
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          script: |
+            echo "Removing dangling images..."
+            docker image prune -f
+
+            echo "Clearing build cache older than 24h..."
+            docker builder prune --filter until=24h -f
+
+            echo "Removing any leftover tar files..."
+            find /var/www -name "*.tar" -delete
+
+            echo "Done. Current disk usage:"
+            df -h /
 
   deploy-staging:
     if: github.ref == 'refs/heads/staging'
@@ -83,16 +108,41 @@ jobs:
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           script: |
             cd /var/www/staging
-            
+
             echo "Loading Docker image..."
             docker load -i server-staging.tar
-            rm server-staging.tar
-            
+            rm -f server-staging.tar
+
             echo "Stopping old PM2 instance if it exists..."
             pm2 delete staging || true
-            
+
             echo "Killing any zombie process on port 3301..."
             fuser -k 3301/tcp || true
-            
+
             echo "Restarting containers..."
             PM2_NAME=staging IMAGE_NAME=bridgepay-server:staging docker compose -p staging up -d
+
+  cleanup-staging:
+    needs: deploy-staging
+    runs-on: ubuntu-latest
+    continue-on-error: true
+
+    steps:
+      - name: Prune old images and build cache on VPS
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          script: |
+            echo "Removing dangling images..."
+            docker image prune -f
+
+            echo "Clearing build cache older than 24h..."
+            docker builder prune --filter until=24h -f
+
+            echo "Removing any leftover tar files..."
+            find /var/www -name "*.tar" -delete
+
+            echo "Done. Current disk usage:"
+            df -h /
