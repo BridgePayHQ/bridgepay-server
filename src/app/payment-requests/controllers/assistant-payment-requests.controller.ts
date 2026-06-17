@@ -5,6 +5,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  Patch,
   Post,
   Query,
   UseGuards,
@@ -26,6 +27,8 @@ import { QueryPaymentRequestsDto } from '../dtos/payment-requests.dto';
 import {
   CompletePaymentRequestDto,
   RejectPaymentRequestDto,
+  SavePaymentRequestDetailsDto,
+  AssistantHistoryQueryDto,
 } from '../dtos/assistant-payment-requests.dto';
 
 interface AuthenticatedRequest extends Request {
@@ -41,6 +44,16 @@ export class AssistantPaymentRequestsController {
   constructor(
     private readonly paymentRequestsService: PaymentRequestsService,
   ) {}
+
+  @Get('history')
+  @ApiOperation({ summary: 'Get payment request history for this assistant with stats' })
+  @ResponseMessage('History retrieved successfully')
+  async getHistory(
+    @NestRequest() req: AuthenticatedRequest,
+    @Query() query: AssistantHistoryQueryDto,
+  ) {
+    return this.paymentRequestsService.getAssistantHistory(req.user.id, query);
+  }
 
   @Get('queue')
   @ApiOperation({ summary: 'Get all funded requests available to pick up' })
@@ -109,6 +122,30 @@ export class AssistantPaymentRequestsController {
     @Body() dto: RejectPaymentRequestDto,
   ) {
     return this.paymentRequestsService.rejectRequest(req.user.id, id, dto);
+  }
+
+  @Get(':id')
+  @ApiOperation({ summary: 'Get a single payment request detail (must be assigned to me or in funded queue)' })
+  @ApiParam({ name: 'id', description: 'Payment request ID' })
+  @ResponseMessage('Payment request retrieved')
+  async getOne(
+    @NestRequest() req: AuthenticatedRequest,
+    @Param('id') id: string,
+  ) {
+    return this.paymentRequestsService.getAssistantPaymentRequest(req.user.id, id);
+  }
+
+  @Patch(':id/details')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Save assistant note and card selection as draft' })
+  @ApiParam({ name: 'id', description: 'Payment request ID' })
+  @ResponseMessage('Details saved successfully')
+  async saveDetails(
+    @NestRequest() req: AuthenticatedRequest,
+    @Param('id') id: string,
+    @Body() dto: SavePaymentRequestDetailsDto,
+  ) {
+    return this.paymentRequestsService.saveAssistantDetails(req.user.id, id, dto);
   }
 
   @Get(':id/credentials')

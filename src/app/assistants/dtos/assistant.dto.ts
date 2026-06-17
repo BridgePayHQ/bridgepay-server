@@ -4,6 +4,8 @@ import {
   IsNotEmpty,
   IsNumber,
   IsOptional,
+  IsEnum,
+  IsBoolean,
   Min,
   Length,
   IsNumberString,
@@ -65,4 +67,59 @@ export class ConfirmWithdrawalDto {
   @IsNumberString()
   @Length(4, 4)
   pin: string;
+}
+
+export class AddCardDto {
+  @ApiProperty({ example: '411111', description: 'First 6 digits (BIN)' })
+  @IsString()
+  @IsNotEmpty()
+  @Length(6, 6)
+  first_6: string;
+
+  @ApiProperty({ example: '1111', description: 'Last 4 digits' })
+  @IsString()
+  @IsNotEmpty()
+  @Length(4, 4)
+  last_4: string;
+
+  @ApiProperty({ example: 'ALABI ABDULHAFEEZ' })
+  @IsString()
+  @IsNotEmpty()
+  cardholder_name: string;
+
+  @ApiProperty({ example: '01', description: 'Expiry month (01–12)' })
+  @IsString()
+  @IsNotEmpty()
+  @Length(2, 2)
+  expiry_month: string;
+
+  @ApiProperty({ example: '29', description: 'Last 2 digits of expiry year' })
+  @IsString()
+  @IsNotEmpty()
+  @Length(2, 2)
+  expiry_year: string;
+
+  @ApiProperty({ enum: ['visa', 'mastercard', 'amex', 'other'] })
+  @IsEnum(['visa', 'mastercard', 'amex', 'other'])
+  card_brand: string;
+
+  @ApiProperty({ enum: ['bank', 'virtual'] })
+  @IsEnum(['bank', 'virtual'])
+  card_type: string;
+
+  @ApiProperty({ example: 'Access Bank', required: false })
+  @IsOptional()
+  @IsString()
+  bank_name?: string;
+
+  @ApiProperty({ example: 'My USD card', required: false })
+  @IsOptional()
+  @IsString()
+  nickname?: string;
+}
+
+export class UpdateOnlineStatusDto {
+  @ApiProperty({ example: true })
+  @IsBoolean()
+  is_online: boolean;
 }

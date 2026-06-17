@@ -16,6 +16,14 @@ import {
   Transaction,
   TransactionSchema,
 } from '../transactions/schemas/transaction.schema';
+import {
+  PaymentRequest,
+  PaymentRequestSchema,
+} from '../payment-requests/schemas/payment-request.schema';
+import {
+  AssistantCard,
+  AssistantCardSchema,
+} from './schemas/assistant-card.schema';
 import { AssistantRegistrationService } from './services/assistant-registration.service';
 import { AssistantRegistrationController } from './controllers/assistant-registration.controller';
 import { AssistantAuthService } from './services/assistant-auth.service';
@@ -30,6 +38,8 @@ import { AssistantController } from './controllers/assistant.controller';
       { name: Assistant.name, schema: AssistantSchema },
       { name: RegistrationSession.name, schema: RegistrationSessionSchema },
       { name: Transaction.name, schema: TransactionSchema },
+      { name: PaymentRequest.name, schema: PaymentRequestSchema },
+      { name: AssistantCard.name, schema: AssistantCardSchema },
     ]),
     SafeHavenModule,
     AuditModule,

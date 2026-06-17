@@ -1,9 +1,12 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
+  Param,
+  Patch,
   Post,
   Query,
   Request as NestRequest,
@@ -20,6 +23,7 @@ import {
   ResolveAccountDto,
   InitiateWithdrawalDto,
   ConfirmWithdrawalDto,
+  AddCardDto,
 } from '../dtos/assistant.dto';
 
 interface AuthenticatedRequest extends Request {
@@ -34,10 +38,21 @@ export class AssistantController {
   constructor(private readonly assistantService: AssistantService) {}
 
   @Get('dashboard')
-  @ApiOperation({ summary: 'Get assistant dashboard — balance, USD equivalent, account info' })
+  @ApiOperation({ summary: 'Get assistant dashboard — stats, balance, account info' })
   @ResponseMessage('Dashboard data fetched')
   async getDashboard(@NestRequest() req: AuthenticatedRequest) {
     return this.assistantService.getDashboard(req.user.id);
+  }
+
+  @Patch('me/status')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Toggle assistant online/offline status' })
+  @ResponseMessage('Status updated')
+  async updateStatus(
+    @NestRequest() req: AuthenticatedRequest,
+    @Body() body: { is_online: boolean },
+  ) {
+    return this.assistantService.toggleOnlineStatus(req.user.id, body.is_online);
   }
 
   @Get('transactions/recent')
@@ -74,6 +89,37 @@ export class AssistantController {
     @Headers('x-idempotency-key') idempotencyKey?: string,
   ) {
     return this.assistantService.initiateWithdrawal(req.user.id, dto, idempotencyKey);
+  }
+
+  // ─── Cards ─────────────────────────────────────────────────────────────────
+
+  @Get('cards')
+  @ApiOperation({ summary: 'List saved payment cards' })
+  @ResponseMessage('Cards fetched')
+  async getCards(@NestRequest() req: AuthenticatedRequest) {
+    return this.assistantService.getCards(req.user.id);
+  }
+
+  @Post('cards')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Save a new payment card (max 5)' })
+  @ResponseMessage('Card saved')
+  async addCard(
+    @NestRequest() req: AuthenticatedRequest,
+    @Body() dto: AddCardDto,
+  ) {
+    return this.assistantService.addCard(req.user.id, dto);
+  }
+
+  @Delete('cards/:id')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Remove a saved card' })
+  @ResponseMessage('Card removed')
+  async removeCard(
+    @NestRequest() req: AuthenticatedRequest,
+    @Param('id') cardId: string,
+  ) {
+    return this.assistantService.removeCard(req.user.id, cardId);
   }
 
   @Post('transfers/confirm')

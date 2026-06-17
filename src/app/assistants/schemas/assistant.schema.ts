@@ -213,6 +213,10 @@ export class Assistant {
 
   @Prop({ type: Object, required: false, default: null })
   profilePicture?: Record<string, any>;
+
+  /** Whether the assistant is currently accepting payment requests. */
+  @Prop({ default: false })
+  is_online: boolean;
 }
 
 export const AssistantSchema = SchemaFactory.createForClass(Assistant);
