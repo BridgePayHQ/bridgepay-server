@@ -7,6 +7,7 @@ import {
   Request as NestRequest,
   Res,
   UseGuards,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { ApiOperation, ApiTags, ApiBearerAuth } from '@nestjs/swagger';
@@ -128,6 +129,50 @@ export class AssistantAuthController {
   async resetPassword(@Body() dto: ResetPasswordDto) {
     await this.assistantAuthService.resetPassword(dto.email, dto.otp, dto.password);
     return null;
+  }
+
+  @Post('token/refresh')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Rotate Assistant Refresh Token',
+    description: 'Rotate the HttpOnly refresh_token cookie and return a new access token.',
+  })
+  @ResponseMessage('Token refreshed successfully')
+  async refresh(
+    @NestRequest() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const cookies = req.cookies as Record<string, unknown> | undefined;
+    const refreshToken = cookies?.['refresh_token'];
+
+    if (typeof refreshToken !== 'string') {
+      throw new UnauthorizedException('Refresh token is required');
+    }
+
+    try {
+      const { accessToken, newRefreshToken } =
+        await this.assistantAuthService.refreshToken(refreshToken);
+
+      res.cookie('refresh_token', newRefreshToken, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        path: '/api/v1/auth',
+        maxAge: 30 * 24 * 60 * 60 * 1000,
+      });
+
+      return { accessToken };
+    } catch (error) {
+      res.clearCookie('refresh_token', {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        path: '/api/v1/auth',
+      });
+      if (error instanceof UnauthorizedException) throw error;
+      throw new UnauthorizedException('Could not refresh token');
+    }
   }
 
   @Post('pin')
