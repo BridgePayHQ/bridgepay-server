@@ -610,14 +610,23 @@ export class PaymentRequestsService {
 
     if (!updated) throw new NotFoundException('Payment request not found or not assigned to you');
 
+    const totalNgn = updated.equivalent_ngn_amount + updated.service_fee_ngn;
+    const shortRef = String(updated._id).substring(0, 8).toUpperCase();
+
     await this.notificationService.enqueueNotification({
       receiver_id: updated.user_id,
       activity_type: NotificationActivityType.TRANSFER,
-      title: 'Confirm Your Payment Request',
-      message: `Your payment request for ${updated.website_name} has been processed. Please confirm receipt to release the assistant's commission.`,
+      title: 'Action Required: Confirm Your Payment',
+      message: `Your ₦${totalNgn.toLocaleString('en-NG', { minimumFractionDigits: 2 })} payment to ${updated.website_name} has been processed by your assistant. Please confirm receipt within 1 hour or it will be auto-confirmed. Reference: #${shortRef}`,
       reference_id: String(updated._id),
       reference_type: 'payment_request',
-      metadata: {},
+      metadata: {
+        payment_request_id: String(updated._id),
+        website_name: updated.website_name,
+        website_url: updated.website_url,
+        total_ngn: totalNgn,
+        commission_ngn: commissionKobo / 100,
+      },
     });
 
     this.logger.log(
@@ -638,6 +647,51 @@ export class PaymentRequestsService {
     if (!pr) throw new NotFoundException('Payment request not found or not awaiting confirmation');
     if (!pr.assigned_assistant_id) {
       throw new NotFoundException('No assistant assigned to this payment request');
+    }
+
+    const completed = await this.releaseCommission(pr, 'user');
+    this.logger.log(`PR ${requestId} confirmed by user ${userId}`);
+    return this.formatResponse(completed);
+  }
+
+  // ── Cron: Auto-complete after 1-hour window ───────────────────────────────
+
+  async autoCompleteRequest(pr: PaymentRequestDocument): Promise<void> {
+    if (!pr.assigned_assistant_id) {
+      this.logger.warn(`PR ${String(pr._id)} has no assistant — skipping auto-complete`);
+      return;
+    }
+
+    await this.releaseCommission(pr, 'auto');
+
+    const totalNgn = pr.equivalent_ngn_amount + pr.service_fee_ngn;
+    const shortRef = String(pr._id).substring(0, 8).toUpperCase();
+
+    await this.notificationService.enqueueNotification({
+      receiver_id: pr.user_id,
+      activity_type: NotificationActivityType.TRANSFER,
+      title: 'Payment Auto-Confirmed',
+      message: `Your ₦${totalNgn.toLocaleString('en-NG', { minimumFractionDigits: 2 })} payment to ${pr.website_name} was automatically confirmed after 1 hour of inactivity. The assistant's commission has been released. Reference: #${shortRef}`,
+      reference_id: String(pr._id),
+      reference_type: 'payment_request',
+      metadata: { payment_request_id: String(pr._id), auto_completed: true },
+    });
+
+    this.logger.log(`PR ${String(pr._id)} auto-completed by cron after 1-hour timeout`);
+  }
+
+  // ── Private: Commission payout shared by user confirm & auto-complete ────
+
+  private async releaseCommission(
+    pr: PaymentRequestDocument,
+    triggeredBy: 'user' | 'auto',
+  ): Promise<PaymentRequestDocument> {
+    if (!pr.assigned_assistant_id) {
+      throw new CustomException(
+        'No assistant assigned to this payment request.',
+        400,
+        ErrorCodes.INVALID_INPUT,
+      );
     }
 
     const assistant = await this.assistantModel
@@ -735,7 +789,7 @@ export class PaymentRequestsService {
       meta: {
         payment_request_id: String(pr._id),
         website_name: pr.website_name,
-        user_id: userId,
+        triggered_by: triggeredBy,
       },
     } satisfies Partial<Transaction> as unknown as Transaction);
 
@@ -745,6 +799,7 @@ export class PaymentRequestsService {
         status: PaymentRequestStatus.COMPLETED,
         commission_paid_at: new Date(),
         completed_at: new Date(),
+        ...(triggeredBy === 'auto' ? { auto_completed: true } : {}),
       },
       { new: true },
     );
@@ -753,16 +808,17 @@ export class PaymentRequestsService {
       receiver_id: pr.assigned_assistant_id,
       activity_type: NotificationActivityType.CREDIT,
       title: 'Commission Paid',
-      message: `Your commission of ₦${commissionNgn.toLocaleString()} for ${pr.website_name} has been sent to your account.`,
+      message: `Your commission of ₦${commissionNgn.toLocaleString('en-NG', { minimumFractionDigits: 2 })} for ${pr.website_name} has been sent to your account.`,
       reference_id: reference,
       reference_type: 'transaction',
-      metadata: {},
+      metadata: { payment_request_id: String(pr._id), triggered_by: triggeredBy },
     });
 
     this.logger.log(
-      `PR ${requestId} confirmed by user ${userId}, commission ₦${commissionNgn} paid to assistant ${pr.assigned_assistant_id}, ref=${reference}`,
+      `Commission ₦${commissionNgn} paid to assistant ${pr.assigned_assistant_id} for PR ${String(pr._id)}, ref=${reference}, triggered_by=${triggeredBy}`,
     );
-    return this.formatResponse(completed as PaymentRequestDocument);
+
+    return completed as PaymentRequestDocument;
   }
 
   // ── User: Dispute completion ───────────────────────────────────────────────
