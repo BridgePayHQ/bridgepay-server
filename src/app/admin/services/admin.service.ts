@@ -831,7 +831,7 @@ export class AdminService {
     const admin = await this.findAdminByIdentity(identity, true, true);
     if (!admin) {
       throw new AuthException(
-        'Invalid identity or password.',
+        'Invalid email or password.',
         ErrorCodes.INVALID_CREDENTIALS,
       );
     }
@@ -839,7 +839,7 @@ export class AdminService {
     const isMatch = await bcrypt.compare(password, admin.password);
     if (!isMatch) {
       throw new AuthException(
-        'Invalid identity or password.',
+        'Invalid email or password.',
         ErrorCodes.INVALID_CREDENTIALS,
       );
     }
