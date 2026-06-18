@@ -24,7 +24,7 @@ export class TotpService {
 
   verifyToken(secret: string, token: string): boolean {
     try {
-      const result = verifySync({ secret, token });
+      const result = verifySync({ secret, token, epochTolerance: 60 });
       return result.valid;
     } catch {
       return false;
