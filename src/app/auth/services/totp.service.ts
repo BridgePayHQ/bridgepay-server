@@ -16,8 +16,9 @@ export class TotpService {
   async generateQrCode(
     email: string,
     secret: string,
+    issuer?: string,
   ): Promise<{ qrCodeDataUrl: string; manualKey: string }> {
-    const otpAuthUrl = generateURI({ issuer: this.APP_NAME, label: email, secret });
+    const otpAuthUrl = generateURI({ issuer: issuer ?? this.APP_NAME, label: email, secret });
     const qrCodeDataUrl = await QRCode.toDataURL(otpAuthUrl);
     return { qrCodeDataUrl, manualKey: secret };
   }

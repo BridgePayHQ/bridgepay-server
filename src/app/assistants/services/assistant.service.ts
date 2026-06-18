@@ -152,6 +152,7 @@ export class AssistantService {
             bank_name: assistant.bank ?? 'Safe Haven MFB',
           }
         : null,
+      totp_enabled: assistant.totp_enabled,
       total_processed_usd,
       total_processed_ngn,
       total_commission_usd,
