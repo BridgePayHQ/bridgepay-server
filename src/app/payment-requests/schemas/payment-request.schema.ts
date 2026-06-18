@@ -134,6 +134,14 @@ export class PaymentRequest {
   @Prop({ required: false, type: Date })
   cancelled_at?: Date;
 
+  /** Timestamp when the 30-minute reminder was sent to the user. Used to prevent duplicate reminders. */
+  @Prop({ required: false, type: Date })
+  confirmation_reminder_sent_at?: Date;
+
+  /** True when the cron job auto-completed this request after the 1-hour window. */
+  @Prop({ required: false, type: Boolean, default: false })
+  auto_completed?: boolean;
+
   /** When this assistant picked up (assigned themselves to) the request. */
   @Prop({ required: false, type: Date })
   assigned_at?: Date;

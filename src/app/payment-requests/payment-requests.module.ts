@@ -4,6 +4,7 @@ import { UserPaymentRequestsController } from './controllers/payment-requests.co
 import { AssistantPaymentRequestsController } from './controllers/assistant-payment-requests.controller';
 import { AdminPaymentRequestsController } from './controllers/admin-payment-requests.controller';
 import { PaymentRequestsService } from './services/payment-requests.service';
+import { PaymentRequestAutoCloseService } from './services/payment-request-autoclose.service';
 import {
   PaymentRequest,
   PaymentRequestSchema,
@@ -41,7 +42,7 @@ import { AuditModule } from '../audit/audit.module';
     UserPaymentRequestsController,
     AdminPaymentRequestsController,
   ],
-  providers: [PaymentRequestsService],
+  providers: [PaymentRequestsService, PaymentRequestAutoCloseService],
   exports: [PaymentRequestsService],
 })
 export class PaymentRequestsModule {}
