@@ -183,6 +183,18 @@ export class Assistant {
   @Prop({ required: false, nullable: true, default: null, select: false })
   transaction_pin?: string;
 
+  @Prop({ select: false })
+  totp_secret?: string;
+
+  @Prop({ default: false })
+  totp_enabled: boolean;
+
+  @Prop({ select: false, type: [String], default: [] })
+  totp_backup_codes: string[];
+
+  @Prop({ required: false, nullable: true, default: null })
+  totp_verified_at?: Date;
+
   /** List of trusted/successful login IP addresses. */
   @Prop({ type: [String], default: [] })
   ip_addresses: string[];

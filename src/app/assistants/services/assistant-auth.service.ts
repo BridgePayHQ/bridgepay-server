@@ -1,5 +1,6 @@
 import * as bcrypt from 'bcrypt';
 import {
+  BadRequestException,
   Injectable,
   Logger,
   NotFoundException,
@@ -15,8 +16,11 @@ import { UserStatus } from '@common/enums/status.enum';
 import { UserRole } from '@common/enums/roles.enum';
 import { Assistant, AssistantDocument } from '../schemas/assistant.schema';
 import { OtpService } from '../../auth/services/otp.service';
+import { TotpService } from '../../auth/services/totp.service';
 import { SessionService } from '../../security/services/session.service';
 import { RefreshTokenService } from '../../auth/services/refresh-token.service';
+import { NotificationService } from '../../notifications/notification.service';
+import { NotificationActivityType } from '../../notifications/schemas/notification.schema';
 
 @Injectable()
 export class AssistantAuthService {
@@ -27,8 +31,10 @@ export class AssistantAuthService {
     private readonly assistantModel: Model<AssistantDocument>,
     private readonly jwtService: JwtService,
     private readonly otpService: OtpService,
+    private readonly totpService: TotpService,
     private readonly sessionService: SessionService,
     private readonly refreshTokenService: RefreshTokenService,
+    private readonly notificationService: NotificationService,
   ) {}
 
   /**
@@ -67,9 +73,9 @@ export class AssistantAuthService {
   }
 
   /**
-   * Step 2: Verify password, return whether assistant has a PIN set.
+   * Step 2: Verify password. Returns whether assistant has a PIN and/or TOTP enabled.
    */
-  async authenticate(email: string, password: string): Promise<{ hasPin: boolean }> {
+  async authenticate(email: string, password: string): Promise<{ hasPin: boolean; hasTOTP: boolean }> {
     const assistant = await this.assistantModel
       .findOne({ email: email.toLowerCase() })
       .select('+password +transaction_pin');
@@ -102,7 +108,7 @@ export class AssistantAuthService {
       throw new AuthException('Invalid email or password.', ErrorCodes.INVALID_CREDENTIALS);
     }
 
-    return { hasPin: !!assistant.transaction_pin };
+    return { hasPin: !!assistant.transaction_pin, hasTOTP: assistant.totp_enabled };
   }
 
   /**
@@ -135,12 +141,12 @@ export class AssistantAuthService {
   }
 
   /**
-   * Step 3: Verify 4-digit PIN or 6-digit OTP, issue JWT + refresh token.
+   * Step 3: Verify 4-digit PIN, 6-digit OTP, TOTP code, or backup code. Issues JWT + refresh token.
    */
   async verifyLogin(
     email: string,
     password: string,
-    method: 'pin' | 'otp',
+    method: 'pin' | 'otp' | 'totp' | 'backup',
     code: string,
     ipAddress?: string,
     userAgent?: string,
@@ -148,7 +154,7 @@ export class AssistantAuthService {
     const assistant = await this.assistantModel
       .findOne({ email: email.toLowerCase() })
       .select(
-        '+password +transaction_pin +login_otp +login_otp_expires_at +login_otp_attempts',
+        '+password +transaction_pin +login_otp +login_otp_expires_at +login_otp_attempts +totp_secret +totp_backup_codes',
       );
 
     if (!assistant) {
@@ -215,6 +221,36 @@ export class AssistantAuthService {
         { _id: assistant._id },
         { $set: { last_login: new Date() } },
       );
+    } else if (method === 'totp') {
+      if (!assistant.totp_enabled || !assistant.totp_secret) {
+        throw new AuthException('Authenticator app is not configured.', ErrorCodes.VALIDATION_ERROR);
+      }
+
+      const isValid = this.totpService.verifyToken(assistant.totp_secret, code);
+      if (!isValid) {
+        throw new AuthException('Invalid authenticator code.', ErrorCodes.INVALID_CREDENTIALS);
+      }
+
+      await this.assistantModel.updateOne(
+        { _id: assistant._id },
+        { $set: { last_login: new Date() } },
+      );
+    } else if (method === 'backup') {
+      if (!assistant.totp_enabled || !assistant.totp_backup_codes?.length) {
+        throw new AuthException('No backup codes are available.', ErrorCodes.VALIDATION_ERROR);
+      }
+
+      const codeIndex = await this.totpService.findMatchingBackupCode(code, assistant.totp_backup_codes);
+      if (codeIndex === -1) {
+        throw new AuthException('Invalid backup code.', ErrorCodes.INVALID_CREDENTIALS);
+      }
+
+      const newCodes = [...assistant.totp_backup_codes];
+      newCodes.splice(codeIndex, 1);
+      await this.assistantModel.updateOne(
+        { _id: assistant._id },
+        { $set: { last_login: new Date(), totp_backup_codes: newCodes } },
+      );
     }
 
     const sessionId = await this.sessionService.createSession(
@@ -260,9 +296,118 @@ export class AssistantAuthService {
     };
   }
 
+  // ─── TOTP Setup ─────────────────────────────────────────────────────────────
+
+  /**
+   * Initiate TOTP setup: generates a secret, persists it (unverified), and returns
+   * a QR code data URL + manual key for the authenticator app.
+   */
+  async setupTotp(assistantId: string): Promise<{ qrCodeDataUrl: string; manualKey: string }> {
+    const assistant = await this.assistantModel.findById(assistantId);
+    if (!assistant) throw new NotFoundException('Assistant not found');
+
+    const secret = this.totpService.generateSecret();
+    await this.assistantModel.updateOne({ _id: assistantId }, { totp_secret: secret });
+
+    return this.totpService.generateQrCode(assistant.email, secret);
+  }
+
+  /**
+   * Verify the first TOTP code to activate. Returns plaintext backup codes (shown once).
+   */
+  async verifyTotpSetup(assistantId: string, token: string): Promise<{ backupCodes: string[] }> {
+    const assistant = await this.assistantModel.findById(assistantId).select('+totp_secret');
+    if (!assistant?.totp_secret) {
+      throw new BadRequestException('Authenticator app setup has not been initiated.');
+    }
+
+    const isValid = this.totpService.verifyToken(assistant.totp_secret, token);
+    if (!isValid) {
+      throw new AuthException('Invalid authenticator code.', ErrorCodes.INVALID_CREDENTIALS);
+    }
+
+    const backupCodes = this.totpService.generateBackupCodes();
+    const hashedCodes = await this.totpService.hashBackupCodes(backupCodes);
+
+    await this.assistantModel.updateOne(
+      { _id: assistantId },
+      {
+        totp_enabled: true,
+        totp_verified_at: new Date(),
+        totp_backup_codes: hashedCodes,
+      },
+    );
+
+    this.logger.log(`TOTP enabled for assistant ${assistantId}`);
+
+    await this.notificationService.enqueueNotification({
+      receiver_id: assistantId,
+      activity_type: NotificationActivityType.SECURITY,
+      title: 'Authenticator App Enabled',
+      message: 'Two-factor authentication via authenticator app has been enabled on your account.',
+    });
+
+    return { backupCodes };
+  }
+
+  /**
+   * Disable TOTP and clear all related fields. Requires password confirmation.
+   */
+  async disableTotp(assistantId: string, password: string): Promise<void> {
+    const assistant = await this.assistantModel.findById(assistantId).select('+password');
+    if (!assistant) throw new NotFoundException('Assistant not found');
+
+    const passwordMatches = await bcrypt.compare(password, assistant.password);
+    if (!passwordMatches) {
+      throw new AuthException('Incorrect password.', ErrorCodes.INVALID_CREDENTIALS);
+    }
+
+    await this.assistantModel.updateOne(
+      { _id: assistantId },
+      {
+        totp_enabled: false,
+        $unset: { totp_secret: 1, totp_backup_codes: 1, totp_verified_at: 1 },
+      },
+    );
+
+    this.logger.log(`TOTP disabled for assistant ${assistantId}`);
+
+    await this.notificationService.enqueueNotification({
+      receiver_id: assistantId,
+      activity_type: NotificationActivityType.SECURITY,
+      title: 'Authenticator App Disabled',
+      message: 'Two-factor authentication via authenticator app has been disabled. If you did not do this, contact support immediately.',
+    });
+  }
+
+  /**
+   * Regenerate backup codes. Requires a valid TOTP token to confirm identity.
+   */
+  async regenerateBackupCodes(assistantId: string, token: string): Promise<{ backupCodes: string[] }> {
+    const assistant = await this.assistantModel.findById(assistantId).select('+totp_secret');
+    if (!assistant?.totp_secret || !assistant.totp_enabled) {
+      throw new BadRequestException('Authenticator app is not enabled.');
+    }
+
+    const isValid = this.totpService.verifyToken(assistant.totp_secret, token);
+    if (!isValid) {
+      throw new AuthException('Invalid authenticator code.', ErrorCodes.INVALID_CREDENTIALS);
+    }
+
+    const backupCodes = this.totpService.generateBackupCodes();
+    const hashedCodes = await this.totpService.hashBackupCodes(backupCodes);
+
+    await this.assistantModel.updateOne({ _id: assistantId }, { totp_backup_codes: hashedCodes });
+
+    this.logger.log(`Backup codes regenerated for assistant ${assistantId}`);
+
+    return { backupCodes };
+  }
+
+  // ─── Token Refresh ───────────────────────────────────────────────────────────
+
   /**
    * Rotate the refresh token and issue a new access token for an assistant.
-   * Called by POST /auth/assistant/token/refresh via the HttpOnly refresh_token cookie.
    */
   async refreshToken(rawToken: string): Promise<{ accessToken: string; newRefreshToken: string }> {
     const { newRawToken, userId, sessionId } =
@@ -289,7 +434,6 @@ export class AssistantAuthService {
 
   /**
    * Set the transaction PIN for an authenticated assistant.
-   * PIN is hashed with bcrypt before storage.
    */
   async createPin(assistantId: string, pin: string): Promise<void> {
     const assistant = await this.assistantModel
@@ -314,8 +458,7 @@ export class AssistantAuthService {
   }
 
   /**
-   * Initiate password reset — generates OTP and emails it to the assistant.
-   * Silent if email not found (security: don't reveal account existence).
+   * Initiate password reset — generates OTP and emails it.
    */
   async initiatePasswordReset(email: string): Promise<void> {
     const assistant = await this.assistantModel.findOne({ email: email.toLowerCase() });

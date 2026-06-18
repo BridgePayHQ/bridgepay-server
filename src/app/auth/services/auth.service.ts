@@ -1,5 +1,6 @@
 import * as moment from 'moment';
 import {
+  BadRequestException,
   Injectable,
   Logger,
   NotFoundException,
@@ -13,6 +14,7 @@ import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { UserStatus } from '@common/enums/status.enum';
 import { User, UserDocument } from '../../users/schemas/user.schema';
 import { OtpService } from './otp.service';
+import { TotpService } from './totp.service';
 import { NotificationService } from '../../notifications/notification.service';
 import { NotificationActivityType } from '../../notifications/schemas/notification.schema';
 import { SessionService } from '../../security/services/session.service';
@@ -30,6 +32,7 @@ export class AuthService {
     private readonly userModel: Model<UserDocument>,
     private readonly jwtService: JwtService,
     private readonly otpService: OtpService,
+    private readonly totpService: TotpService,
     private readonly notificationService: NotificationService,
     private readonly sessionService: SessionService,
     private readonly refreshTokenService: RefreshTokenService,
@@ -71,9 +74,9 @@ export class AuthService {
   }
 
   /**
-   * Step 2: Authenticate with password (returns whether user has a PIN).
+   * Step 2: Authenticate with password. Returns whether user has a PIN and/or TOTP enabled.
    */
-  async authenticate(identity: string, password: string): Promise<{ hasPin: boolean }> {
+  async authenticate(identity: string, password: string): Promise<{ hasPin: boolean; hasTOTP: boolean }> {
     const user = await this.findUserByIdentity(identity, true);
 
     if (!user) {
@@ -112,8 +115,7 @@ export class AuthService {
       );
     }
 
-    // Success, proceed to 2FA step
-    return { hasPin: !!user.transaction_pin };
+    return { hasPin: !!user.transaction_pin, hasTOTP: user.totp_enabled };
   }
 
   /**
@@ -145,12 +147,12 @@ export class AuthService {
   }
 
   /**
-   * Step 3: Verify PIN or OTP
+   * Step 3: Verify PIN, OTP, TOTP code, or backup code to complete login.
    */
   async verifyLogin(
     identity: string,
     password: string,
-    method: 'pin' | 'otp',
+    method: 'pin' | 'otp' | 'totp' | 'backup',
     code: string,
     ipAddress?: string,
     userAgent?: string,
@@ -193,13 +195,40 @@ export class AuthService {
       if (!user.transaction_pin) {
         throw new AuthException('Transaction PIN is not set up.', ErrorCodes.VALIDATION_ERROR);
       }
-      
+
       const pinMatches = await bcrypt.compare(code, user.transaction_pin);
       if (!pinMatches) {
         throw new AuthException('Incorrect PIN.', ErrorCodes.INVALID_CREDENTIALS);
       }
-      
+
       await this.userModel.updateOne({ _id: user._id }, { $set: { last_login: moment.utc().toDate() } });
+    } else if (method === 'totp') {
+      if (!user.totp_enabled || !user.totp_secret) {
+        throw new AuthException('Authenticator app is not configured.', ErrorCodes.VALIDATION_ERROR);
+      }
+
+      const isValid = this.totpService.verifyToken(user.totp_secret, code);
+      if (!isValid) {
+        throw new AuthException('Invalid authenticator code.', ErrorCodes.INVALID_CREDENTIALS);
+      }
+
+      await this.userModel.updateOne({ _id: user._id }, { $set: { last_login: moment.utc().toDate() } });
+    } else if (method === 'backup') {
+      if (!user.totp_enabled || !user.totp_backup_codes?.length) {
+        throw new AuthException('No backup codes are available.', ErrorCodes.VALIDATION_ERROR);
+      }
+
+      const codeIndex = await this.totpService.findMatchingBackupCode(code, user.totp_backup_codes);
+      if (codeIndex === -1) {
+        throw new AuthException('Invalid backup code.', ErrorCodes.INVALID_CREDENTIALS);
+      }
+
+      const newCodes = [...user.totp_backup_codes];
+      newCodes.splice(codeIndex, 1);
+      await this.userModel.updateOne(
+        { _id: user._id },
+        { $set: { last_login: moment.utc().toDate(), totp_backup_codes: newCodes } },
+      );
     }
 
     // Common successful login actions
@@ -235,7 +264,6 @@ export class AuthService {
       roles: user.roles,
     });
 
-    // Revoke any previous refresh tokens for this session (if reusing an active session)
     await this.refreshTokenService.revokeAllForSession(sessionId);
 
     const refreshToken = await this.refreshTokenService.createRefreshToken(
@@ -254,6 +282,117 @@ export class AuthService {
         roles: user.roles,
       },
     };
+  }
+
+  // ─── TOTP Setup ─────────────────────────────────────────────────────────────
+
+  /**
+   * Initiate TOTP setup: generates a secret, persists it (unverified), and returns
+   * a QR code data URL + manual key for the authenticator app.
+   * Call verifyTotpSetup() with the first code to activate.
+   */
+  async setupTotp(userId: string): Promise<{ qrCodeDataUrl: string; manualKey: string }> {
+    const user = await this.userModel.findById(userId);
+    if (!user) throw new NotFoundException('User not found');
+
+    const secret = this.totpService.generateSecret();
+    await this.userModel.updateOne({ _id: userId }, { totp_secret: secret });
+
+    return this.totpService.generateQrCode(user.email, secret);
+  }
+
+  /**
+   * Verify the first TOTP code from the authenticator app to activate TOTP.
+   * Returns plaintext backup codes (shown once — not stored in plaintext).
+   */
+  async verifyTotpSetup(userId: string, token: string): Promise<{ backupCodes: string[] }> {
+    const user = await this.userModel.findById(userId).select('+totp_secret');
+    if (!user?.totp_secret) {
+      throw new BadRequestException('Authenticator app setup has not been initiated.');
+    }
+
+    const isValid = this.totpService.verifyToken(user.totp_secret, token);
+    if (!isValid) {
+      throw new AuthException('Invalid authenticator code.', ErrorCodes.INVALID_CREDENTIALS);
+    }
+
+    const backupCodes = this.totpService.generateBackupCodes();
+    const hashedCodes = await this.totpService.hashBackupCodes(backupCodes);
+
+    await this.userModel.updateOne(
+      { _id: userId },
+      {
+        totp_enabled: true,
+        totp_verified_at: new Date(),
+        totp_backup_codes: hashedCodes,
+      },
+    );
+
+    this.logger.log(`TOTP enabled for user ${userId}`);
+
+    await this.notificationService.enqueueNotification({
+      receiver_id: userId,
+      activity_type: NotificationActivityType.SECURITY,
+      title: 'Authenticator App Enabled',
+      message: 'Two-factor authentication via authenticator app has been enabled on your account.',
+    });
+
+    return { backupCodes };
+  }
+
+  /**
+   * Disable TOTP and clear all related fields. Requires password confirmation.
+   */
+  async disableTotp(userId: string, password: string): Promise<void> {
+    const user = await this.userModel.findById(userId).select('+password');
+    if (!user) throw new NotFoundException('User not found');
+
+    const passwordMatches = await bcrypt.compare(password, user.password);
+    if (!passwordMatches) {
+      throw new AuthException('Incorrect password.', ErrorCodes.INVALID_CREDENTIALS);
+    }
+
+    await this.userModel.updateOne(
+      { _id: userId },
+      {
+        totp_enabled: false,
+        $unset: { totp_secret: 1, totp_backup_codes: 1, totp_verified_at: 1 },
+      },
+    );
+
+    this.logger.log(`TOTP disabled for user ${userId}`);
+
+    await this.notificationService.enqueueNotification({
+      receiver_id: userId,
+      activity_type: NotificationActivityType.SECURITY,
+      title: 'Authenticator App Disabled',
+      message: 'Two-factor authentication via authenticator app has been disabled. If you did not do this, contact support immediately.',
+    });
+  }
+
+  /**
+   * Regenerate backup codes. Requires a valid TOTP token to confirm identity.
+   * Returns the new plaintext codes (shown once).
+   */
+  async regenerateBackupCodes(userId: string, token: string): Promise<{ backupCodes: string[] }> {
+    const user = await this.userModel.findById(userId).select('+totp_secret');
+    if (!user?.totp_secret || !user.totp_enabled) {
+      throw new BadRequestException('Authenticator app is not enabled.');
+    }
+
+    const isValid = this.totpService.verifyToken(user.totp_secret, token);
+    if (!isValid) {
+      throw new AuthException('Invalid authenticator code.', ErrorCodes.INVALID_CREDENTIALS);
+    }
+
+    const backupCodes = this.totpService.generateBackupCodes();
+    const hashedCodes = await this.totpService.hashBackupCodes(backupCodes);
+
+    await this.userModel.updateOne({ _id: userId }, { totp_backup_codes: hashedCodes });
+
+    this.logger.log(`Backup codes regenerated for user ${userId}`);
+
+    return { backupCodes };
   }
 
   /** @deprecated Use authenticate + verifyLogin instead */
@@ -309,6 +448,7 @@ export class AuthService {
 
   /**
    * Internal helper to find user by email or phone.
+   * includeOtp also pulls in TOTP fields needed by verifyLogin.
    */
   private async findUserByIdentity(
     identity: string,
@@ -321,9 +461,7 @@ export class AuthService {
     if (isEmail) {
       query = { email: identity.toLowerCase() };
     } else {
-      // Basic normalization: remove non-digits
       const normalizedPhone = identity.replace(/\D/g, '');
-      // Match if the phone_number field contains the identity (allowing for leading zero differences)
       query = {
         $or: [
           { 'phone.phone_number': normalizedPhone },
@@ -337,7 +475,15 @@ export class AuthService {
 
     const selections: string[] = [];
     if (includePassword) selections.push('+password', '+transaction_pin');
-    if (includeOtp) selections.push('+login_otp', '+login_otp_expires_at', '+login_otp_attempts');
+    if (includeOtp) {
+      selections.push(
+        '+login_otp',
+        '+login_otp_expires_at',
+        '+login_otp_attempts',
+        '+totp_secret',
+        '+totp_backup_codes',
+      );
+    }
 
     if (selections.length > 0) {
       dbQuery.select(selections.join(' '));
@@ -355,7 +501,6 @@ export class AuthService {
     });
 
     if (!user) {
-      // For security, don't reveal if user doesn't exist
       this.logger.warn(
         `Password reset attempted for non-existent email: ${email}`,
       );
@@ -373,7 +518,6 @@ export class AuthService {
       },
     );
 
-    // Send password reset OTP
     await this.otpService.sendEmailVerification(user.email, otp);
     this.logger.log(`Password reset OTP sent to ${user.email}`);
   }

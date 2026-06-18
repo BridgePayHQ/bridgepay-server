@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Post,
   HttpCode,
   HttpStatus,
@@ -27,6 +28,11 @@ import {
   ResetPasswordDto,
   CreatePinDto,
 } from '../../users/dtos/security.dto';
+import {
+  VerifyTotpSetupDto,
+  DisableTotpDto,
+  RegenerateBackupCodesDto,
+} from '../../auth/dtos/totp.dto';
 
 interface AuthenticatedRequest extends Request {
   user: { id: string; email: string; roles: string[] };
@@ -187,5 +193,73 @@ export class AssistantAuthController {
   ) {
     await this.assistantAuthService.createPin(req.user.id, dto.pin);
     return null;
+  }
+
+  // ─── TOTP / Authenticator App ─────────────────────────────────────────────
+
+  @Post('totp/setup')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Assistant — Initiate authenticator app setup',
+    description: 'Returns a QR code data URL and manual key. Scan with any TOTP app, then call verify-setup.',
+  })
+  @ResponseMessage('Authenticator app setup initiated')
+  async setupTotp(@NestRequest() req: AuthenticatedRequest) {
+    return this.assistantAuthService.setupTotp(req.user.id);
+  }
+
+  @Post('totp/verify-setup')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Assistant — Verify first TOTP code to activate authenticator app',
+    description: 'Confirms setup and returns 10 one-time backup codes (shown once — save them).',
+  })
+  @ResponseMessage('Authenticator app enabled')
+  async verifyTotpSetup(
+    @NestRequest() req: AuthenticatedRequest,
+    @Body() dto: VerifyTotpSetupDto,
+  ) {
+    return this.assistantAuthService.verifyTotpSetup(req.user.id, dto.token);
+  }
+
+  @Delete('totp/disable')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Assistant — Disable authenticator app',
+    description: 'Requires current password. Clears TOTP secret and all backup codes.',
+  })
+  @ResponseMessage('Authenticator app disabled')
+  async disableTotp(
+    @NestRequest() req: AuthenticatedRequest,
+    @Body() dto: DisableTotpDto,
+  ) {
+    await this.assistantAuthService.disableTotp(req.user.id, dto.password);
+    return null;
+  }
+
+  @Post('totp/backup-codes/regenerate')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Assistant — Regenerate backup codes',
+    description: 'Requires a valid TOTP token. Invalidates existing codes and returns 10 new ones.',
+  })
+  @ResponseMessage('Backup codes regenerated')
+  async regenerateBackupCodes(
+    @NestRequest() req: AuthenticatedRequest,
+    @Body() dto: RegenerateBackupCodesDto,
+  ) {
+    return this.assistantAuthService.regenerateBackupCodes(req.user.id, dto.token);
   }
 }
