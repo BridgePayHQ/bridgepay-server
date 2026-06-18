@@ -44,10 +44,10 @@ export class LoginVerifyDto {
   @IsNotEmpty({ message: 'Password is required' })
   password: string;
 
-  @ApiProperty({ example: 'pin', enum: ['pin', 'otp'] })
+  @ApiProperty({ example: 'pin', enum: ['pin', 'otp', 'totp', 'backup'] })
   @IsString()
   @IsNotEmpty({ message: 'Verification method is required' })
-  method: 'pin' | 'otp';
+  method: 'pin' | 'otp' | 'totp' | 'backup';
 
   @ApiProperty({ example: '1234' })
   @IsString()

@@ -12,6 +12,7 @@ import { Address, AddressSchema } from '@common/schemas/address.schema';
 import { RefreshToken, RefreshTokenSchema } from './schemas/refresh-token.schema';
 import { WalletsModule } from '../wallets/wallets.module';
 import { OtpService } from './services/otp.service';
+import { TotpService } from './services/totp.service';
 import { RegistrationService } from './services/registration.service';
 import { AuthService } from './services/auth.service';
 import { RefreshTokenService } from './services/refresh-token.service';
@@ -45,6 +46,7 @@ import { Global, Module, forwardRef } from '@nestjs/common';
   ],
   providers: [
     OtpService,
+    TotpService,
     RegistrationService,
     AuthService,
     RefreshTokenService,
@@ -52,7 +54,7 @@ import { Global, Module, forwardRef } from '@nestjs/common';
     JwtAuthGuard,
   ],
   controllers: [RegistrationController, AuthController],
-  exports: [AuthService, OtpService, RefreshTokenService, JwtAuthGuard],
+  exports: [AuthService, OtpService, TotpService, RefreshTokenService, JwtAuthGuard],
 })
 export class AuthModule {}
 
