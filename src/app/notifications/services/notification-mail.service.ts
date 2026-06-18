@@ -65,6 +65,21 @@ export class NotificationMailService {
     }
   }
 
+  async sendAssistantWelcomeEmail(
+    email: string,
+    firstname: string,
+    accountNumber: string | null,
+    bank: string,
+  ): Promise<void> {
+    await this.mailService.sendMail({
+      from: this.fromAddress,
+      to: email,
+      subject: 'Welcome to BridgePay — Your Assistant Account is Ready',
+      html: this.buildAssistantWelcomeHtml(firstname, accountNumber, bank),
+      text: this.buildAssistantWelcomeText(firstname, accountNumber, bank),
+    });
+  }
+
   // ── Transaction alerts (existing) ────────────────────────────────────────────
 
   private async getTransactionDetails(notification: Notification): Promise<TransactionDocument | null> {
@@ -170,6 +185,162 @@ export class NotificationMailService {
   }
 
   // ── HTML template builders ───────────────────────────────────────────────────
+
+  private buildAssistantWelcomeHtml(
+    firstname: string,
+    accountNumber: string | null,
+    bank: string,
+  ): string {
+    const brandColor = '#6c63ff';
+    const greetingName = firstname.toUpperCase() || 'ASSISTANT';
+
+    const accountBlock = accountNumber
+      ? `
+        <div style="background-color:#f8f7ff;border:1.5px dashed #d9d5ff;border-radius:10px;padding:24px;margin:28px 0;text-align:center;">
+          <div style="font-size:11px;color:#88889d;font-weight:600;text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;">Your Virtual Account Number</div>
+          <div style="font-size:32px;font-weight:800;letter-spacing:3px;color:#6c63ff;margin-bottom:6px;font-family:monospace;">${accountNumber}</div>
+          <div style="font-size:13px;color:#4f4f66;font-weight:700;">${bank}</div>
+          <div style="font-size:12px;color:#88889d;margin-top:14px;font-weight:500;">
+            Use this account to receive payouts for completed payment requests.
+          </div>
+        </div>`
+      : `
+        <div style="background-color:#f8f7ff;border:1px solid #eef0f3;border-radius:10px;padding:20px;margin:28px 0;text-align:center;font-size:14px;color:#4f4f66;font-weight:500;">
+          Your BridgePay assistant account is active and ready for assignments!
+        </div>`;
+
+    return `
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Welcome to BridgePay</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Rethink+Sans:ital,wght@0,400..800;1,400..800&display=swap" rel="stylesheet">
+  <style>
+    body, table, td, p, a, li, h1, h2, h3, h4, h5, h6, div, span, strong {
+      font-family: 'Rethink Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif !important;
+    }
+  </style>
+</head>
+<body style="margin:0;padding:0;background-color:#f4f4f7;font-family:'Rethink Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#f4f4f7;padding:32px 0;">
+    <tr>
+      <td align="center">
+        <table width="100%" max-width="600" cellpadding="0" cellspacing="0" style="max-width:580px;background-color:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 4px 12px rgba(0,0,0,0.05);border:1px solid #eef0f3;">
+          <tr>
+            <td style="background-color:${brandColor};height:6px;font-size:0;line-height:0;">&nbsp;</td>
+          </tr>
+          <tr>
+            <td style="padding:32px 40px 16px 40px;">
+              <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
+                <tr>
+                  <td style="vertical-align:middle;padding-right:8px;">
+                    <img src="https://api.bridgepay.com.ng/public/Bridgepay_logo.png" alt="BridgePay" style="height:24px;width:auto;display:block;" />
+                  </td>
+                  <td style="vertical-align:middle;">
+                    <div style="font-size:22px;font-weight:800;color:#1a1a2e;letter-spacing:-0.5px;line-height:24px;margin-bottom:2px;">BridgePay</div>
+                    <div style="font-size:12px;color:#88889d;font-weight:500;text-transform:uppercase;letter-spacing:1px;line-height:1;">Assistant Onboarding</div>
+                  </td>
+                </tr>
+              </table>
+              <div style="border-bottom:1px dashed #e5e5ed;margin-top:20px;height:0;line-height:0;font-size:0;">&nbsp;</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:16px 40px 8px 40px;">
+              <div style="font-size:32px;margin-bottom:16px;">🎉</div>
+              <p style="margin:0;font-size:15px;color:#4f4f66;font-weight:600;">Welcome, ${greetingName}!</p>
+              <p style="margin:12px 0 24px 0;font-size:15px;color:#4f4f66;line-height:1.6;font-weight:400;">
+                Your BridgePay Payment Assistant account has been verified and activated. You're now part of the team that makes seamless payments possible for our users.
+              </p>
+
+              ${accountBlock}
+
+              <div style="background-color:#f9f9fb;border-radius:10px;padding:24px;border:1px solid #eef0f3;">
+                <div style="font-size:13px;font-weight:700;color:#1a1a2e;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:16px;">What you can do now:</div>
+                <table width="100%" cellpadding="0" cellspacing="0" style="font-size:14px;color:#4f4f66;line-height:1.8;">
+                  <tr>
+                    <td style="padding:4px 0;">📋&nbsp;&nbsp;Receive and handle payment requests from users</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:4px 0;">✅&nbsp;&nbsp;Confirm completed requests and mark them fulfilled</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:4px 0;">📊&nbsp;&nbsp;Track your assignment history and earnings</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:4px 0;">🔒&nbsp;&nbsp;Secure your account with a strong password</td>
+                  </tr>
+                </table>
+              </div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:24px 40px 40px 40px;text-align:center;">
+              <a href="https://assistant.bridgepay.com.ng" style="display:inline-block;background-color:${brandColor};color:#ffffff;padding:14px 32px;border-radius:8px;text-decoration:none;font-weight:700;font-size:15px;box-shadow:0 4px 10px rgba(108,99,255,0.2);">
+                Go to Assistant Dashboard
+              </a>
+              <div style="border-top:1px solid #f0f0f5;margin-top:32px;padding-top:24px;text-align:left;">
+                <p style="margin:0;font-size:13px;color:#88889d;line-height:1.6;">
+                  🔒&nbsp;<strong>Safety Notice:</strong> Never share your password or OTP with anyone, including BridgePay support. We will never ask for them.
+                </p>
+                <table width="100%" cellpadding="0" cellspacing="0" style="margin-top:24px;">
+                  <tr>
+                    <td style="font-size:12px;color:#88889d;line-height:1.8;">
+                      &#x2709;&nbsp; Email: <a href="mailto:support@bridgepay.com.ng" style="color:${brandColor};text-decoration:none;font-weight:500;">support@bridgepay.com.ng</a><br>
+                      &#x1F4DE;&nbsp; Support (Calls &amp; WhatsApp): <a href="https://wa.me/2349133820885" style="color:${brandColor};text-decoration:none;font-weight:500;">+234 913 382 0885</a>
+                    </td>
+                  </tr>
+                </table>
+              </div>
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#f9f9fb;padding:20px 40px;border-top:1px solid #eef0f3;text-align:center;font-size:11px;color:#a3a3bb;font-weight:500;">
+              Copyright &copy; ${moment.utc().toDate().getFullYear()} BridgePay. All rights reserved. &middot; <a href="https://bridgepay.com.ng" target="_blank" style="color:#a3a3bb;text-decoration:underline;">www.bridgepay.com.ng</a>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+    `.trim();
+  }
+
+  private buildAssistantWelcomeText(
+    firstname: string,
+    accountNumber: string | null,
+    bank: string,
+  ): string {
+    const lines = [
+      `Welcome to BridgePay, ${firstname}!`,
+      '',
+      'Your Payment Assistant account is verified and active.',
+      '',
+    ];
+    if (accountNumber) {
+      lines.push(
+        `Your virtual account number: ${accountNumber} (${bank})`,
+        'Payouts for completed requests will be sent to this account.',
+        '',
+      );
+    }
+    lines.push(
+      'What you can do:',
+      '- Receive and handle payment requests from users',
+      '- Confirm completed requests and mark them fulfilled',
+      '- Track your assignment history and earnings',
+      '- Secure your account with a strong password',
+      '',
+      'Never share your password or OTP with anyone.',
+    );
+    return lines.join('\n');
+  }
 
   private buildWelcomeHtml(
     firstname: string,
