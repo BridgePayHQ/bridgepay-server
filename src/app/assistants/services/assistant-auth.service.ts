@@ -309,7 +309,7 @@ export class AssistantAuthService {
     const secret = this.totpService.generateSecret();
     await this.assistantModel.updateOne({ _id: assistantId }, { totp_secret: secret });
 
-    return this.totpService.generateQrCode(assistant.email, secret);
+    return this.totpService.generateQrCode(assistant.email, secret, 'BridgePay PA');
   }
 
   /**
