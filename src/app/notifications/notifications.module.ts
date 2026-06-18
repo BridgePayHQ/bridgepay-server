@@ -31,6 +31,6 @@ import { Transaction, TransactionSchema } from '../transactions/schemas/transact
     NotificationProcessor,
     NotificationMailService,
   ],
-  exports: [NotificationService],
+  exports: [NotificationService, NotificationMailService],
 })
 export class NotificationsModule {}

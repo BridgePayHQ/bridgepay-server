@@ -34,6 +34,7 @@ import {
 import { SessionService } from '../../security/services/session.service';
 import { RefreshTokenService } from '../../auth/services/refresh-token.service';
 import { AssistantPhone } from '../schemas/assistant.schema';
+import { NotificationMailService } from '../../notifications/services/notification-mail.service';
 
 @Injectable()
 export class AssistantRegistrationService {
@@ -53,6 +54,7 @@ export class AssistantRegistrationService {
     private readonly refreshTokenService: RefreshTokenService,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
+    private readonly notificationMailService: NotificationMailService,
   ) {}
 
   // ─── Step 1: Validate invite token ────────────────────────────────────────
@@ -173,6 +175,7 @@ export class AssistantRegistrationService {
 
     // Provision SafeHaven sub-account (non-fatal: account still created if this fails)
     const reference = ulid();
+    let provisionedAccountNumber: string | null = null;
     try {
       const result = await this.provisionSubAccount({
         assistantId,
@@ -194,6 +197,7 @@ export class AssistantRegistrationService {
           },
         },
       );
+      provisionedAccountNumber = result.accountNumber;
     } catch (err) {
       this.logger.error(
         `Sub-account provisioning failed for assistant ${assistantId} — account still created`,
@@ -222,6 +226,11 @@ export class AssistantRegistrationService {
     );
 
     this.logger.log(`Assistant registration complete: ${email} (${assistantId})`);
+
+    // Send welcome email (non-fatal)
+    this.notificationMailService
+      .sendAssistantWelcomeEmail(email, identity.firstName, provisionedAccountNumber, 'Safe Haven MFB')
+      .catch((err) => this.logger.error(`Failed to send welcome email to assistant ${email}`, err));
 
     return {
       accessToken,
