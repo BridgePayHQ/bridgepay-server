@@ -78,7 +78,7 @@ export class AuthService {
 
     if (!user) {
       throw new AuthException(
-        'Invalid identity or password.',
+        'Invalid email or password.',
         ErrorCodes.INVALID_CREDENTIALS,
       );
     }
@@ -107,7 +107,7 @@ export class AuthService {
     const passwordMatches = await bcrypt.compare(password, user.password);
     if (!passwordMatches) {
       throw new AuthException(
-        'Invalid identity or password.',
+        'Invalid email or password.',
         ErrorCodes.INVALID_CREDENTIALS,
       );
     }
@@ -121,10 +121,10 @@ export class AuthService {
    */
   async requestLoginOtp(identity: string, password: string): Promise<void> {
     const user = await this.findUserByIdentity(identity, true);
-    if (!user) throw new AuthException('Invalid identity or password.', ErrorCodes.INVALID_CREDENTIALS);
+    if (!user) throw new AuthException('Invalid email or password.', ErrorCodes.INVALID_CREDENTIALS);
 
     const passwordMatches = await bcrypt.compare(password, user.password);
-    if (!passwordMatches) throw new AuthException('Invalid identity or password.', ErrorCodes.INVALID_CREDENTIALS);
+    if (!passwordMatches) throw new AuthException('Invalid email or password.', ErrorCodes.INVALID_CREDENTIALS);
 
     const otp = this.otpService.generate();
     const expiresAt = this.otpService.expiresAt();
@@ -156,10 +156,10 @@ export class AuthService {
     userAgent?: string,
   ) {
     const user = await this.findUserByIdentity(identity, true, true);
-    if (!user) throw new AuthException('Invalid identity or password.', ErrorCodes.INVALID_CREDENTIALS);
+    if (!user) throw new AuthException('Invalid email or password.', ErrorCodes.INVALID_CREDENTIALS);
 
     const passwordMatches = await bcrypt.compare(password, user.password);
-    if (!passwordMatches) throw new AuthException('Invalid identity or password.', ErrorCodes.INVALID_CREDENTIALS);
+    if (!passwordMatches) throw new AuthException('Invalid email or password.', ErrorCodes.INVALID_CREDENTIALS);
 
     if (method === 'otp') {
       const isDevOrStaging = process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'staging';

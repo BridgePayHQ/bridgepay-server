@@ -75,7 +75,7 @@ export class AssistantAuthService {
       .select('+password +transaction_pin');
 
     if (!assistant) {
-      throw new AuthException('Invalid identity or password.', ErrorCodes.INVALID_CREDENTIALS);
+      throw new AuthException('Invalid email or password.', ErrorCodes.INVALID_CREDENTIALS);
     }
 
     if (assistant.is_deactivated || assistant.status === UserStatus.DEACTIVATED) {
@@ -99,7 +99,7 @@ export class AssistantAuthService {
 
     const passwordMatches = await bcrypt.compare(password, assistant.password);
     if (!passwordMatches) {
-      throw new AuthException('Invalid identity or password.', ErrorCodes.INVALID_CREDENTIALS);
+      throw new AuthException('Invalid email or password.', ErrorCodes.INVALID_CREDENTIALS);
     }
 
     return { hasPin: !!assistant.transaction_pin };
@@ -114,12 +114,12 @@ export class AssistantAuthService {
       .select('+password');
 
     if (!assistant) {
-      throw new AuthException('Invalid identity or password.', ErrorCodes.INVALID_CREDENTIALS);
+      throw new AuthException('Invalid email or password.', ErrorCodes.INVALID_CREDENTIALS);
     }
 
     const passwordMatches = await bcrypt.compare(password, assistant.password);
     if (!passwordMatches) {
-      throw new AuthException('Invalid identity or password.', ErrorCodes.INVALID_CREDENTIALS);
+      throw new AuthException('Invalid email or password.', ErrorCodes.INVALID_CREDENTIALS);
     }
 
     const otp = this.otpService.generate();
@@ -152,12 +152,12 @@ export class AssistantAuthService {
       );
 
     if (!assistant) {
-      throw new AuthException('Invalid identity or password.', ErrorCodes.INVALID_CREDENTIALS);
+      throw new AuthException('Invalid email or password.', ErrorCodes.INVALID_CREDENTIALS);
     }
 
     const passwordMatches = await bcrypt.compare(password, assistant.password);
     if (!passwordMatches) {
-      throw new AuthException('Invalid identity or password.', ErrorCodes.INVALID_CREDENTIALS);
+      throw new AuthException('Invalid email or password.', ErrorCodes.INVALID_CREDENTIALS);
     }
 
     if (method === 'otp') {
