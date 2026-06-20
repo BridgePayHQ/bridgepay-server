@@ -282,9 +282,9 @@ export class PaymentRequestsService {
         user_id: userId,
         amount: totalKobo,
         fee: {
-          bridgepay_fee: Math.round(pr.service_fee_ngn * 100),
+          bridgepay_fee: pr.service_fee_ngn,
           vat: 0,
-          total_bridgepay: Math.round(pr.service_fee_ngn * 100),
+          total_bridgepay: pr.service_fee_ngn,
           safehaven_fee: 0,
           safehaven_vat: 0,
           safehaven_stamp_duty: 0,
@@ -371,14 +371,19 @@ export class PaymentRequestsService {
     });
 
     const totalNgn = pr.equivalent_ngn_amount + pr.service_fee_ngn;
+    // SafeHaven charges 0.5% on incoming NIP transfers, capped at ₦75.
+    // The user must send this on top so that exactly totalNgn arrives after the fee deduction.
+    const bankingPartnerFee = Math.min(Math.ceil(totalNgn * 0.005 * 100) / 100, 75);
+    const amountToSend = totalNgn + bankingPartnerFee;
 
     this.logger.log(
-      `PR ${String(pr._id)} awaiting bank transfer: user=${userId}, amount=₦${totalNgn}`,
+      `PR ${String(pr._id)} awaiting bank transfer: user=${userId}, amount=₦${amountToSend} (incl. ₦${bankingPartnerFee} banking partner fee)`,
     );
 
     return {
       status: PaymentRequestStatus.FUNDING_INITIATED,
-      total_ngn_amount: totalNgn,
+      total_ngn_amount: amountToSend,
+      banking_partner_fee: bankingPartnerFee,
       account_details: {
         bank: account.bank,
         account_number: account.account_number,
@@ -386,7 +391,7 @@ export class PaymentRequestsService {
       },
       message:
         'Transfer ₦' +
-        totalNgn.toLocaleString() +
+        amountToSend.toLocaleString() +
         ' to your virtual account. Your payment request will be funded automatically once the transfer is confirmed.',
     };
   }
@@ -400,7 +405,7 @@ export class PaymentRequestsService {
         user_id: event.user_id,
         status: PaymentRequestStatus.FUNDING_INITIATED,
         funding_method: FundingMethod.BANK_TRANSFER,
-      }).sort({ created_at: 1 }) as PaymentRequestDocument | null;
+      }).sort({ created_at: -1 }) as PaymentRequestDocument | null;
 
       if (!pendingPr) return;
 

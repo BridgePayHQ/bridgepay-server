@@ -599,6 +599,7 @@ export class UsersService {
       status: user.status,
       tier: user.tier,
       is_verified: user.is_verified,
+      totp_enabled: user.totp_enabled,
       profilePicture: user.profilePicture || null,
       created_at: user.created_at,
     };
