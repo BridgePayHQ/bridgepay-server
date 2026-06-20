@@ -61,6 +61,10 @@ import {
   AssistantInviteDocument,
   AssistantInviteStatus,
 } from '../../assistants/schemas/assistant-invite.schema';
+import {
+  AssistantCard,
+  AssistantCardDocument,
+} from '../../assistants/schemas/assistant-card.schema';
 import { UserStatus } from '@common/enums/status.enum';
 import { MailService } from '../../modules/mail/mail.service';
 import { AssistantRegistrationService } from '../../assistants/services/assistant-registration.service';
@@ -94,6 +98,8 @@ export class PaymentRequestsService {
     private readonly assistantModel: PaginateModel<AssistantDocument>,
     @InjectModel(AssistantInvite.name)
     private readonly assistantInviteModel: Model<AssistantInviteDocument>,
+    @InjectModel(AssistantCard.name)
+    private readonly assistantCardModel: Model<AssistantCardDocument>,
     private readonly walletService: WalletService,
     private readonly mailService: MailService,
     private readonly safeHavenService: SafeHavenService,
@@ -182,7 +188,7 @@ export class PaymentRequestsService {
         `Payment request created: id=${String(pr._id)}, user=${userId}, site=${dto.website_name}, amount=${dto.target_amount} ${currency}`,
       );
 
-      return this.formatResponse(pr as PaymentRequestDocument);
+      return this.formatUserResponse(pr as PaymentRequestDocument);
     } catch (err) {
       if (
         err &&
@@ -193,7 +199,7 @@ export class PaymentRequestsService {
         const existing = await this.paymentRequestModel.findOne({
           idempotency_key: hashedKey,
         });
-        if (existing) return this.formatResponse(existing as PaymentRequestDocument);
+        if (existing) return this.formatUserResponse(existing as PaymentRequestDocument);
       }
       throw err;
     }
@@ -343,7 +349,7 @@ export class PaymentRequestsService {
         `PR ${String(pr._id)} funded via wallet: user=${userId}, amount=₦${totalNgn}, ref=${reference}`,
       );
 
-      return this.formatResponse(updatedPr as PaymentRequestDocument);
+      return this.formatUserResponse(updatedPr as PaymentRequestDocument);
     } catch (err) {
       await this.walletService.atomicCredit(userId, totalKobo);
       this.logger.error(
@@ -442,6 +448,7 @@ export class PaymentRequestsService {
       page: query.page ?? 1,
       limit: query.limit ?? 10,
       sort: { [query.sort ?? 'created_at']: -1 },
+      select: { card_used: 0 },
     });
   }
 
@@ -455,7 +462,7 @@ export class PaymentRequestsService {
 
     if (!pr) throw new NotFoundException('Payment request not found');
 
-    return this.formatResponse(pr);
+    return this.formatUserResponse(pr);
   }
 
   // ── Cancel ─────────────────────────────────────────────────────────────────
@@ -494,7 +501,7 @@ export class PaymentRequestsService {
     }
 
     this.logger.log(`PR ${requestId} cancelled by user ${userId}`);
-    return this.formatResponse(pr);
+    return this.formatUserResponse(pr);
   }
 
   // ── Assistant: Global FUNDED queue ────────────────────────────────────────
@@ -593,7 +600,7 @@ export class PaymentRequestsService {
 
     if (!pr) throw new NotFoundException('Payment request not found or not assigned to you');
 
-    // Use card from DTO if provided, otherwise fall back to pre-saved card_used on the PR
+    // Merge card from DTO over any pre-saved card on the PR
     const cardFirst6 = dto.first_6 ?? pr.card_used?.first_6;
     const cardLast4 = dto.last_4 ?? pr.card_used?.last_4;
     if (!cardFirst6 || !cardLast4) {
@@ -602,11 +609,23 @@ export class PaymentRequestsService {
 
     const commissionKobo = Math.round(pr.service_fee_ngn * 100 * commissionRate);
 
+    const mergedCard = {
+      ...(pr.card_used ?? {}),
+      first_6: cardFirst6,
+      last_4: cardLast4,
+      ...(dto.bank_name !== undefined && { bank_name: dto.bank_name }),
+      ...(dto.cardholder_name !== undefined && { cardholder_name: dto.cardholder_name }),
+      ...(dto.expiry_month !== undefined && { expiry_month: dto.expiry_month }),
+      ...(dto.expiry_year !== undefined && { expiry_year: dto.expiry_year }),
+      ...(dto.card_brand !== undefined && { card_brand: dto.card_brand }),
+      ...(dto.card_type !== undefined && { card_type: dto.card_type }),
+    };
+
     const updated = await this.paymentRequestModel.findOneAndUpdate(
       { _id: requestId, status: PaymentRequestStatus.PROCESSING },
       {
         status: PaymentRequestStatus.AWAITING_CONFIRMATION,
-        card_used: { ...(pr.card_used ?? {}), first_6: cardFirst6, last_4: cardLast4 },
+        card_used: mergedCard,
         commission_kobo: commissionKobo,
         assistant_completed_at: new Date(),
       },
@@ -614,6 +633,32 @@ export class PaymentRequestsService {
     );
 
     if (!updated) throw new NotFoundException('Payment request not found or not assigned to you');
+
+    // Save new card if requested and full required fields are present
+    if (
+      dto.save_card === true &&
+      dto.first_6 && dto.last_4 && dto.cardholder_name &&
+      dto.expiry_month && dto.expiry_year
+    ) {
+      const exists = await this.assistantCardModel.findOne({
+        assistant_id: assistantId,
+        first_6: dto.first_6,
+        last_4: dto.last_4,
+      });
+      if (!exists) {
+        await this.assistantCardModel.create({
+          assistant_id: assistantId,
+          first_6: dto.first_6,
+          last_4: dto.last_4,
+          cardholder_name: dto.cardholder_name,
+          expiry_month: dto.expiry_month,
+          expiry_year: dto.expiry_year,
+          card_brand: dto.card_brand ?? 'other',
+          card_type: dto.card_type ?? 'bank',
+          bank_name: dto.bank_name,
+        });
+      }
+    }
 
     const totalNgn = updated.equivalent_ngn_amount + updated.service_fee_ngn;
     const shortRef = String(updated._id).substring(0, 8).toUpperCase();
@@ -1753,5 +1798,11 @@ export class PaymentRequestsService {
 
   private formatResponse(pr: PaymentRequestDocument) {
     return pr.toObject({ virtuals: true });
+  }
+
+  // Strips card_used before returning to the user-facing endpoints
+  private formatUserResponse(pr: PaymentRequestDocument) {
+    const { card_used: _omit, ...rest } = this.formatResponse(pr);
+    return rest;
   }
 }
