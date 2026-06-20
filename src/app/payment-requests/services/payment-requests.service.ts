@@ -1038,7 +1038,7 @@ export class PaymentRequestsService {
             from: 'users',
             let: { uid: '$user_id' },
             pipeline: [
-              { $match: { $expr: { $eq: ['$_id', { $toObjectId: '$$uid' }] } } },
+              { $match: { $expr: { $eq: [{ $toString: '$_id' }, '$$uid'] } } },
               { $project: { email: 1, firstname: 1, lastname: 1, _id: 0 } },
             ],
             as: '_user',
@@ -1059,7 +1059,7 @@ export class PaymentRequestsService {
         { $facet: {
             processed: [
               { $match: { status: { $in: [PaymentRequestStatus.AWAITING_CONFIRMATION, PaymentRequestStatus.COMPLETED] } } },
-              { $group: { _id: null, total_usd: { $sum: '$target_amount' }, commission_kobo: { $sum: '$commission_kobo' } } },
+              { $group: { _id: null, total_usd: { $sum: '$target_amount' }, total_ngn: { $sum: { $multiply: ['$target_amount', '$fx_rate_used'] } }, commission_kobo: { $sum: '$commission_kobo' } } },
             ],
             timings: [
               { $match: { status: { $in: [PaymentRequestStatus.AWAITING_CONFIRMATION, PaymentRequestStatus.COMPLETED] }, assigned_at: { $exists: true, $ne: null }, assistant_completed_at: { $exists: true, $ne: null } } },
@@ -1079,7 +1079,7 @@ export class PaymentRequestsService {
       ]),
     ]);
 
-    type StatsProcessed = { total_usd?: number; commission_kobo?: number };
+    type StatsProcessed = { total_usd?: number; total_ngn?: number; commission_kobo?: number };
     type StatsTiming = { avg_hours?: number };
     type StatsFacet = { processed?: StatsProcessed[]; timings?: StatsTiming[] };
 
@@ -1102,6 +1102,7 @@ export class PaymentRequestsService {
       hasPrevPage: page > 1,
       stats: {
         total_processed_usd: processed.total_usd ?? 0,
+        total_processed_ngn: parseFloat((processed.total_ngn ?? 0).toFixed(2)),
         commission_ngn: (processed.commission_kobo ?? 0) / 100,
         avg_processing_hours: Math.round(avgHours * 10) / 10,
         payment_success_rate: successRate,
