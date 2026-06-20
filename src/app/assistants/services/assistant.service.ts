@@ -83,6 +83,7 @@ export class AssistantService {
     let total_processed_usd = 0;
     let total_processed_ngn = 0;
     let total_commission_usd = 0;
+    let total_commission_ngn = 0;
 
     for (const pr of completedPRs) {
       const rate = pr.fx_rate_used || 1500;
@@ -90,12 +91,14 @@ export class AssistantService {
       total_processed_ngn += (pr.target_amount || 0) * rate;
       if (pr.commission_kobo) {
         total_commission_usd += pr.commission_kobo / 100 / rate;
+        total_commission_ngn += pr.commission_kobo / 100;
       }
     }
 
     total_processed_usd = parseFloat(total_processed_usd.toFixed(2));
     total_processed_ngn = parseFloat(total_processed_ngn.toFixed(2));
     total_commission_usd = parseFloat(total_commission_usd.toFixed(2));
+    total_commission_ngn = parseFloat(total_commission_ngn.toFixed(2));
 
     // Live SafeHaven wallet balance
     let naira_balance = 0;
@@ -156,6 +159,7 @@ export class AssistantService {
       total_processed_usd,
       total_processed_ngn,
       total_commission_usd,
+      total_commission_ngn,
     };
   }
 
@@ -523,7 +527,7 @@ export class AssistantService {
         {
           $match: {
             user_id: assistantId,
-            status: 'COMPLETED',
+            status: TransactionStatus.COMPLETED,
           },
         },
         {
