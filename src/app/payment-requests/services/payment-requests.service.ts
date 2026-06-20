@@ -260,6 +260,8 @@ export class PaymentRequestsService {
   private async fundViaWallet(userId: string, pr: PaymentRequestDocument) {
     const totalNgn = pr.equivalent_ngn_amount + pr.service_fee_ngn;
     const totalKobo = Math.round(totalNgn * 100);
+    // Principal kobo: equivalent_ngn only (service_fee stored separately as a fee field)
+    const principalKobo = Math.round(pr.equivalent_ngn_amount * 100);
 
     const wallet = await this.walletService.findByUserId(userId);
     if (!wallet || wallet.balance < totalKobo) {
@@ -286,7 +288,7 @@ export class PaymentRequestsService {
 
       const tx = await this.transactionModel.create({
         user_id: userId,
-        amount: totalKobo,
+        amount: principalKobo,
         fee: {
           bridgepay_fee: pr.service_fee_ngn,
           vat: 0,
@@ -308,7 +310,7 @@ export class PaymentRequestsService {
           target_amount: pr.target_amount,
           target_currency: pr.target_currency,
           fx_rate: pr.fx_rate_used,
-          amount_naira: totalNgn,
+          amount_naira: pr.equivalent_ngn_amount,
         },
       } satisfies Partial<Transaction> as unknown as Transaction);
 
@@ -377,9 +379,8 @@ export class PaymentRequestsService {
     });
 
     const totalNgn = pr.equivalent_ngn_amount + pr.service_fee_ngn;
-    // SafeHaven charges 0.5% on incoming NIP transfers, capped at ₦75.
-    // The user must send this on top so that exactly totalNgn arrives after the fee deduction.
-    const bankingPartnerFee = Math.min(Math.ceil(totalNgn * 0.005 * 100) / 100, 75);
+    // SafeHaven charges 0.5% on incoming NIP transfers, minimum ₦5, capped at ₦75.
+    const bankingPartnerFee = Math.max(Math.min(Math.ceil(totalNgn * 0.005 * 100) / 100, 75), 5);
     const amountToSend = totalNgn + bankingPartnerFee;
 
     this.logger.log(
@@ -667,7 +668,7 @@ export class PaymentRequestsService {
       receiver_id: updated.user_id,
       activity_type: NotificationActivityType.TRANSFER,
       title: 'Action Required: Confirm Your Payment',
-      message: `Your ₦${totalNgn.toLocaleString('en-NG', { minimumFractionDigits: 2 })} payment to ${updated.website_name} has been processed by your assistant. Please confirm receipt within 1 hour or it will be auto-confirmed. Reference: #${shortRef}`,
+      message: `Your ₦${totalNgn.toLocaleString('en-NG', { minimumFractionDigits: 2 })} payment to ${updated.website_name} has been processed by your assistant. Please confirm receipt within 24 hours or it will be auto-confirmed. Reference: #${shortRef}`,
       reference_id: String(updated._id),
       reference_type: 'payment_request',
       metadata: {
@@ -721,13 +722,13 @@ export class PaymentRequestsService {
       receiver_id: pr.user_id,
       activity_type: NotificationActivityType.TRANSFER,
       title: 'Payment Auto-Confirmed',
-      message: `Your ₦${totalNgn.toLocaleString('en-NG', { minimumFractionDigits: 2 })} payment to ${pr.website_name} was automatically confirmed after 1 hour of inactivity. The assistant's commission has been released. Reference: #${shortRef}`,
+      message: `Your ₦${totalNgn.toLocaleString('en-NG', { minimumFractionDigits: 2 })} payment to ${pr.website_name} was automatically confirmed after 24 hours of inactivity. The assistant's commission has been released. Reference: #${shortRef}`,
       reference_id: String(pr._id),
       reference_type: 'payment_request',
       metadata: { payment_request_id: String(pr._id), auto_completed: true },
     });
 
-    this.logger.log(`PR ${String(pr._id)} auto-completed by cron after 1-hour timeout`);
+    this.logger.log(`PR ${String(pr._id)} auto-completed by cron after 24-hour timeout`);
   }
 
   // ── Private: Commission payout shared by user confirm & auto-complete ────

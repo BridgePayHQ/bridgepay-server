@@ -138,6 +138,10 @@ export class PaymentRequest {
   @Prop({ required: false, type: Date })
   confirmation_reminder_sent_at?: Date;
 
+  /** Timestamp when the 60-minute (second) reminder was sent to the user. */
+  @Prop({ required: false, type: Date })
+  second_confirmation_reminder_sent_at?: Date;
+
   /** True when the cron job auto-completed this request after the 1-hour window. */
   @Prop({ required: false, type: Boolean, default: false })
   auto_completed?: boolean;
