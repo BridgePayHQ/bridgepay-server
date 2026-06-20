@@ -96,6 +96,12 @@ export class NotificationMailService {
   }
 
   private async sendCreditAlert(user: UserDocument, notification: Notification) {
+    // Payment request events (e.g. refunds) have their own branded template
+    if (notification.reference_type === 'payment_request') {
+      await this.sendPaymentRequestNotificationEmail(user, notification);
+      return;
+    }
+
     const tx = await this.getTransactionDetails(notification);
     const html = this.buildPremiumTransactionReceiptHtml(user, notification, tx, true);
 
@@ -109,18 +115,35 @@ export class NotificationMailService {
   }
 
   private async sendTransferAlert(user: UserDocument, notification: Notification) {
-    if (notification.title.toLowerCase().includes('successful')) {
-      const tx = await this.getTransactionDetails(notification);
-      const html = this.buildPremiumTransactionReceiptHtml(user, notification, tx, false);
-
-      await this.mailService.sendMail({
-        from: this.fromAddress,
-        to: user.email,
-        subject: `BridgePay Debit Alert: ₦${tx ? (tx.amount / 100).toLocaleString('en-NG', { minimumFractionDigits: 2 }) : ''} Transferred`,
-        html,
-        text: `${notification.title}\n\n${notification.message}`,
-      });
+    // Payment request events have their own branded template
+    if (notification.reference_type === 'payment_request') {
+      await this.sendPaymentRequestNotificationEmail(user, notification);
+      return;
     }
+
+    // Regular wallet debit — always send receipt
+    const tx = await this.getTransactionDetails(notification);
+    const html = this.buildPremiumTransactionReceiptHtml(user, notification, tx, false);
+
+    await this.mailService.sendMail({
+      from: this.fromAddress,
+      to: user.email,
+      subject: `BridgePay Debit Alert: ₦${tx ? (tx.amount / 100).toLocaleString('en-NG', { minimumFractionDigits: 2 }) : ''} Transferred`,
+      html,
+      text: `${notification.title}\n\n${notification.message}`,
+    });
+  }
+
+  private async sendPaymentRequestNotificationEmail(user: UserDocument, notification: Notification) {
+    const html = this.buildPaymentRequestNotificationHtml(user, notification);
+
+    await this.mailService.sendMail({
+      from: this.fromAddress,
+      to: user.email,
+      subject: `BridgePay — ${notification.title}`,
+      html,
+      text: `${notification.title}\n\n${notification.message}`,
+    });
   }
 
   // ── Registration / Welcome email ─────────────────────────────────────────────
@@ -1093,6 +1116,108 @@ export class NotificationMailService {
       '',
       'If you did not authorize this change, change your password immediately and contact our support team.',
     ].join('\n');
+  }
+
+  private buildPaymentRequestNotificationHtml(user: UserDocument, notification: Notification): string {
+    const brandColor = '#6c63ff';
+    const firstName = user.firstname?.toUpperCase() || 'VALUED CUSTOMER';
+    const meta = (notification.metadata ?? {}) as Record<string, unknown>;
+    const websiteName = (meta.website_name as string) ?? '';
+    const totalNgn = meta.total_ngn as number | undefined;
+    const isReminder = meta.reminder === true;
+    const isAutoCompleted = notification.title.toLowerCase().includes('auto');
+
+    const amountBlock = totalNgn
+      ? `<div style="background-color:#f8f7ff;border:1.5px dashed #d9d5ff;border-radius:10px;padding:20px;margin:20px 0;text-align:center;">
+          <div style="font-size:11px;color:#88889d;font-weight:600;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px;">Amount</div>
+          <div style="font-size:28px;font-weight:800;color:#6c63ff;letter-spacing:-0.5px;">₦${totalNgn.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+          ${websiteName ? `<div style="font-size:13px;color:#4f4f66;margin-top:6px;font-weight:600;">${websiteName}</div>` : ''}
+        </div>`
+      : '';
+
+    const headerAccent = isReminder ? '#f59e0b' : isAutoCompleted ? '#10b981' : brandColor;
+
+    const ctaUrl = 'https://app.bridgepay.com.ng/payment-requests';
+    const ctaLabel = isAutoCompleted ? 'View Payment History' : 'View Payment Request';
+
+    return `
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>${notification.title}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Rethink+Sans:ital,wght@0,400..800;1,400..800&display=swap" rel="stylesheet">
+  <style>
+    body, table, td, p, a, li, h1, h2, h3, h4, h5, h6, div, span, strong {
+      font-family: 'Rethink Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif !important;
+    }
+  </style>
+</head>
+<body style="margin:0;padding:0;background-color:#f4f4f7;font-family:'Rethink Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#f4f4f7;padding:32px 0;">
+    <tr>
+      <td align="center">
+        <table width="100%" cellpadding="0" cellspacing="0" style="max-width:580px;background-color:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 4px 12px rgba(0,0,0,0.05);border:1px solid #eef0f3;">
+          <tr>
+            <td style="padding:0;font-size:0;line-height:0;text-align:center;">
+              <img
+                src="https://api.bridgepay.com.ng/public/banner_credit.jpg"
+                alt="BridgePay Payment Request"
+                style="width:100%;max-width:600px;display:block;border-top-left-radius:12px;border-top-right-radius:12px;height:auto;"
+              />
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:32px 40px 16px 40px;">
+              <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
+                <tr>
+                  <td style="vertical-align:middle;padding-right:8px;">
+                    <img src="https://api.bridgepay.com.ng/public/Bridgepay_logo.png" alt="BridgePay" style="height:24px;width:auto;display:block;" />
+                  </td>
+                  <td style="vertical-align:middle;">
+                    <div style="font-size:22px;font-weight:800;color:#1a1a2e;letter-spacing:-0.5px;line-height:24px;margin-bottom:2px;">BridgePay</div>
+                    <div style="font-size:12px;color:#88889d;font-weight:500;text-transform:uppercase;letter-spacing:1px;line-height:1;">Payment Request Update</div>
+                  </td>
+                </tr>
+              </table>
+              <div style="border-bottom:1px dashed #e5e5ed;margin-top:20px;height:0;line-height:0;font-size:0;">&nbsp;</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:16px 40px 8px 40px;">
+              <p style="margin:0;font-size:15px;color:#4f4f66;font-weight:600;">Hi, ${firstName}!</p>
+              <p style="margin:12px 0 0 0;font-size:15px;color:#4f4f66;line-height:1.6;font-weight:700;">${notification.title}</p>
+              ${amountBlock}
+              <p style="margin:16px 0 0 0;font-size:14px;color:#4f4f66;line-height:1.7;">${notification.message}</p>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:28px 40px 40px 40px;text-align:center;">
+              <a href="${ctaUrl}" style="display:inline-block;background-color:${headerAccent};color:#ffffff;padding:14px 32px;border-radius:8px;text-decoration:none;font-weight:700;font-size:15px;box-shadow:0 4px 10px rgba(108,99,255,0.2);">
+                ${ctaLabel}
+              </a>
+              <div style="border-top:1px solid #f0f0f5;margin-top:32px;padding-top:24px;text-align:left;">
+                <p style="margin:0;font-size:13px;color:#88889d;line-height:1.6;">
+                  🔒&nbsp;<strong>Safety Notice:</strong> Never share your transaction PIN, OTP, or password with anyone. BridgePay will never ask for them.
+                </p>
+              </div>
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#f9f9fb;padding:20px 40px;border-top:1px solid #eef0f3;text-align:center;font-size:11px;color:#a3a3bb;font-weight:500;">
+              Copyright &copy; ${moment.utc().toDate().getFullYear()} BridgePay. All rights reserved. &middot; <a href="https://bridgepay.com.ng" target="_blank" style="color:#a3a3bb;text-decoration:underline;">www.bridgepay.com.ng</a>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+    `.trim();
   }
 
   private buildPremiumTransactionReceiptHtml(

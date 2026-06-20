@@ -397,11 +397,18 @@ export class SafeHavenWebhookService {
       balance: updatedWallet.balance,
     });
 
+    const fmtNgn = (n: number) =>
+      n.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const netLabel = fmtNgn(netAmountNaira);
+    const feeNote = (data.fees ?? 0) > 0
+      ? ` (₦${fmtNgn(data.amount!)} received minus ₦${fmtNgn(data.fees!)} transfer fee)`
+      : '';
+
     await this.notificationService.enqueueNotification({
       receiver_id: String(account.user_id),
       activity_type: NotificationActivityType.CREDIT,
       title: 'Wallet Credited',
-      message: `Your wallet has been credited with ₦${data.amount!.toLocaleString()} via inbound transfer.`,
+      message: `Your wallet has been credited with ₦${netLabel}${feeNote}.`,
       reference_id: tx._id.toString(),
       reference_type: 'transaction',
       metadata: {
