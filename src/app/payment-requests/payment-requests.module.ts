@@ -16,6 +16,7 @@ import {
 } from '../transactions/schemas/transaction.schema';
 import { Assistant, AssistantSchema } from '../assistants/schemas/assistant.schema';
 import { AssistantInvite, AssistantInviteSchema } from '../assistants/schemas/assistant-invite.schema';
+import { AssistantCard, AssistantCardSchema } from '../assistants/schemas/assistant-card.schema';
 import { WalletsModule } from '../wallets/wallets.module';
 import { SafeHavenModule } from '../../common/http/safehaven/safehaven.module';
 import { SettingsModule } from '../master/settings/settings.module';
@@ -30,6 +31,7 @@ import { AuditModule } from '../audit/audit.module';
       { name: Transaction.name, schema: TransactionSchema },
       { name: Assistant.name, schema: AssistantSchema },
       { name: AssistantInvite.name, schema: AssistantInviteSchema },
+      { name: AssistantCard.name, schema: AssistantCardSchema },
     ]),
     WalletsModule,
     SafeHavenModule,
