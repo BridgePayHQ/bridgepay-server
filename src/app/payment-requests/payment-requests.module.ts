@@ -38,8 +38,8 @@ import { AuditModule } from '../audit/audit.module';
     AuditModule,
   ],
   controllers: [
-    UserPaymentRequestsController,
     AssistantPaymentRequestsController,
+    UserPaymentRequestsController,
     AdminPaymentRequestsController,
   ],
   providers: [PaymentRequestsService, PaymentRequestAutoCloseService],
