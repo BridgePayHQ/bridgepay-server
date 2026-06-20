@@ -124,7 +124,7 @@ export class AssistantPaymentRequestsController {
     return this.paymentRequestsService.rejectRequest(req.user.id, id, dto);
   }
 
-  @Get(':id')
+  @Get(':id/detail')
   @ApiOperation({ summary: 'Get a single payment request detail (must be assigned to me or in funded queue)' })
   @ApiParam({ name: 'id', description: 'Payment request ID' })
   @ResponseMessage('Payment request retrieved')
