@@ -66,39 +66,47 @@ export class AssistantService {
   // ─── Dashboard ─────────────────────────────────────────────────────────────
 
   async getDashboard(assistantId: string) {
-    const [assistant, completedPRs] = await Promise.all([
+    const [assistant, completedPRs, commissionAgg] = await Promise.all([
       this.assistantModel.findById(assistantId),
       this.paymentRequestModel
         .find({
           assigned_assistant_id: assistantId,
           status: PaymentRequestStatus.COMPLETED,
         })
-        .select('target_amount fx_rate_used commission_kobo')
+        .select('target_amount fx_rate_used')
         .lean(),
+      this.transactionModel.aggregate<{ total_kobo: number }>([
+        {
+          $match: {
+            user_id: assistantId,
+            type: TransactionType.PAYMENT_REQUEST_COMMISSION,
+            mode: TransactionMode.CREDIT,
+            status: TransactionStatus.COMPLETED,
+          },
+        },
+        { $group: { _id: null, total_kobo: { $sum: '$amount' } } },
+      ]),
     ]);
 
     if (!assistant) throw new NotFoundException('Assistant not found');
 
-    // Compute lifetime stats from completed payment requests
+    // Compute processed volume from completed payment requests
     let total_processed_usd = 0;
     let total_processed_ngn = 0;
-    let total_commission_usd = 0;
-    let total_commission_ngn = 0;
 
     for (const pr of completedPRs) {
       const rate = pr.fx_rate_used || 1500;
       total_processed_usd += pr.target_amount || 0;
       total_processed_ngn += (pr.target_amount || 0) * rate;
-      if (pr.commission_kobo) {
-        total_commission_usd += pr.commission_kobo / 100 / rate;
-        total_commission_ngn += pr.commission_kobo / 100;
-      }
     }
 
     total_processed_usd = parseFloat(total_processed_usd.toFixed(2));
     total_processed_ngn = parseFloat(total_processed_ngn.toFixed(2));
-    total_commission_usd = parseFloat(total_commission_usd.toFixed(2));
-    total_commission_ngn = parseFloat(total_commission_ngn.toFixed(2));
+
+    // Compute commission from actual credited transactions (more reliable than commission_kobo on PRs)
+    const total_commission_kobo = commissionAgg[0]?.total_kobo ?? 0;
+    const total_commission_ngn = parseFloat((total_commission_kobo / 100).toFixed(2));
+    let total_commission_usd = 0;
 
     // Live SafeHaven wallet balance
     let naira_balance = 0;
@@ -139,8 +147,10 @@ export class AssistantService {
       const ratesSetting = await this.settingsService.getManualRates();
       const usdRate = Number(ratesSetting?.value?.USD) || 1500;
       usd_equivalent = parseFloat((naira_balance / usdRate).toFixed(2));
+      total_commission_usd = parseFloat((total_commission_ngn / usdRate).toFixed(4));
     } catch {
       usd_equivalent = parseFloat((naira_balance / 1500).toFixed(2));
+      total_commission_usd = parseFloat((total_commission_ngn / 1500).toFixed(4));
     }
 
     return {
