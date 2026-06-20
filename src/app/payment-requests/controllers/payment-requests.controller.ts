@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   HttpCode,
   HttpStatus,
   Param,
@@ -112,8 +113,10 @@ export class UserPaymentRequestsController {
     return this.paymentRequestsService.findAll(req.user.id, query);
   }
 
+  /** @deprecated Use GET :id/view instead */
   @Get(':id')
-  @ApiOperation({ summary: 'Get a single payment request by ID' })
+  @Header('Deprecation', 'true')
+  @ApiOperation({ summary: '[DEPRECATED] Get a single payment request by ID — use GET :id/view' })
   @ApiParam({ name: 'id', description: 'Payment request ID' })
   @ResponseMessage('Payment request retrieved successfully')
   @HateoasLinks((data: { _id: string; status: string }, req) => ({
@@ -129,6 +132,17 @@ export class UserPaymentRequestsController {
     },
   }))
   async findOne(
+    @NestRequest() req: AuthenticatedRequest,
+    @Param('id') id: string,
+  ) {
+    return this.paymentRequestsService.findOne(req.user.id, id);
+  }
+
+  @Get(':id/view')
+  @ApiOperation({ summary: 'Get a single payment request by ID' })
+  @ApiParam({ name: 'id', description: 'Payment request ID' })
+  @ResponseMessage('Payment request retrieved successfully')
+  async getOne(
     @NestRequest() req: AuthenticatedRequest,
     @Param('id') id: string,
   ) {
