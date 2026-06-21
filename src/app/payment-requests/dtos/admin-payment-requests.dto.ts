@@ -65,7 +65,7 @@ export class GetAssistantsDto extends PaginationDto {
 
   @ApiPropertyOptional({ description: 'Filter by online status' })
   @IsOptional()
-  @Transform(({ value }) => value === 'true' ? true : value === 'false' ? false : value)
+  @Transform(({ value }: { value: unknown }) => value === 'true' ? true : value === 'false' ? false : value)
   @IsBoolean()
   is_online?: boolean;
 }

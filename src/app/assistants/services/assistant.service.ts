@@ -23,6 +23,7 @@ import {
   SafeHavenOperationType,
 } from '../../audit/safehaven-audit-log.service';
 import { SettingsService } from '../../master/settings/services/settings.service';
+import { NotificationService } from '../../notifications/notification.service';
 import { AuthException } from '@common/exceptions/auth.exception';
 import { CustomException } from '@common/exceptions/custom.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
@@ -61,6 +62,7 @@ export class AssistantService {
     private readonly safeHavenService: SafeHavenService,
     private readonly safeHavenAuditLog: SafeHavenAuditLogService,
     private readonly settingsService: SettingsService,
+    private readonly notificationService: NotificationService,
   ) {}
 
   // ─── Dashboard ─────────────────────────────────────────────────────────────
@@ -170,6 +172,12 @@ export class AssistantService {
       total_processed_ngn,
       total_commission_usd,
       total_commission_ngn,
+      notification_preferences: assistant.notification_preferences ?? {
+        push_enabled: true,
+        email_enabled: true,
+        product_updates: true,
+        transaction_alerts: true,
+      },
     };
   }
 
@@ -180,7 +188,37 @@ export class AssistantService {
       { new: true },
     );
     if (!assistant) throw new NotFoundException('Assistant not found');
+
+    // Ephemeral socket event — no DB persistence, no email
+    this.notificationService.emitSocketEvent(assistantId, 'status_changed', {
+      is_online,
+      message: is_online
+        ? 'You are now online and can take payment requests.'
+        : 'You are now offline. You will not receive new requests.',
+    });
+
     return { is_online: assistant.is_online };
+  }
+
+  async updateNotificationPreferences(
+    assistantId: string,
+    dto: Partial<{ push_enabled: boolean; email_enabled: boolean; product_updates: boolean; transaction_alerts: boolean }>,
+  ) {
+    const update: Record<string, boolean> = {};
+    for (const [key, val] of Object.entries(dto)) {
+      if (val !== undefined) {
+        update[`notification_preferences.${key}`] = val;
+      }
+    }
+
+    const assistant = await this.assistantModel.findByIdAndUpdate(
+      assistantId,
+      { $set: update },
+      { new: true, select: 'notification_preferences' },
+    );
+
+    if (!assistant) throw new NotFoundException('Assistant not found');
+    return assistant.notification_preferences;
   }
 
   // ─── Transactions ──────────────────────────────────────────────────────────

@@ -9,6 +9,7 @@ import { NotificationsController } from './controllers/notification.controller';
 import { NotificationMailService } from './services/notification-mail.service';
 import { MailModule } from '../modules/mail/mail.module';
 import { User, UserSchema } from '../users/schemas/user.schema';
+import { Assistant, AssistantSchema } from '../assistants/schemas/assistant.schema';
 import { Transaction, TransactionSchema } from '../transactions/schemas/transaction.schema';
 
 @Global()
@@ -17,6 +18,7 @@ import { Transaction, TransactionSchema } from '../transactions/schemas/transact
     MongooseModule.forFeature([
       { name: Notification.name, schema: NotificationSchema },
       { name: User.name, schema: UserSchema },
+      { name: Assistant.name, schema: AssistantSchema },
       { name: Transaction.name, schema: TransactionSchema },
     ]),
     BullModule.registerQueue({

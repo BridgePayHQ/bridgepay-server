@@ -40,6 +40,9 @@ export class Notification {
 
   @Prop({ type: Object, default: {} })
   metadata: Record<string, any>;
+
+  @Prop({ type: String, enum: ['user', 'assistant'], default: 'user' })
+  receiver_type: 'user' | 'assistant';
 }
 
 export type NotificationDocument = Notification & Document;
