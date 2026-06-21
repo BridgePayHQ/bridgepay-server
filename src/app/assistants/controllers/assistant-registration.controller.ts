@@ -115,7 +115,7 @@ export class AssistantRegistrationController {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
-      path: '/api/v1/auth',
+      path: '/api/v1/auth/assistant',
       maxAge: 30 * 24 * 60 * 60 * 1000,
     });
 

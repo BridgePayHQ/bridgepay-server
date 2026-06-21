@@ -110,7 +110,7 @@ export class AssistantAuthController {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
-      path: '/api/v1/auth',
+      path: '/api/v1/auth/assistant',
       maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
     });
 
@@ -164,7 +164,7 @@ export class AssistantAuthController {
         httpOnly: true,
         secure: process.env.NODE_ENV === 'production',
         sameSite: 'lax',
-        path: '/api/v1/auth',
+        path: '/api/v1/auth/assistant',
         maxAge: 30 * 24 * 60 * 60 * 1000,
       });
 
@@ -174,11 +174,38 @@ export class AssistantAuthController {
         httpOnly: true,
         secure: process.env.NODE_ENV === 'production',
         sameSite: 'lax',
-        path: '/api/v1/auth',
+        path: '/api/v1/auth/assistant',
       });
       if (error instanceof UnauthorizedException) throw error;
       throw new UnauthorizedException('Could not refresh token');
     }
+  }
+
+  @Post('logout')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Assistant Logout',
+    description: 'Revoke the assistant refresh token and clear the browser cookie.',
+  })
+  @ResponseMessage('Logout successful')
+  async logout(
+    @NestRequest() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const cookies = req.cookies as Record<string, unknown> | undefined;
+    const refreshToken = cookies?.['refresh_token'];
+    if (typeof refreshToken === 'string') {
+      await this.assistantAuthService.logout(refreshToken);
+    }
+
+    res.clearCookie('refresh_token', {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      path: '/api/v1/auth/assistant',
+    });
+
+    return null;
   }
 
   @Post('pin')
