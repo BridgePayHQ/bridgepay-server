@@ -858,6 +858,7 @@ export class PaymentRequestsService {
 
     await this.notificationService.enqueueNotification({
       receiver_id: pr.assigned_assistant_id,
+      receiver_type: 'assistant',
       activity_type: NotificationActivityType.CREDIT,
       title: 'Commission Paid',
       message: `Your commission of ₦${commissionNgn.toLocaleString('en-NG', { minimumFractionDigits: 2 })} for ${pr.website_name} has been sent to your account.`,
@@ -1299,6 +1300,19 @@ export class PaymentRequestsService {
     this.logger.log(
       `PR ${requestId} assigned to assistant ${dto.assistant_id} by admin`,
     );
+
+    const totalNgn = ((pr.equivalent_ngn_amount || 0) + (pr.service_fee_ngn || 0)).toLocaleString('en-NG', { minimumFractionDigits: 2 });
+    void this.notificationService.enqueueNotification({
+      receiver_id: dto.assistant_id,
+      receiver_type: 'assistant',
+      activity_type: NotificationActivityType.ACCOUNT,
+      title: 'New Request Assigned',
+      message: `Admin has assigned a payment request for ${pr.website_name} (₦${totalNgn}) to you. Please check your queue.`,
+      reference_id: String(pr._id),
+      reference_type: 'payment_request',
+      metadata: { payment_request_id: String(pr._id), website_name: pr.website_name },
+    });
+
     return this.formatResponse(pr);
   }
 

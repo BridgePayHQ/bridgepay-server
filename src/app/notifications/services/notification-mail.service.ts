@@ -6,6 +6,7 @@ import { Model } from 'mongoose';
 import { MailService } from '../../modules/mail/mail.service';
 import { Notification, NotificationActivityType } from '../schemas/notification.schema';
 import { User, UserDocument } from '../../users/schemas/user.schema';
+import { Assistant, AssistantDocument } from '../../assistants/schemas/assistant.schema';
 import { Transaction, TransactionDocument } from '../../transactions/schemas/transaction.schema';
 
 interface TransactionMetadata {
@@ -26,6 +27,7 @@ export class NotificationMailService {
     private readonly mailService: MailService,
     private readonly configService: ConfigService,
     @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
+    @InjectModel(Assistant.name) private readonly assistantModel: Model<AssistantDocument>,
     @InjectModel(Transaction.name) private readonly transactionModel: Model<TransactionDocument>,
   ) {}
 
@@ -33,15 +35,29 @@ export class NotificationMailService {
     return this.configService.get<string>('MAIL_FROM', 'noreply@bridgepay.com.ng');
   }
 
-  async handleNotificationEmail(notification: Notification) {
-    const user = await this.userModel.findById(notification.receiver_id);
-    if (!user?.email) {
+  async handleNotificationEmail(notification: Notification, receiverType: 'user' | 'assistant' = 'user') {
+    // Resolve recipient from the correct collection
+    const recipient = receiverType === 'assistant'
+      ? await this.assistantModel.findById(notification.receiver_id).select('email firstname lastname')
+      : await this.userModel.findById(notification.receiver_id);
+
+    if (!recipient?.email) {
       this.logger.warn(
-        `Cannot send email for notification: User ${notification.receiver_id} not found or has no email.`,
+        `Cannot send email for notification: ${receiverType} ${notification.receiver_id} not found or has no email.`,
       );
       return;
     }
 
+    if (receiverType === 'assistant') {
+      await this.handleAssistantNotificationEmail(
+        recipient as AssistantDocument,
+        notification,
+      );
+      return;
+    }
+
+    // User email handling (unchanged)
+    const user = recipient as UserDocument;
     switch (notification.activity_type) {
       case NotificationActivityType.CREDIT:
         await this.sendCreditAlert(user, notification);
@@ -62,6 +78,70 @@ export class NotificationMailService {
       default:
         // SYSTEM and KYC notifications are not emailed
         break;
+    }
+  }
+
+  private async handleAssistantNotificationEmail(assistant: AssistantDocument, notification: Notification) {
+    const firstname = assistant.firstname ?? 'Assistant';
+
+    switch (notification.activity_type) {
+      case NotificationActivityType.SECURITY:
+        await this.sendAssistantSecurityEmail(assistant, notification);
+        break;
+      case NotificationActivityType.CREDIT:
+        await this.mailService.sendMail({
+          from: this.fromAddress,
+          to: assistant.email,
+          subject: `BridgePay — ${notification.title}`,
+          html: this.buildProfileUpdateHtml(firstname, notification.title, notification.message),
+          text: this.buildProfileUpdateText(firstname, notification.title, notification.message),
+        });
+        break;
+      case NotificationActivityType.ACCOUNT:
+        await this.mailService.sendMail({
+          from: this.fromAddress,
+          to: assistant.email,
+          subject: `BridgePay — ${notification.title}`,
+          html: this.buildProfileUpdateHtml(firstname, notification.title, notification.message),
+          text: this.buildProfileUpdateText(firstname, notification.title, notification.message),
+        });
+        break;
+      default:
+        // SYSTEM, KYC, TRANSFER not emailed for assistants
+        break;
+    }
+  }
+
+  private async sendAssistantSecurityEmail(assistant: AssistantDocument, notification: Notification) {
+    const meta = (notification.metadata ?? {}) as Record<string, unknown>;
+    const loginType = meta.login_type as 'trusted' | 'new_ip' | undefined;
+    const ipAddress = meta.ip_address as string | null | undefined;
+    const firstname = assistant.firstname ?? 'Assistant';
+
+    if (loginType === 'trusted') {
+      await this.mailService.sendMail({
+        from: this.fromAddress,
+        to: assistant.email,
+        subject: 'BridgePay — Successful Login',
+        html: this.buildLoginSuccessHtml(firstname, ipAddress ?? null),
+        text: this.buildLoginSuccessText(firstname),
+      });
+    } else if (loginType === 'new_ip') {
+      await this.mailService.sendMail({
+        from: this.fromAddress,
+        to: assistant.email,
+        subject: 'BridgePay — New Login Detected',
+        html: this.buildNewLoginWarningHtml(firstname, ipAddress ?? null),
+        text: this.buildNewLoginWarningText(firstname, ipAddress ?? null),
+      });
+    } else {
+      await this.mailService.sendMail({
+        from: this.fromAddress,
+        to: assistant.email,
+        subject: `BridgePay Security — ${notification.title}`,
+        html: this.buildSecurityConfirmationHtml(firstname, notification.title, notification.message),
+        text: this.buildSecurityConfirmationText(firstname, notification.title, notification.message),
+      });
     }
   }
 

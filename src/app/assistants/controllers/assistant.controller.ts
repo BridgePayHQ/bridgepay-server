@@ -58,6 +58,17 @@ export class AssistantController {
     return this.assistantService.toggleOnlineStatus(req.user.id, body.is_online);
   }
 
+  @Patch('notification-preferences')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Update assistant notification preferences' })
+  @ResponseMessage('Notification preferences updated successfully')
+  async updateNotificationPreferences(
+    @NestRequest() req: AuthenticatedRequest,
+    @Body() body: Partial<{ push_enabled: boolean; email_enabled: boolean; product_updates: boolean; transaction_alerts: boolean }>,
+  ) {
+    return this.assistantService.updateNotificationPreferences(req.user.id, body);
+  }
+
   @Get('transactions/recent')
   @ApiOperation({ summary: 'Get last 10 transactions (commissions + withdrawals)' })
   @ResponseMessage('Recent transactions fetched')

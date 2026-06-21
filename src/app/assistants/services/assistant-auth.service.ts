@@ -283,6 +283,21 @@ export class AssistantAuthService {
       sessionId,
     );
 
+    // Send login security notification (fire-and-forget — never block auth)
+    void this.notificationService.enqueueNotification({
+      receiver_id: assistant._id.toString(),
+      receiver_type: 'assistant',
+      activity_type: NotificationActivityType.SECURITY,
+      title: isNewIp ? 'New Login Detected' : 'Successful Login',
+      message: isNewIp
+        ? `A login was detected from a new device or location (${ipAddress ?? 'unknown IP'}). If this was not you, contact support immediately.`
+        : `You logged in successfully${ipAddress ? ` from ${ipAddress}` : ''}.`,
+      metadata: {
+        login_type: isNewIp ? 'new_ip' : 'trusted',
+        ip_address: ipAddress ?? null,
+      },
+    });
+
     return {
       accessToken,
       refreshToken,
@@ -342,6 +357,7 @@ export class AssistantAuthService {
 
     await this.notificationService.enqueueNotification({
       receiver_id: assistantId,
+      receiver_type: 'assistant',
       activity_type: NotificationActivityType.SECURITY,
       title: 'Authenticator App Enabled',
       message: 'Two-factor authentication via authenticator app has been enabled on your account.',
@@ -374,6 +390,7 @@ export class AssistantAuthService {
 
     await this.notificationService.enqueueNotification({
       receiver_id: assistantId,
+      receiver_type: 'assistant',
       activity_type: NotificationActivityType.SECURITY,
       title: 'Authenticator App Disabled',
       message: 'Two-factor authentication via authenticator app has been disabled. If you did not do this, contact support immediately.',
@@ -530,6 +547,14 @@ export class AssistantAuthService {
     );
 
     this.logger.log(`Password reset successful for assistant ${assistant.email}`);
+
+    void this.notificationService.enqueueNotification({
+      receiver_id: assistant._id.toString(),
+      receiver_type: 'assistant',
+      activity_type: NotificationActivityType.SECURITY,
+      title: 'Password Changed',
+      message: 'Your BridgePay assistant account password was successfully changed. If you did not initiate this, contact support immediately.',
+    });
   }
 
   async logout(rawToken: string): Promise<void> {

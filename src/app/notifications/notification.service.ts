@@ -9,6 +9,7 @@ import { InjectModel } from '@nestjs/mongoose';
 
 export interface NotificationPayload {
   receiver_id: string;
+  receiver_type?: 'user' | 'assistant';
   activity_type: NotificationActivityType;
   title: string;
   message: string;

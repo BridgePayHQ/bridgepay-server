@@ -7,6 +7,7 @@ import { Notification, NotificationActivityType, NotificationDocument } from './
 import { NotificationGateway } from './notification.gateway';
 import { NotificationMailService } from './services/notification-mail.service';
 import { User, UserDocument } from '../users/schemas/user.schema';
+import { Assistant, AssistantDocument } from '../assistants/schemas/assistant.schema';
 
 /** Activity types that map to the transaction_alerts preference. */
 const TRANSACTION_TYPES = new Set<NotificationActivityType>([
@@ -30,6 +31,8 @@ export class NotificationProcessor extends WorkerHost {
     private readonly notificationModel: Model<NotificationDocument>,
     @InjectModel(User.name)
     private readonly userModel: Model<UserDocument>,
+    @InjectModel(Assistant.name)
+    private readonly assistantModel: Model<AssistantDocument>,
     private readonly notificationGateway: NotificationGateway,
     private readonly notificationMailService: NotificationMailService,
   ) {
@@ -79,9 +82,12 @@ export class NotificationProcessor extends WorkerHost {
 
       this.logger.log(`Delivering notification for user: ${notification.receiver_id}`);
 
-      // 2. Resolve user notification preferences.
-      const user = await this.userModel.findById(notification.receiver_id).select('notification_preferences');
-      const prefs = user?.notification_preferences ?? {
+      // 2. Resolve notification preferences from the correct entity type.
+      const receiverType = notification.receiver_type ?? 'user';
+      const entity = receiverType === 'assistant'
+        ? await this.assistantModel.findById(notification.receiver_id).select('notification_preferences')
+        : await this.userModel.findById(notification.receiver_id).select('notification_preferences');
+      const prefs = entity?.notification_preferences ?? {
         push_enabled: true,
         email_enabled: true,
         product_updates: true,
@@ -103,27 +109,27 @@ export class NotificationProcessor extends WorkerHost {
             is_read: notification.is_read,
             metadata: notification.metadata,
           });
-          this.logger.log(`Notification sent to user via Socket: ${notification.receiver_id}`);
+          this.logger.log(`Notification sent to ${receiverType} via Socket: ${notification.receiver_id}`);
         } catch (socketErr: unknown) {
           this.logger.warn(
             `Socket emit failed (non-fatal): ${socketErr instanceof Error ? socketErr.message : String(socketErr)}`,
           );
         }
       } else {
-        this.logger.debug(`Push suppressed for user ${notification.receiver_id} (activity: ${notification.activity_type})`);
+        this.logger.debug(`Push suppressed for ${receiverType} ${notification.receiver_id} (activity: ${notification.activity_type})`);
       }
 
       // 4. Send Email.
       if (canEmail) {
         await this.notificationMailService
-          .handleNotificationEmail(notification)
+          .handleNotificationEmail(notification, receiverType)
           .catch((err: unknown) =>
             this.logger.error(
-              `Failed to send notification email for user ${notification.receiver_id}: ${err instanceof Error ? err.message : String(err)}`,
+              `Failed to send notification email for ${receiverType} ${notification.receiver_id}: ${err instanceof Error ? err.message : String(err)}`,
             ),
           );
       } else {
-        this.logger.debug(`Email suppressed for user ${notification.receiver_id} (activity: ${notification.activity_type})`);
+        this.logger.debug(`Email suppressed for ${receiverType} ${notification.receiver_id} (activity: ${notification.activity_type})`);
       }
 
       return { success: true, notificationId: notification._id };
