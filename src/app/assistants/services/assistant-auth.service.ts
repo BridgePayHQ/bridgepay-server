@@ -531,4 +531,8 @@ export class AssistantAuthService {
 
     this.logger.log(`Password reset successful for assistant ${assistant.email}`);
   }
+
+  async logout(rawToken: string): Promise<void> {
+    await this.refreshTokenService.revokeRefreshToken(rawToken);
+  }
 }
