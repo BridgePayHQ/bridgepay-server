@@ -265,8 +265,9 @@ export class PaymentRequestsService {
 
     const wallet = await this.walletService.findByUserId(userId);
     if (!wallet || wallet.balance < totalKobo) {
+      const shortfallNgn = ((totalKobo - (wallet?.balance ?? 0)) / 100).toFixed(2);
       throw new CustomException(
-        'Insufficient wallet balance to fund this payment request.',
+        `Insufficient wallet balance. Please fund your account with at least ₦${shortfallNgn} to proceed.`,
         400,
         ErrorCodes.INSUFFICIENT_FUNDS,
       );
@@ -1270,6 +1271,12 @@ export class PaymentRequestsService {
   // ── Admin: Assign to assistant ────────────────────────────────────────────
 
   async adminAssign(requestId: string, dto: AssignPaymentRequestDto) {
+    const assistant = await this.assistantModel.findById(dto.assistant_id).select('status').lean();
+    if (!assistant) throw new NotFoundException('Payment assistant not found');
+    if (assistant.status !== UserStatus.ACTIVE) {
+      throw new BadRequestException('Cannot assign to an inactive assistant');
+    }
+
     const pr = await this.paymentRequestModel.findOneAndUpdate(
       { _id: requestId, status: PaymentRequestStatus.FUNDED },
       {
@@ -1389,6 +1396,10 @@ export class PaymentRequestsService {
 
     if (query.status) {
       filter.status = query.status;
+    }
+
+    if (query.is_online !== undefined) {
+      filter.is_online = query.is_online;
     }
 
     if (query.search) {
