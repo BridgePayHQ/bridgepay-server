@@ -255,6 +255,23 @@ export class AdminService {
     };
   }
 
+  async getUsersMetrics() {
+    const startOfMonth = new Date();
+    startOfMonth.setDate(1);
+    startOfMonth.setHours(0, 0, 0, 0);
+
+    const [total, active, inactive, suspended, deactivated, newThisMonth] = await Promise.all([
+      this.userModel.countDocuments(),
+      this.userModel.countDocuments({ status: UserStatus.ACTIVE }),
+      this.userModel.countDocuments({ status: UserStatus.INACTIVE }),
+      this.userModel.countDocuments({ status: UserStatus.SUSPENDED }),
+      this.userModel.countDocuments({ status: UserStatus.DEACTIVATED }),
+      this.userModel.countDocuments({ created_at: { $gte: startOfMonth } }),
+    ]);
+
+    return { total, active, inactive, suspended, deactivated, newThisMonth };
+  }
+
   async getPlatformTransactions(query: PlatformTransactionFiltersDto) {
     const { section = PlatformTransactionSection.BANK_TRANSFERS, transfer_type, mode, page, limit, sort, from, to, status, currency } = query;
 

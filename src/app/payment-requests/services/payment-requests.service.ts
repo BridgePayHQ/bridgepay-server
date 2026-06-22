@@ -1246,6 +1246,45 @@ export class PaymentRequestsService {
     return { username: credentials.username, password: credentials.password };
   }
 
+  // ── Admin: Metrics ────────────────────────────────────────────────────────
+
+  async getPaymentRequestMetrics() {
+    const [total, pending, funded, processing, awaitingConfirmation, disputed, completed, cancelled, volumeResult] =
+      await Promise.all([
+        this.paymentRequestModel.countDocuments(),
+        this.paymentRequestModel.countDocuments({ status: PaymentRequestStatus.PENDING }),
+        this.paymentRequestModel.countDocuments({ status: PaymentRequestStatus.FUNDED }),
+        this.paymentRequestModel.countDocuments({ status: PaymentRequestStatus.PROCESSING }),
+        this.paymentRequestModel.countDocuments({ status: PaymentRequestStatus.AWAITING_CONFIRMATION }),
+        this.paymentRequestModel.countDocuments({ status: PaymentRequestStatus.DISPUTED }),
+        this.paymentRequestModel.countDocuments({ status: PaymentRequestStatus.COMPLETED }),
+        this.paymentRequestModel.countDocuments({ status: PaymentRequestStatus.CANCELLED }),
+        this.paymentRequestModel.aggregate<{ totalVolume: number }>([
+          { $match: { status: PaymentRequestStatus.COMPLETED } },
+          {
+            $group: {
+              _id: null,
+              totalVolume: {
+                $sum: { $add: ['$equivalent_ngn_amount', '$service_fee_ngn'] },
+              },
+            },
+          },
+        ]),
+      ]);
+
+    return {
+      total,
+      pending,
+      funded,
+      processing,
+      awaitingConfirmation,
+      disputed,
+      completed,
+      cancelled,
+      totalVolumeNgn: volumeResult[0]?.totalVolume ?? 0,
+    };
+  }
+
   // ── Admin: List all ───────────────────────────────────────────────────────
 
   async adminFindAll(query: AdminQueryPaymentRequestsDto) {

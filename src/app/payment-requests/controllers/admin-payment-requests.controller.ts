@@ -54,6 +54,13 @@ export class AdminPaymentRequestsController {
   // IMPORTANT: all assistant routes must be declared BEFORE @Get(':id') so
   // the static segment "assistants" is not swallowed by the dynamic param.
 
+  @Get('metrics')
+  @ApiOperation({ summary: 'Get payment request metrics (counts by status + total volume)' })
+  @ResponseMessage('Payment request metrics retrieved successfully')
+  async getMetrics() {
+    return this.paymentRequestsService.getPaymentRequestMetrics();
+  }
+
   @Get('assistants/metrics')
   @ApiOperation({ summary: 'Get payment assistant metrics (total, active, inactive)' })
   @ResponseMessage('Payment assistant metrics retrieved successfully')
