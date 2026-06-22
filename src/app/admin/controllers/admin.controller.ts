@@ -170,6 +170,16 @@ export class AdminController {
 
   // ─── Users ────────────────────────────────────────────────────────────────
 
+  @Get('users/metrics')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get user metrics (counts by status + new this month)' })
+  @ResponseMessage('User metrics retrieved successfully')
+  async getUsersMetrics() {
+    return this.adminService.getUsersMetrics();
+  }
+
   @Get('users')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)

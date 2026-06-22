@@ -109,21 +109,6 @@ export class AssistantPaymentRequestsController {
     return this.paymentRequestsService.completeRequest(req.user.id, id, dto);
   }
 
-  @Post(':id/reject')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary: 'Reject a request and issue a full refund to the user',
-  })
-  @ApiParam({ name: 'id', description: 'Payment request ID' })
-  @ResponseMessage('Payment request rejected and refund initiated')
-  async reject(
-    @NestRequest() req: AuthenticatedRequest,
-    @Param('id') id: string,
-    @Body() dto: RejectPaymentRequestDto,
-  ) {
-    return this.paymentRequestsService.rejectRequest(req.user.id, id, dto);
-  }
-
   @Get(':id/detail')
   @ApiOperation({ summary: 'Get a single payment request detail (must be assigned to me or in funded queue)' })
   @ApiParam({ name: 'id', description: 'Payment request ID' })
