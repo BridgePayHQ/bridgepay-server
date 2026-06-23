@@ -1249,7 +1249,7 @@ export class PaymentRequestsService {
   // ── Admin: Metrics ────────────────────────────────────────────────────────
 
   async getPaymentRequestMetrics() {
-    const [total, pending, funded, processing, awaitingConfirmation, disputed, completed, cancelled, volumeResult] =
+    const [total, pending, funded, processing, awaitingConfirmation, disputed, completed, cancelled, volumeResult, revenueResult] =
       await Promise.all([
         this.paymentRequestModel.countDocuments(),
         this.paymentRequestModel.countDocuments({ status: PaymentRequestStatus.PENDING }),
@@ -1270,6 +1270,22 @@ export class PaymentRequestsService {
             },
           },
         ]),
+        this.paymentRequestModel.aggregate<{ totalRevenue: number }>([
+          { $match: { status: PaymentRequestStatus.COMPLETED } },
+          {
+            $group: {
+              _id: null,
+              totalRevenue: {
+                $sum: {
+                  $subtract: [
+                    '$service_fee_ngn',
+                    { $divide: [{ $ifNull: ['$commission_kobo', 0] }, 100] },
+                  ],
+                },
+              },
+            },
+          },
+        ]),
       ]);
 
     return {
@@ -1282,6 +1298,7 @@ export class PaymentRequestsService {
       completed,
       cancelled,
       totalVolumeNgn: volumeResult[0]?.totalVolume ?? 0,
+      totalRevenueNgn: revenueResult[0]?.totalRevenue ?? 0,
     };
   }
 
