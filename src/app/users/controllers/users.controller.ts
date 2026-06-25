@@ -18,6 +18,7 @@ import { UsersService } from '../services/users.service';
 
 import { SetUsernameDto, UpdateProfileDto, UpdateProfilePictureDto } from '../dtos/users.dto';
 import { UpdateNotificationPreferencesDto } from '../dtos/update-notification-preferences.dto';
+import { SaveFcmTokenDto } from '../dtos/save-fcm-token.dto';
 import { UpdateAddressDto } from '../dtos/address.dto';
 import { TransactionFiltersDto } from '../dtos/transactions-filter.dto';
 import { CreatePinDto, ChangePinDto, ResetPinDto } from '../dtos/security.dto';
@@ -252,6 +253,17 @@ export class UsersController {
   @ResponseMessage('A recovery OTP has been sent to your email for PIN reset')
   async forgotPin(@NestRequest() req: AuthenticatedRequest) {
     await this.usersService.initiatePinReset(req.user.id);
+    return null;
+  }
+
+  @Patch('fcm-token')
+  @ApiOperation({ summary: 'Save or clear device push token' })
+  @ResponseMessage('FCM token updated successfully')
+  async saveFcmToken(
+    @NestRequest() req: AuthenticatedRequest,
+    @Body() dto: SaveFcmTokenDto,
+  ) {
+    await this.usersService.saveFcmToken(req.user.id, dto.fcmToken);
     return null;
   }
 
