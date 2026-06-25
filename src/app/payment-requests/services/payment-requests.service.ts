@@ -677,7 +677,6 @@ export class PaymentRequestsService {
         website_name: updated.website_name,
         website_url: updated.website_url,
         total_ngn: totalNgn,
-        commission_ngn: commissionKobo / 100,
       },
     });
 

@@ -678,6 +678,17 @@ export class UsersService {
     return user.notification_preferences;
   }
 
+  async saveFcmToken(userId: string, token: string | null): Promise<void> {
+    const result = await this.userModel.updateOne(
+      { _id: userId },
+      { $set: { fcmToken: token } },
+    );
+    if (result.matchedCount === 0) {
+      throw new NotFoundException('User not found');
+    }
+    this.logger.log(`FCM token ${token ? 'saved' : 'cleared'} for user ${userId}`);
+  }
+
   /**
    * Deactivates the user's account (soft delete).
    */
