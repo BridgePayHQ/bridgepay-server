@@ -7,6 +7,7 @@ import { NotificationGateway } from './notification.gateway';
 import { NotificationProcessor } from './notification.processor';
 import { NotificationsController } from './controllers/notification.controller';
 import { NotificationMailService } from './services/notification-mail.service';
+import { PushNotificationService } from './services/push-notification.service';
 import { MailModule } from '../modules/mail/mail.module';
 import { User, UserSchema } from '../users/schemas/user.schema';
 import { Assistant, AssistantSchema } from '../assistants/schemas/assistant.schema';
@@ -32,7 +33,8 @@ import { Transaction, TransactionSchema } from '../transactions/schemas/transact
     NotificationGateway,
     NotificationProcessor,
     NotificationMailService,
+    PushNotificationService,
   ],
-  exports: [NotificationService, NotificationMailService],
+  exports: [NotificationService, NotificationMailService, PushNotificationService],
 })
 export class NotificationsModule {}

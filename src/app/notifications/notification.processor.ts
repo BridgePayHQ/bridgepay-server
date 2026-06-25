@@ -6,6 +6,7 @@ import { Model } from 'mongoose';
 import { Notification, NotificationActivityType, NotificationDocument } from './schemas/notification.schema';
 import { NotificationGateway } from './notification.gateway';
 import { NotificationMailService } from './services/notification-mail.service';
+import { PushNotificationService } from './services/push-notification.service';
 import { User, UserDocument } from '../users/schemas/user.schema';
 import { Assistant, AssistantDocument } from '../assistants/schemas/assistant.schema';
 
@@ -35,6 +36,7 @@ export class NotificationProcessor extends WorkerHost {
     private readonly assistantModel: Model<AssistantDocument>,
     private readonly notificationGateway: NotificationGateway,
     private readonly notificationMailService: NotificationMailService,
+    private readonly pushNotificationService: PushNotificationService,
   ) {
     super();
   }
@@ -86,7 +88,7 @@ export class NotificationProcessor extends WorkerHost {
       const receiverType = notification.receiver_type ?? 'user';
       const entity = receiverType === 'assistant'
         ? await this.assistantModel.findById(notification.receiver_id).select('notification_preferences')
-        : await this.userModel.findById(notification.receiver_id).select('notification_preferences');
+        : await this.userModel.findById(notification.receiver_id).select('notification_preferences fcmToken');
       const prefs = entity?.notification_preferences ?? {
         push_enabled: true,
         email_enabled: true,
@@ -117,6 +119,20 @@ export class NotificationProcessor extends WorkerHost {
         }
       } else {
         this.logger.debug(`Push suppressed for ${receiverType} ${notification.receiver_id} (activity: ${notification.activity_type})`);
+      }
+
+      // 3b. FCM push via Expo push service (users only — assistants have no mobile app).
+      if (canPush && receiverType === 'user') {
+        const fcmToken = (entity as UserDocument | null)?.fcmToken ?? null;
+        if (fcmToken) {
+          this.pushNotificationService
+            .sendToToken(fcmToken, notification.title, notification.message)
+            .catch((err: unknown) =>
+              this.logger.warn(
+                `FCM push failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`,
+              ),
+            );
+        }
       }
 
       // 4. Send Email.
