@@ -21,11 +21,12 @@ import { Account, AccountDocument } from '../../auth/schemas/account.schema';
 import {
   Transaction,
   TransactionDocument,
+  TransactionType,
 } from '../../transactions/schemas/transaction.schema';
 import { NotificationActivityType } from '../../notifications/schemas/notification.schema';
 import { NotificationService } from '../../notifications/notification.service';
 import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
-import { TransactionFiltersDto } from '../dtos/transactions-filter.dto';
+import { TransactionFiltersDto, TransactionCategory } from '../dtos/transactions-filter.dto';
 import { UpdateAddressDto } from '../dtos/address.dto';
 import { UpdateProfileDto } from '../dtos/users.dto';
 import { UpdateNotificationPreferencesDto } from '../dtos/update-notification-preferences.dto';
@@ -199,7 +200,13 @@ export class UsersService {
 
     const query: FilterQuery<TransactionDocument> = { user_id: userId };
 
-    if (filters.type) {
+    if (filters.category) {
+      if (filters.category === TransactionCategory.BANK_TRANSFER) {
+        query.type = { $in: [TransactionType.BANK_TRANSFER, TransactionType.BOOK_TRANSFER] };
+      } else if (filters.category === TransactionCategory.PAYMENT_REQUEST) {
+        query.type = TransactionType.PAYMENT_REQUEST;
+      }
+    } else if (filters.type) {
       query.type = filters.type;
     }
 
@@ -260,6 +267,14 @@ export class UsersService {
       user_id: userId,
       status: 'completed', // Only count successful transactions
     };
+
+    if (filters.category) {
+      if (filters.category === TransactionCategory.BANK_TRANSFER) {
+        query.type = { $in: [TransactionType.BANK_TRANSFER, TransactionType.BOOK_TRANSFER] };
+      } else if (filters.category === TransactionCategory.PAYMENT_REQUEST) {
+        query.type = TransactionType.PAYMENT_REQUEST;
+      }
+    }
 
     if (filters.from || filters.to) {
       const dateFilter: { $gte?: Date; $lte?: Date } = {};
