@@ -13,15 +13,20 @@ export class PushNotificationService {
     @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
   ) {}
 
+  /**
+   * Sends an FCM push notification via Expo's push service.
+   * Returns receipt IDs for the successfully enqueued messages so the caller
+   * can schedule a delayed receipt-check job (Gap #4 fix).
+   */
   async sendToToken(
     token: string,
     title: string,
     body: string,
     data?: Record<string, string>,
-  ): Promise<void> {
+  ): Promise<string[]> {
     if (!Expo.isExpoPushToken(token)) {
       this.logger.warn(`Invalid Expo push token — skipping: ${token}`);
-      return;
+      return [];
     }
 
     const message: ExpoPushMessage = {
@@ -32,6 +37,7 @@ export class PushNotificationService {
       ...(data && { data }),
     };
 
+    const receiptIds: string[] = [];
     try {
       const chunks = this.expo.chunkPushNotifications([message]);
       for (const chunk of chunks) {
@@ -42,12 +48,43 @@ export class PushNotificationService {
             if (ticket.details?.error === 'DeviceNotRegistered') {
               await this.clearStaleToken(token);
             }
+          } else {
+            receiptIds.push(ticket.id);
           }
         }
       }
     } catch (err: unknown) {
       this.logger.error(
         `Failed to send Expo push notification: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    return receiptIds;
+  }
+
+  /**
+   * Polls Expo's receipt API for previously sent notifications.
+   * Should be called ~15 minutes after sending to catch delayed delivery failures
+   * (e.g. DeviceNotRegistered) that don't surface in the initial ticket response.
+   */
+  async checkReceipts(receiptIds: string[], fcmToken: string): Promise<void> {
+    try {
+      const chunks = this.expo.chunkPushNotificationReceiptIds(receiptIds);
+      for (const chunk of chunks) {
+        const receipts = await this.expo.getPushNotificationReceiptsAsync(chunk);
+        for (const [, receipt] of Object.entries(receipts)) {
+          if (receipt.status === 'error') {
+            this.logger.warn(
+              `Expo receipt error: ${receipt.message} (${receipt.details?.error ?? 'unknown'})`,
+            );
+            if (receipt.details?.error === 'DeviceNotRegistered') {
+              await this.clearStaleToken(fcmToken);
+            }
+          }
+        }
+      }
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Failed to check push receipts: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }

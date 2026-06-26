@@ -1,5 +1,5 @@
-import { Processor, WorkerHost } from '@nestjs/bullmq';
-import { Job } from 'bullmq';
+import { Processor, WorkerHost, InjectQueue } from '@nestjs/bullmq';
+import { Job, Queue } from 'bullmq';
 import { Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
@@ -23,11 +23,15 @@ const PRODUCT_UPDATE_TYPES = new Set<NotificationActivityType>([
   NotificationActivityType.SYSTEM,
 ]);
 
+type SendNotificationJob = { notificationId: string };
+type CheckReceiptsJob = { receiptIds: string[]; fcmToken: string };
+
 @Processor('notifications')
 export class NotificationProcessor extends WorkerHost {
   private readonly logger = new Logger(NotificationProcessor.name);
 
   constructor(
+    @InjectQueue('notifications') private readonly notificationQueue: Queue,
     @InjectModel(Notification.name)
     private readonly notificationModel: Model<NotificationDocument>,
     @InjectModel(User.name)
@@ -41,11 +45,15 @@ export class NotificationProcessor extends WorkerHost {
     super();
   }
 
-  async process(job: Job<{ notificationId: string }, any, string>): Promise<any> {
+  async process(job: Job<SendNotificationJob | CheckReceiptsJob, any, string>): Promise<any> {
     const { name, data } = job;
 
     if (name === 'send-notification') {
-      return this.handleSendNotification(data);
+      return this.handleSendNotification(data as SendNotificationJob);
+    }
+
+    if (name === 'check-push-receipts') {
+      return this.handleCheckReceipts(data as CheckReceiptsJob);
     }
 
     this.logger.warn(`Unknown job name: ${name}`);
@@ -65,7 +73,7 @@ export class NotificationProcessor extends WorkerHost {
       ? prefs.transaction_alerts
       : PRODUCT_UPDATE_TYPES.has(activityType)
         ? prefs.product_updates
-        : true; // unknown types pass through
+        : true;
 
     return {
       canPush: prefs.push_enabled && categoryEnabled,
@@ -73,9 +81,8 @@ export class NotificationProcessor extends WorkerHost {
     };
   }
 
-  private async handleSendNotification(data: { notificationId: string }) {
+  private async handleSendNotification(data: SendNotificationJob) {
     try {
-      // 1. Fetch from MongoDB
       const notification = await this.notificationModel.findById(data.notificationId);
       if (!notification) {
         this.logger.warn(`Notification not found for id: ${data.notificationId}`);
@@ -84,7 +91,6 @@ export class NotificationProcessor extends WorkerHost {
 
       this.logger.log(`Delivering notification for user: ${notification.receiver_id}`);
 
-      // 2. Resolve notification preferences from the correct entity type.
       const receiverType = notification.receiver_type ?? 'user';
       const entity = receiverType === 'assistant'
         ? await this.assistantModel.findById(notification.receiver_id).select('notification_preferences')
@@ -98,7 +104,8 @@ export class NotificationProcessor extends WorkerHost {
 
       const { canPush, canEmail } = this.resolveAlertPreference(notification.activity_type, prefs);
 
-      // 3. Emit via Socket.io (non-blocking — a missing WS connection must never prevent the email from being sent).
+      // Socket.io — real-time delivery to the web client (bridgepay-client).
+      // The mobile app does NOT listen for this event; it receives FCM push instead.
       if (canPush) {
         try {
           const notificationObj = notification.toObject() as unknown as Record<string, unknown> & { createdAt: Date };
@@ -117,25 +124,45 @@ export class NotificationProcessor extends WorkerHost {
             `Socket emit failed (non-fatal): ${socketErr instanceof Error ? socketErr.message : String(socketErr)}`,
           );
         }
-      } else {
-        this.logger.debug(`Push suppressed for ${receiverType} ${notification.receiver_id} (activity: ${notification.activity_type})`);
       }
 
-      // 3b. FCM push via Expo push service (users only — assistants have no mobile app).
+      // FCM push via Expo (users only — assistants have no mobile app).
+      // Notification tap deep-link data is embedded in the `data` payload so the
+      // mobile app can route directly to the relevant screen when opened.
       if (canPush && receiverType === 'user') {
         const fcmToken = (entity as UserDocument | null)?.fcmToken ?? null;
         if (fcmToken) {
-          this.pushNotificationService
-            .sendToToken(fcmToken, notification.title, notification.message)
-            .catch((err: unknown) =>
-              this.logger.warn(
-                `FCM push failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`,
-              ),
+          try {
+            const receiptIds = await this.pushNotificationService.sendToToken(
+              fcmToken,
+              notification.title,
+              notification.message,
+              {
+                notificationId: notification._id.toString(),
+                type: notification.activity_type,
+                referenceId: notification.reference_id?.toString() ?? '',
+              },
             );
+            // Schedule a receipt check in 15 min to catch delayed DeviceNotRegistered errors.
+            if (receiptIds.length > 0) {
+              await this.notificationQueue.add(
+                'check-push-receipts',
+                { receiptIds, fcmToken },
+                { delay: 15 * 60 * 1000, attempts: 2, removeOnComplete: true, removeOnFail: false },
+              );
+            }
+            this.logger.log(`FCM push sent for user: ${notification.receiver_id}`);
+          } catch (fcmErr: unknown) {
+            this.logger.warn(
+              `FCM push failed (non-fatal): ${fcmErr instanceof Error ? fcmErr.message : String(fcmErr)}`,
+            );
+          }
         }
+      } else if (!canPush) {
+        this.logger.debug(`Push suppressed for ${receiverType} ${notification.receiver_id} (activity: ${notification.activity_type})`);
       }
 
-      // 4. Send Email.
+      // Email.
       if (canEmail) {
         await this.notificationMailService
           .handleNotificationEmail(notification, receiverType)
@@ -153,7 +180,12 @@ export class NotificationProcessor extends WorkerHost {
       const errorMessage = error instanceof Error ? error.message : String(error);
       const errorStack = error instanceof Error ? error.stack : '';
       this.logger.error(`Error processing notification delivery: ${errorMessage}`, errorStack);
-      throw error; // Let BullMQ handle the retry
+      throw error;
     }
+  }
+
+  private async handleCheckReceipts(data: CheckReceiptsJob) {
+    await this.pushNotificationService.checkReceipts(data.receiptIds, data.fcmToken);
+    this.logger.log(`Receipt check complete for token: ${data.fcmToken.slice(0, 20)}...`);
   }
 }

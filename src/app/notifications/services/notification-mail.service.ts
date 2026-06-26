@@ -8,6 +8,7 @@ import { Notification, NotificationActivityType } from '../schemas/notification.
 import { User, UserDocument } from '../../users/schemas/user.schema';
 import { Assistant, AssistantDocument } from '../../assistants/schemas/assistant.schema';
 import { Transaction, TransactionDocument } from '../../transactions/schemas/transaction.schema';
+import { TransactionStatus } from '@common/schemas/status.schema';
 
 interface TransactionMetadata {
   sender_name?: string;
@@ -201,14 +202,24 @@ export class NotificationMailService {
       return;
     }
 
-    // Regular wallet debit — always send receipt
     const tx = await this.getTransactionDetails(notification);
+
+    // Only email a receipt for completed transfers. Failed and expired transfers
+    // are delivered in-app and via push only — sending a debit receipt for a
+    // failed transaction reads as a false success confirmation to the user.
+    if (!tx || tx.status !== TransactionStatus.COMPLETED) {
+      this.logger.debug(
+        `Transfer email suppressed — status=${tx?.status ?? 'no_tx'}, title="${notification.title}", receiver=${notification.receiver_id}`,
+      );
+      return;
+    }
+
     const html = this.buildPremiumTransactionReceiptHtml(user, notification, tx, false);
 
     await this.mailService.sendMail({
       from: this.fromAddress,
       to: user.email,
-      subject: `BridgePay Debit Alert: ₦${tx ? (tx.amount / 100).toLocaleString('en-NG', { minimumFractionDigits: 2 }) : ''} Transferred`,
+      subject: `BridgePay Debit Alert: ₦${(tx.amount / 100).toLocaleString('en-NG', { minimumFractionDigits: 2 })} Transferred`,
       html,
       text: `${notification.title}\n\n${notification.message}`,
     });
