@@ -7,7 +7,7 @@ export class SaveFcmTokenDto {
     nullable: true,
     example: 'ExponentPushToken[xxxxxxxxxxxxxxxxxxxx]',
   })
-  @ValidateIf((o) => o.fcmToken !== null)
+  @ValidateIf((o: { fcmToken: unknown }) => o.fcmToken !== null)
   @IsString()
   fcmToken: string | null;
 }

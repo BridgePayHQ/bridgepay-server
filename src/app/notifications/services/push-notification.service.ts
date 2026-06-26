@@ -25,7 +25,7 @@ export class PushNotificationService {
     data?: Record<string, string>,
   ): Promise<string[]> {
     if (!Expo.isExpoPushToken(token)) {
-      this.logger.warn(`Invalid Expo push token — skipping: ${token}`);
+      this.logger.warn(`Invalid Expo push token — skipping: ${String(token)}`);
       return [];
     }
 
