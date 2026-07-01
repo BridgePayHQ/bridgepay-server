@@ -173,7 +173,7 @@ export class TransfersService {
 
       meta = {
         ...meta,
-        recipient_account_number: dto.identifier,
+        account_number: dto.identifier,
         recipient_name: recipientName,
         bank_code: dto.bank_code,
         bank_name: bankName,
@@ -216,7 +216,7 @@ export class TransfersService {
         recipient_username: recipient.username
           ? `@${recipient.username}`
           : null,
-        recipient_account_number: recipientAccount.account_number,
+        account_number: recipientAccount.account_number,
       };
     }
 
@@ -534,7 +534,7 @@ export class TransfersService {
       // 400 "Invalid reference" rejection that silently rolls back the wallet.
       const freshEnquiry = await this.safeHavenService.transfers().nameEnquiry({
         bankCode: pendingTx.meta.bank_code as string,
-        accountNumber: pendingTx.meta.recipient_account_number as string,
+        accountNumber: (pendingTx.meta.account_number ?? pendingTx.meta.recipient_account_number) as string,
       });
       this.safeHavenAuditLog.log({
         user_id: senderId,
@@ -551,8 +551,7 @@ export class TransfersService {
       const transferPayload = {
         nameEnquiryReference: freshEnquiry.sessionId,
         debitAccountNumber: senderAccount.account_number,
-        beneficiaryAccountNumber: pendingTx.meta
-          .recipient_account_number as string,
+        beneficiaryAccountNumber: (pendingTx.meta.account_number ?? pendingTx.meta.recipient_account_number) as string,
         beneficiaryAccountName: freshEnquiry.accountName,
         beneficiaryBankCode: pendingTx.meta.bank_code as string,
         amount: pendingTx.meta.amount_naira as number,
@@ -802,9 +801,7 @@ export class TransfersService {
       );
     }
 
-    const recipientAccountNumber = pendingTx.meta.recipient_account_number as
-      | string
-      | null;
+    const recipientAccountNumber = (pendingTx.meta.account_number ?? pendingTx.meta.recipient_account_number) as string | null;
 
     const senderAccount = await this.accountModel.findOne({
       user_id: senderId,
