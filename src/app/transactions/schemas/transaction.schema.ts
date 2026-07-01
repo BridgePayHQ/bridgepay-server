@@ -112,7 +112,9 @@ TransactionSchema.plugin(mongoosePaginate);
 // even when select:false is set, so the transform is the last line of defense.
 interface SerializedTransaction {
   idempotency_key?: string;
+  mode?: string;
   amount?: number;
+  meta?: Record<string, unknown>;
   fee?: {
     total_bridgepay?: number;
     safehaven_fee?: number;
@@ -139,11 +141,24 @@ const stripSensitive = (_doc: any, ret: any): void => {
 
   const totalCharges = totalBridgepay + safehavenFee + applicableVat + applicableStampDuty;
   transaction.total_charges = totalCharges;
-  
+
   const baseAmount = Number(transaction.amount || 0) / 100;
-  transaction.total_amount = transaction.mode === 'CREDIT' 
-    ? baseAmount - totalCharges 
-    : baseAmount + totalCharges;
+  transaction.total_amount =
+    transaction.mode === 'CREDIT'
+      ? baseAmount - totalCharges
+      : baseAmount + totalCharges;
+
+  // Normalize meta.account_number so the client always reads one consistent key.
+  // Different transaction paths store the account under different names:
+  //   DEBIT  → recipient_account_number (bank/book transfers out)
+  //   CREDIT → sender_account_number   (SafeHaven inbound webhook)
+  const meta = transaction.meta;
+  if (meta && !meta.account_number) {
+    meta.account_number =
+      transaction.mode === 'DEBIT'
+        ? meta.recipient_account_number
+        : meta.sender_account_number;
+  }
 };
 TransactionSchema.set('toObject', { transform: stripSensitive });
 TransactionSchema.set('toJSON', { transform: stripSensitive });
