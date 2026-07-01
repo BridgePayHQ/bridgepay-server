@@ -41,6 +41,8 @@ export class FeeService {
     type: TransactionType,
     amountNaira: number,
   ): number {
+    if (type === TransactionType.BOOK_TRANSFER) return 5;
+
     if (type === TransactionType.BANK_TRANSFER) {
       switch (tier) {
         case TierLevel.TIER_1:
