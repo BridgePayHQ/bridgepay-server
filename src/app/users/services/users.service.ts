@@ -26,6 +26,7 @@ import {
 import { NotificationActivityType } from '../../notifications/schemas/notification.schema';
 import { NotificationService } from '../../notifications/notification.service';
 import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
+import { StorageService } from '@common/storage/storage.service';
 import { TransactionFiltersDto, TransactionCategory } from '../dtos/transactions-filter.dto';
 import { UpdateAddressDto } from '../dtos/address.dto';
 import { UpdateProfileDto } from '../dtos/users.dto';
@@ -57,6 +58,7 @@ export class UsersService {
     private readonly safeHavenAuditLog: SafeHavenAuditLogService,
     private readonly eventEmitter: EventEmitter2,
     private readonly settingsService: SettingsService,
+    private readonly storageService: StorageService,
   ) {}
 
   /**
@@ -599,6 +601,8 @@ export class UsersService {
       ? await this.addressModel.findById(user.address_id)
       : null;
 
+    const profilePicture = await this.resolveProfilePictureUrl(user.profilePicture);
+
     return {
       id: user._id.toString(),
       email: user.email,
@@ -615,12 +619,33 @@ export class UsersService {
       tier: user.tier,
       is_verified: user.is_verified,
       totp_enabled: user.totp_enabled,
-      profilePicture: user.profilePicture || null,
+      profilePicture,
       created_at: user.created_at,
     };
   }
 
-
+  /**
+   * The stored profilePicture.url is a time-limited S3 pre-signed URL
+   * (AWS_S3_EXPIRES, 7 days by default). Re-sign it from the stored key on
+   * every read so a picture set weeks ago doesn't 403 in the client.
+   */
+  private async resolveProfilePictureUrl(
+    profilePicture: Record<string, any> | null | undefined,
+  ): Promise<Record<string, any> | null> {
+    if (!profilePicture?.key) {
+      return profilePicture ?? null;
+    }
+    try {
+      const url = await this.storageService.getFileUrl(profilePicture.key);
+      return { ...profilePicture, url };
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Unknown error';
+      this.logger.warn(
+        `Failed to refresh profile picture URL for key ${profilePicture.key}: ${msg}`,
+      );
+      return profilePicture;
+    }
+  }
 
   /**
    * Fetches the user document along with their populated address document.
