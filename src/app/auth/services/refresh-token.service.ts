@@ -5,8 +5,6 @@ import { Model } from 'mongoose';
 import * as crypto from 'crypto';
 import { RefreshToken, RefreshTokenDocument } from '../schemas/refresh-token.schema';
 import { SessionService } from '../../security/services/session.service';
-import { User, UserDocument } from '../../users/schemas/user.schema';
-import { UserStatus } from '@common/enums/status.enum';
 
 @Injectable()
 export class RefreshTokenService {
@@ -17,8 +15,6 @@ export class RefreshTokenService {
   constructor(
     @InjectModel(RefreshToken.name)
     private readonly refreshTokenModel: Model<RefreshTokenDocument>,
-    @InjectModel(User.name)
-    private readonly userModel: Model<UserDocument>,
     private readonly sessionService: SessionService,
   ) {}
 
@@ -75,28 +71,10 @@ export class RefreshTokenService {
       throw new UnauthorizedException('Invalid refresh token');
     }
 
-    // Surface a clear account-status message ahead of the token's own
-    // revoked/expired branches below — otherwise a deactivated/suspended
-    // user whose old token has separately expired sees a confusing
-    // "refresh token expired" error instead of the real reason they're
-    // being signed out.
-    const user = await this.userModel.findById(tokenRecord.user_id).select('is_deactivated status').lean();
-
-    if (!user) {
-      throw new UnauthorizedException('Invalid refresh token');
-    }
-
-    if (user.is_deactivated || user.status === UserStatus.DEACTIVATED) {
-      throw new UnauthorizedException('Your account has been deactivated. Please contact support for assistance.');
-    }
-
-    if (user.status === UserStatus.SUSPENDED) {
-      throw new UnauthorizedException('Your account has been suspended. Please contact support for assistance.');
-    }
-
-    if (user.status === UserStatus.INACTIVE) {
-      throw new UnauthorizedException('Your account is inactive. Please contact support for assistance.');
-    }
+    // Note: this service is shared across all account types (user, admin,
+    // assistant) whose IDs live in different Mongo collections — account
+    // status (deactivated/suspended/etc.) must be checked by each caller
+    // against its own model, not here.
 
     // Token Reuse / Replay Detection:
     // If a token is already revoked, it means it has already been used to perform a rotation once.

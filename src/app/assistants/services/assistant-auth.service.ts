@@ -431,12 +431,18 @@ export class AssistantAuthService {
       await this.refreshTokenService.rotateRefreshToken(rawToken);
 
     const assistant = await this.assistantModel.findById(userId);
-    if (
-      !assistant ||
-      assistant.is_deactivated ||
-      assistant.status === UserStatus.DEACTIVATED
-    ) {
-      throw new UnauthorizedException('Assistant not found or deactivated');
+    if (!assistant) {
+      throw new UnauthorizedException('Assistant not found');
+    }
+    if (assistant.is_deactivated || assistant.status === UserStatus.DEACTIVATED) {
+      throw new UnauthorizedException(
+        'Your account has been deactivated. Please contact support for assistance.',
+      );
+    }
+    if (assistant.status === UserStatus.SUSPENDED) {
+      throw new UnauthorizedException(
+        'Your account has been suspended. Please contact support for assistance.',
+      );
     }
 
     const accessToken = this.jwtService.sign({

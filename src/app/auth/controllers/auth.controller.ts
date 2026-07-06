@@ -244,12 +244,23 @@ export class AuthController {
         await this.refreshTokenService.rotateRefreshToken(refreshToken);
 
       const user = await this.userModel.findById(userId);
-      if (
-        !user ||
-        user.is_deactivated ||
-        user.status === UserStatus.DEACTIVATED
-      ) {
-        throw new UnauthorizedException('User not found or deactivated');
+      if (!user) {
+        throw new UnauthorizedException('User not found');
+      }
+      if (user.is_deactivated || user.status === UserStatus.DEACTIVATED) {
+        throw new UnauthorizedException(
+          'Your account has been deactivated. Please contact support for assistance.',
+        );
+      }
+      if (user.status === UserStatus.SUSPENDED) {
+        throw new UnauthorizedException(
+          'Your account has been suspended. Please contact support for assistance.',
+        );
+      }
+      if (user.status === UserStatus.INACTIVE) {
+        throw new UnauthorizedException(
+          'Your account is inactive. Please contact support for assistance.',
+        );
       }
 
       const accessToken = this.jwtService.sign({
