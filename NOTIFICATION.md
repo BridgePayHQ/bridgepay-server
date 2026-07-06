@@ -14,7 +14,8 @@ Read this before touching anything in `src/app/notifications/`.
 4. [Activity Types & Email Behaviour](#4-activity-types--email-behaviour)
 5. [Security Email Logic](#5-security-email-logic)
 6. [REST API](#6-rest-api)
-7. [Frontend Integration](#7-frontend-integration)
+7. [Frontend Integration (Web / Socket.io)](#7-frontend-integration-web--socketio)
+8. [Mobile Integration (Expo Push)](#8-mobile-integration-expo-push)
 
 ---
 
@@ -37,15 +38,27 @@ Any Service
 │  Step 1: Save to MongoDB (notifications collection)   │
 │           → persists for REST polling / history       │
 │                                                      │
-│  Step 2: Emit via Socket.io                           │
+│  Step 2: Emit via Socket.io (web client only)         │
 │           → real-time push to connected client        │
 │           → non-fatal: failure here never blocks email│
 │                                                      │
-│  Step 3: Send Email                                   │
+│  Step 3: Send FCM push via Expo (mobile app only)     │
+│           → one push per registered device token      │
+│           → non-fatal: failure here never blocks email│
+│           → stale/uninstalled-app tokens are removed  │
+│             automatically (see Section 2)             │
+│                                                      │
+│  Step 4: Send Email                                   │
 │           → template selected by activity_type        │
 │           → some types are not emailed (KYC, SYSTEM)  │
 └──────────────────────────────────────────────────────┘
 ```
+
+The web client and the mobile app receive the *same* notification through two entirely separate
+channels — the web client is not listening for FCM push, and the mobile app is not connected to
+the Socket.io namespace. Both are gated by the same `notification_preferences` (Section 6/8), and
+both only fire if the recipient is a `user` — `assistant` recipients only get the Socket.io step
+(they have no mobile app).
 
 The queue is configured with:
 
@@ -77,9 +90,49 @@ The Socket.io step is wrapped in its own try-catch. If the user is offline, or i
 server has a temporary error, the failure is logged as a warning and the processor continues to
 send the email. A missing WebSocket connection will never prevent the email from being sent.
 
+### Push Notification (FCM via Expo — mobile only)
+
+The mobile app (`bridgepay-mobile`, built with Expo) registers for push using
+`expo-notifications`, which produces an **Expo push token**
+(`ExponentPushToken[...]`) — this is *not* a raw FCM or APNs device token, and cannot be handed
+directly to `firebase-admin` or Apple's APNs. Sending to it requires either Expo's push HTTP API
+or the `expo-server-sdk` npm package, which is what `PushNotificationService`
+(`src/app/notifications/services/push-notification.service.ts`) uses under the hood.
+
+**Token registration**: each signed-in device registers its token via
+`PATCH /users/fcm-token` and can remove just its own token via `DELETE /users/fcm-token` (e.g. on
+logout). Tokens are stored as an array on the user document (`fcmTokens: string[]`) — a user
+signed into BridgePay on two phones gets pushes on both, not just whichever logged in last. See
+[Section 6](#6-rest-api) for the request/response shape.
+
+**Sending**: `PushNotificationService.sendToTokens()` validates each token with
+`Expo.isExpoPushToken()`, sends one Expo push message addressed to all of the user's valid tokens
+at once, and returns a `{ receiptId, token }` pair for each device that accepted the message.
+
+**Stale token cleanup**: Expo can reject a token immediately (`DeviceNotRegistered` in the initial
+send ticket) or only report it later via the receipt API. To catch both:
+- An immediate check runs right after sending.
+- A delayed job (`check-push-receipts`, scheduled 15 minutes out via the same BullMQ queue) polls
+  Expo's receipt endpoint for each `receiptId` and clears any token that comes back
+  `DeviceNotRegistered` (uninstalled app, revoked notification permission, factory-reset device,
+  etc.) — `$pull`-ed from `fcmTokens` so it never gets an unnecessary send attempt again.
+
+**Deep-link payload**: every push carries a `data` object so the mobile app can route the tap to
+the right screen without an extra API round-trip:
+
+```json
+{
+  "notificationId": "664abc123...",
+  "type": "transfer",       // same enum as activity_type: transfer | credit | security | kyc | account
+  "referenceId": "664def..." // the linked transaction/request _id, empty string if none
+}
+```
+
+See [Section 8](#8-mobile-integration-expo-push) for how the mobile client consumes this.
+
 ### Email
 
-After the Socket.io step, a transactional email is sent. The template and subject line are
+After the push/socket steps, a transactional email is sent. The template and subject line are
 chosen based on `activity_type` (see [Section 4](#4-activity-types--email-behaviour)).
 
 ---
@@ -104,6 +157,15 @@ updatedAt         Date          Auto-set by timestamps
 Indexes:
 - `{ receiver_id: 1, is_read: 1 }` — for unread count queries
 - `{ createdAt: -1 }` — for sorted history queries
+
+Separately, on the **User** document (`src/app/users/schemas/user.schema.ts`):
+
+```
+fcmTokens         string[]      Expo push tokens, one per registered device (default [])
+```
+
+This is what `PushNotificationService` reads to know where to send FCM push notifications for
+that user — see [Section 2](#2-delivery-channels).
 
 ---
 
@@ -213,9 +275,30 @@ Response:
 }
 ```
 
+### Register / remove a device push token
+
+```
+PATCH /api/v1/users/fcm-token
+Authorization: Bearer <access_token>
+Body: { "fcmToken": "ExponentPushToken[xxxxxxxxxxxxxxxxxxxx]" }
+```
+
+Adds the token to the user's `fcmTokens` array (deduped — safe to call again with the same
+token). Call this once per app session after notification permission is granted.
+
+```
+DELETE /api/v1/users/fcm-token
+Authorization: Bearer <access_token>
+Body: { "fcmToken": "ExponentPushToken[xxxxxxxxxxxxxxxxxxxx]" }
+```
+
+Removes just this device's token — e.g. on logout, or when the user disables push notifications
+in Settings. Requires the token value itself (not a blanket "clear all"), so other devices signed
+into the same account keep receiving pushes.
+
 ---
 
-## 7. Frontend Integration
+## 7. Frontend Integration (Web / Socket.io)
 
 ### Package
 
@@ -439,4 +522,135 @@ Payload:      { id, activity_type, title, message, createdAt, is_read, metadata 
 
 REST:         GET /api/v1/notifications?page=1&limit=20
 Auth:         Authorization: Bearer <JWT>
+```
+
+---
+
+## 8. Mobile Integration (Expo Push)
+
+This is what `bridgepay-mobile` actually implements — described here so backend changes to the
+push payload or `activity_type` enum can be cross-checked against what the client expects.
+
+### Step 1 — Ask for permission and register the token
+
+Done once per install, typically via an opt-in prompt right after first login (not on app open —
+asking for permission before the user has a reason to say yes gets it denied more often):
+
+```ts
+import * as Notifications from 'expo-notifications';
+
+const { status } = await Notifications.requestPermissionsAsync();
+if (status === 'granted') {
+  const { data: token } = await Notifications.getExpoPushTokenAsync();
+  // token looks like "ExponentPushToken[xxxxxxxxxxxxxxxxxxxx]"
+  await api.patch('/users/fcm-token', { fcmToken: token });
+}
+```
+
+> Expo Go (SDK 53+) no longer supports remote push — `getExpoPushTokenAsync()` will not return a
+> usable token there. This only works in a dev-client or EAS build.
+
+### Step 2 — Re-register on every authenticated app start, and on token rotation
+
+Expo tokens can change (reinstall, restore, project changes) while the app is closed, so
+re-register on every cold start where a session already exists, in addition to listening for
+live rotation while the app is open:
+
+```ts
+useEffect(() => {
+  if (!accessToken) return;
+  getPermissionStatus().then((status) => {
+    if (status === 'granted') registerPushToken();
+  });
+}, [accessToken]);
+
+useEffect(() => {
+  if (!accessToken) return;
+  const sub = Notifications.addPushTokenListener((tokenData) => {
+    api.patch('/users/fcm-token', { fcmToken: tokenData.data });
+  });
+  return () => sub.remove();
+}, [accessToken]);
+```
+
+### Step 3 — Android notification channel
+
+Android 8+ requires a channel for heads-up banners and sound — create it once at app load,
+before any notification can arrive:
+
+```ts
+if (Platform.OS === 'android') {
+  Notifications.setNotificationChannelAsync('default', {
+    name: 'General',
+    importance: Notifications.AndroidImportance.HIGH,
+    vibrationPattern: [0, 250, 250, 250],
+    lightColor: '#9244D4',
+    sound: 'default',
+  });
+}
+```
+
+### Step 4 — Handle the notification handler + tap routing
+
+```ts
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldPlaySound: true,
+    shouldShowAlert: true,
+    shouldShowBanner: true,
+    shouldShowList: true,
+    shouldSetBadge: false,
+  }),
+});
+```
+
+The `data` payload sent by the server (Section 2) drives deep-linking on tap:
+
+| `data.type` | Client routes to |
+|---|---|
+| `transfer` / `credit` | Transaction detail screen (`/(transactions)/:referenceId`) |
+| `security` | Security settings screen |
+| `kyc` / `account` | Personal Info screen |
+| anything else | Transactions tab |
+
+Cover all three ways a tap can reach the app:
+
+```ts
+// Cold start — app was killed, tap launched it
+Notifications.getLastNotificationResponseAsync().then((response) => {
+  if (response) routeFromNotification(response);
+});
+
+// Backgrounded — app was already running
+Notifications.addNotificationResponseReceivedListener((response) => {
+  routeFromNotification(response);
+});
+
+// Foreground arrival — update state immediately without waiting for a tap
+// (e.g. refresh balance the instant a `credit`/`transfer` push lands)
+Notifications.addNotificationReceivedListener((notification) => {
+  const { type } = notification.request.content.data;
+  if (type === 'credit' || type === 'transfer') invalidateBalanceQueries();
+});
+```
+
+### Step 5 — Remove the token on logout
+
+Removes only this device's entry so other devices signed into the same account keep receiving
+pushes:
+
+```ts
+async function clearPushToken() {
+  const { data: token } = await Notifications.getExpoPushTokenAsync();
+  await api.delete('/users/fcm-token', { data: { fcmToken: token } });
+}
+```
+
+### Quick reference (mobile)
+
+```
+Register:   PATCH /api/v1/users/fcm-token   { fcmToken }
+Remove:     DELETE /api/v1/users/fcm-token  { fcmToken }
+Payload:    { notificationId, type, referenceId }
+Type enum:  transfer | credit | security | kyc | account
 ```
