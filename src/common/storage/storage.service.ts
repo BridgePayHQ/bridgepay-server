@@ -32,9 +32,7 @@ export class StorageService {
 
   async uploadFile(file: Express.Multer.File, folder?: string): Promise<{ url: string; key: string; size: number }> {
     folder ??= this.basePath;
-    const fileExtension = extname(file.originalname).toLowerCase();
-    const fileName = `${uuidv4()}${fileExtension}`;
-    const key = `${folder}/${fileName}`;
+    let fileExtension = extname(file.originalname).toLowerCase();
 
     let buffer = file.buffer;
     let mimetype = file.mimetype;
@@ -44,18 +42,30 @@ export class StorageService {
       try {
         const image = sharp(file.buffer);
         const metadata = await image.metadata();
-        
-        buffer = await image
-          .resize(1200, 1200, { fit: 'inside', withoutEnlargement: true })
-          .toBuffer();
-        
-        mimetype = metadata.format ? `image/${metadata.format}` : file.mimetype;
+        const resized = image.resize(1200, 1200, { fit: 'inside', withoutEnlargement: true });
+
+        // HEIC/HEIF (sharp reports both as format "heif") isn't broadly
+        // compatible with browsers/S3 previews — always normalize it to a
+        // real JPEG, regardless of what extension/mimetype the original
+        // asset claimed (iOS camera/Photos captures routinely mislabel HEIC
+        // bytes as .jpg).
+        if (metadata.format === 'heif') {
+          buffer = await resized.jpeg({ quality: 85 }).toBuffer();
+          mimetype = 'image/jpeg';
+          fileExtension = '.jpg';
+        } else {
+          buffer = await resized.toBuffer();
+          mimetype = metadata.format ? `image/${metadata.format}` : file.mimetype;
+        }
       } catch (error) {
         const msg = error instanceof Error ? error.message : 'Unknown error';
         this.logger.error(`Sharp processing failed: ${msg}`);
         throw new BadRequestException(`Invalid image buffer: failed to process or optimize image. Details: ${msg}`);
       }
     }
+
+    const fileName = `${uuidv4()}${fileExtension}`;
+    const key = `${folder}/${fileName}`;
 
     try {
       const upload = new Upload({
