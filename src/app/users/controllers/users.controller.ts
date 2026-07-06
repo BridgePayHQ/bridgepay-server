@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -257,13 +258,24 @@ export class UsersController {
   }
 
   @Patch('fcm-token')
-  @ApiOperation({ summary: 'Save or clear device push token' })
-  @ResponseMessage('FCM token updated successfully')
+  @ApiOperation({ summary: "Register this device's push token (multiple devices per user supported)" })
+  @ResponseMessage('FCM token registered successfully')
   async saveFcmToken(
     @NestRequest() req: AuthenticatedRequest,
     @Body() dto: SaveFcmTokenDto,
   ) {
-    await this.usersService.saveFcmToken(req.user.id, dto.fcmToken);
+    await this.usersService.addFcmToken(req.user.id, dto.fcmToken);
+    return null;
+  }
+
+  @Delete('fcm-token')
+  @ApiOperation({ summary: "Remove this device's push token (e.g. on logout) without affecting other devices" })
+  @ResponseMessage('FCM token removed successfully')
+  async removeFcmToken(
+    @NestRequest() req: AuthenticatedRequest,
+    @Body() dto: SaveFcmTokenDto,
+  ) {
+    await this.usersService.removeFcmToken(req.user.id, dto.fcmToken);
     return null;
   }
 

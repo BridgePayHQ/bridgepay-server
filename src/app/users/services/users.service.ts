@@ -35,6 +35,8 @@ import { NotificationPreferences } from '../schemas/user.schema';
 import { Address, AddressDocument } from '@common/schemas/address.schema';
 import { SafeHavenAuditLogService, SafeHavenOperationType } from '../../audit/safehaven-audit-log.service';
 import { SettingsService } from '../../master/settings/services/settings.service';
+import { RefreshTokenService } from '../../auth/services/refresh-token.service';
+import { SessionService } from '../../security/services/session.service';
 
 export type UserWithAddress = Partial<User> & { address?: Partial<Address> | null };
 
@@ -59,6 +61,8 @@ export class UsersService {
     private readonly eventEmitter: EventEmitter2,
     private readonly settingsService: SettingsService,
     private readonly storageService: StorageService,
+    private readonly refreshTokenService: RefreshTokenService,
+    private readonly sessionService: SessionService,
   ) {}
 
   /**
@@ -718,15 +722,26 @@ export class UsersService {
     return user.notification_preferences;
   }
 
-  async saveFcmToken(userId: string, token: string | null): Promise<void> {
+  async addFcmToken(userId: string, token: string): Promise<void> {
     const result = await this.userModel.updateOne(
       { _id: userId },
-      { $set: { fcmToken: token } },
+      { $addToSet: { fcmTokens: token } },
     );
     if (result.matchedCount === 0) {
       throw new NotFoundException('User not found');
     }
-    this.logger.log(`FCM token ${token ? 'saved' : 'cleared'} for user ${userId}`);
+    this.logger.log(`FCM token registered for user ${userId}`);
+  }
+
+  async removeFcmToken(userId: string, token: string): Promise<void> {
+    const result = await this.userModel.updateOne(
+      { _id: userId },
+      { $pull: { fcmTokens: token } },
+    );
+    if (result.matchedCount === 0) {
+      throw new NotFoundException('User not found');
+    }
+    this.logger.log(`FCM token removed for user ${userId}`);
   }
 
   /**
@@ -745,6 +760,14 @@ export class UsersService {
     if (result.matchedCount === 0) {
       throw new NotFoundException('User not found');
     }
+
+    // Deactivation must immediately kill any already-issued sessions/tokens —
+    // otherwise a cached access/refresh token on a device keeps working until
+    // its own TTL naturally expires, long after the account was deactivated.
+    await Promise.all([
+      this.refreshTokenService.revokeAllForUser(userId),
+      this.sessionService.revokeAllSessionsForUser(userId),
+    ]);
 
     this.logger.log(`Account deactivated for user ${userId}`);
 

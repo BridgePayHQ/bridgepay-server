@@ -249,8 +249,10 @@ export class User {
   })
   notification_preferences: NotificationPreferences;
 
-  @Prop({ required: false, nullable: true, default: null })
-  fcmToken?: string;
+  // One Expo push token per registered device — a user can be signed in on
+  // multiple devices simultaneously and all of them should receive pushes.
+  @Prop({ type: [String], default: [] })
+  fcmTokens: string[];
 
   @Prop({ type: Object, required: false, default: null })
   profilePicture?: Record<string, any>;

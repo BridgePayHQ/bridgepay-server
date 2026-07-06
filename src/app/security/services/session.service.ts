@@ -131,6 +131,17 @@ export class SessionService {
     }
   }
 
+  async revokeAllSessionsForUser(userId: string): Promise<void> {
+    const sessions = await this.sessionModel.find({ user_id: userId });
+    if (sessions.length === 0) return;
+
+    await this.userModel.updateOne(
+      { _id: userId },
+      { $pull: { ip_addresses: { $in: sessions.map((s) => s.ip_address) } } },
+    );
+    await this.sessionModel.deleteMany({ user_id: userId });
+  }
+
   async validateSession(sessionId: string): Promise<boolean> {
     const session = await this.sessionModel.findOne({
       _id: sessionId,

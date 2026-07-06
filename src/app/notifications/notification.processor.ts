@@ -6,7 +6,7 @@ import { Model } from 'mongoose';
 import { Notification, NotificationActivityType, NotificationDocument } from './schemas/notification.schema';
 import { NotificationGateway } from './notification.gateway';
 import { NotificationMailService } from './services/notification-mail.service';
-import { PushNotificationService } from './services/push-notification.service';
+import { PushNotificationService, SentPushReceipt } from './services/push-notification.service';
 import { User, UserDocument } from '../users/schemas/user.schema';
 import { Assistant, AssistantDocument } from '../assistants/schemas/assistant.schema';
 
@@ -24,7 +24,7 @@ const PRODUCT_UPDATE_TYPES = new Set<NotificationActivityType>([
 ]);
 
 type SendNotificationJob = { notificationId: string };
-type CheckReceiptsJob = { receiptIds: string[]; fcmToken: string };
+type CheckReceiptsJob = { entries: SentPushReceipt[] };
 
 @Processor('notifications')
 export class NotificationProcessor extends WorkerHost {
@@ -94,7 +94,7 @@ export class NotificationProcessor extends WorkerHost {
       const receiverType = notification.receiver_type ?? 'user';
       const entity = receiverType === 'assistant'
         ? await this.assistantModel.findById(notification.receiver_id).select('notification_preferences')
-        : await this.userModel.findById(notification.receiver_id).select('notification_preferences fcmToken');
+        : await this.userModel.findById(notification.receiver_id).select('notification_preferences fcmTokens');
       const prefs = entity?.notification_preferences ?? {
         push_enabled: true,
         email_enabled: true,
@@ -130,11 +130,11 @@ export class NotificationProcessor extends WorkerHost {
       // Notification tap deep-link data is embedded in the `data` payload so the
       // mobile app can route directly to the relevant screen when opened.
       if (canPush && receiverType === 'user') {
-        const fcmToken = (entity as UserDocument | null)?.fcmToken ?? null;
-        if (fcmToken) {
+        const fcmTokens = (entity as UserDocument | null)?.fcmTokens ?? [];
+        if (fcmTokens.length > 0) {
           try {
-            const receiptIds = await this.pushNotificationService.sendToToken(
-              fcmToken,
+            const sent = await this.pushNotificationService.sendToTokens(
+              fcmTokens,
               notification.title,
               notification.message,
               {
@@ -144,14 +144,14 @@ export class NotificationProcessor extends WorkerHost {
               },
             );
             // Schedule a receipt check in 15 min to catch delayed DeviceNotRegistered errors.
-            if (receiptIds.length > 0) {
+            if (sent.length > 0) {
               await this.notificationQueue.add(
                 'check-push-receipts',
-                { receiptIds, fcmToken },
+                { entries: sent },
                 { delay: 15 * 60 * 1000, attempts: 2, removeOnComplete: true, removeOnFail: false },
               );
             }
-            this.logger.log(`FCM push sent for user: ${notification.receiver_id}`);
+            this.logger.log(`FCM push sent to ${sent.length} device(s) for user: ${notification.receiver_id}`);
           } catch (fcmErr: unknown) {
             this.logger.warn(
               `FCM push failed (non-fatal): ${fcmErr instanceof Error ? fcmErr.message : String(fcmErr)}`,
@@ -185,7 +185,7 @@ export class NotificationProcessor extends WorkerHost {
   }
 
   private async handleCheckReceipts(data: CheckReceiptsJob) {
-    await this.pushNotificationService.checkReceipts(data.receiptIds, data.fcmToken);
-    this.logger.log(`Receipt check complete for token: ${data.fcmToken.slice(0, 20)}...`);
+    await this.pushNotificationService.checkReceipts(data.entries);
+    this.logger.log(`Receipt check complete for ${data.entries.length} device(s)`);
   }
 }
