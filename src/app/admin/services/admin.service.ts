@@ -1018,8 +1018,18 @@ export class AdminService {
   async rotateAdminRefreshToken(rawToken: string) {
     const { newRawToken, userId, sessionId } = await this.refreshTokenService.rotateRefreshToken(rawToken);
     const admin = await this.adminModel.findById(userId);
-    if (!admin || admin.status === UserStatus.DEACTIVATED || admin.status === UserStatus.SUSPENDED) {
-      throw new UnauthorizedException('Admin not found or deactivated');
+    if (!admin) {
+      throw new UnauthorizedException('Admin not found');
+    }
+    if (admin.status === UserStatus.DEACTIVATED) {
+      throw new UnauthorizedException(
+        'Your account has been deactivated. Please contact support for assistance.',
+      );
+    }
+    if (admin.status === UserStatus.SUSPENDED) {
+      throw new UnauthorizedException(
+        'Your account has been suspended. Please contact support for assistance.',
+      );
     }
     const accessToken = this.jwtService.sign({
       sub: admin._id.toString(),

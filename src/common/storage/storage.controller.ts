@@ -47,9 +47,11 @@ export class StorageController {
           'image/png',
           'image/webp',
           'image/gif',
+          'image/heic',
+          'image/heif',
           'application/pdf',
         ];
-        
+
         if (allowedMimes.includes(file.mimetype)) {
           callback(null, true);
         } else {
@@ -78,6 +80,8 @@ export class StorageController {
       'image/png',
       'image/webp',
       'image/gif',
+      'image/heic',
+      'image/heif',
       'application/pdf',
     ];
 
@@ -85,13 +89,21 @@ export class StorageController {
       throw new BadRequestException(`Security alert: true file type (${trueType.mime}) does not match allowed types.`);
     }
 
-    // 2. Extension validation (prevent extension spoofing/hijacking)
+    // 2. Extension validation (prevent extension spoofing/hijacking).
+    // iOS camera captures and its Photos picker commonly hand back HEIC/HEIF
+    // bytes even when named/declared as .jpg (Apple's default photo format) —
+    // that's legitimate, not spoofing, since storage.service.ts always
+    // transcodes HEIC/HEIF input to real JPEG before it's stored. Genuine
+    // spoofing (e.g. a renamed .exe) still can't produce a HEIC/JPEG/PNG/etc.
+    // magic-byte match, so this stays safe.
     const extensionMimeMap: Record<string, string[]> = {
-      '.jpg': ['image/jpeg'],
-      '.jpeg': ['image/jpeg'],
+      '.jpg': ['image/jpeg', 'image/heic', 'image/heif'],
+      '.jpeg': ['image/jpeg', 'image/heic', 'image/heif'],
       '.png': ['image/png'],
       '.webp': ['image/webp'],
       '.gif': ['image/gif'],
+      '.heic': ['image/heic', 'image/heif'],
+      '.heif': ['image/heif', 'image/heic'],
       '.pdf': ['application/pdf'],
     };
 
