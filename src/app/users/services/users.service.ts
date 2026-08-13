@@ -618,6 +618,7 @@ export class UsersService {
       phone: user.phone ? `${user.phone.phone_country_code}${user.phone.phone_number}` : null,
       address: address ? address.toObject() : null,
       gender: user.gender || null,
+      dob: user.dob || null,
       employment_status: user.employment_status || null,
       status: user.status,
       tier: user.tier,
