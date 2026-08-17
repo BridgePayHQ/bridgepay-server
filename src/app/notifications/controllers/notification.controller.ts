@@ -55,4 +55,22 @@ export class NotificationsController {
   async markAllRead(@CurrentUser('id') userId: string) {
     return await this.notificationService.markAllAsRead(userId);
   }
+
+  @Get('unread-count')
+  @ApiOperation({ summary: 'Get total unread notifications count' })
+  @ResponseMessage('Unread count retrieved successfully')
+  async getUnreadCount(@CurrentUser('id') userId: string) {
+    const count = await this.notificationService.getUnreadCount(userId);
+    return { unreadCount: count };
+  }
+
+  @Get(':id')
+  @ApiOperation({ summary: 'Get a single notification by ID' })
+  @ResponseMessage('Notification retrieved successfully')
+  async getNotificationById(
+    @CurrentUser('id') userId: string,
+    @Param('id') id: string,
+  ) {
+    return await this.notificationService.getById(id, userId);
+  }
 }

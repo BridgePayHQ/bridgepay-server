@@ -127,4 +127,24 @@ export class NotificationService {
       { is_read: true },
     );
   }
+
+  /**
+   * Get the total unread count for a user
+   */
+  async getUnreadCount(userId: string): Promise<number> {
+    return await this.notificationModel.countDocuments({
+      receiver_id: userId,
+      is_read: false,
+    });
+  }
+
+  /**
+   * Get a single notification by ID
+   */
+  async getById(notificationId: string, userId: string) {
+    return await this.notificationModel.findOne({
+      _id: notificationId,
+      receiver_id: userId,
+    });
+  }
 }
