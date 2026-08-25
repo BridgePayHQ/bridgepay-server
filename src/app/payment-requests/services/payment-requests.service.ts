@@ -560,6 +560,16 @@ export class PaymentRequestsService {
     // Set assigned_at timestamp now that we know the update succeeded
     await this.paymentRequestModel.updateOne({ _id: requestId }, { assigned_at: new Date() });
 
+    await this.notificationService.enqueueNotification({
+      receiver_id: pr.user_id,
+      activity_type: NotificationActivityType.TRANSFER,
+      title: 'Request Processing',
+      message: `Your payment request for ${pr.website_name} has been accepted by an assistant and is now processing.`,
+      reference_id: String(pr._id),
+      reference_type: 'payment_request',
+      metadata: {},
+    });
+
     this.logger.log(`PR ${requestId} picked by assistant ${assistantId}`);
     return this.formatResponse(pr);
   }
@@ -1106,7 +1116,7 @@ export class PaymentRequestsService {
         { $facet: {
             processed: [
               { $match: { status: { $in: [PaymentRequestStatus.AWAITING_CONFIRMATION, PaymentRequestStatus.COMPLETED] } } },
-              { $group: { _id: null, total_usd: { $sum: '$target_amount' }, total_ngn: { $sum: { $multiply: ['$target_amount', '$fx_rate_used'] } }, commission_kobo: { $sum: '$commission_kobo' } } },
+              { $group: { _id: null, total_usd: { $sum: '$target_amount' }, total_ngn: { $sum: { $multiply: ['$target_amount', '$fx_rate_used'] } }, commission_kobo: { $sum: '$commission_kobo' }, commission_usd: { $sum: { $divide: [{ $ifNull: ['$commission_kobo', 0] }, { $multiply: [{ $cond: [{ $gt: ['$fx_rate_used', 0] }, '$fx_rate_used', 1500] }, 100] }] } } } },
             ],
             timings: [
               { $match: { status: { $in: [PaymentRequestStatus.AWAITING_CONFIRMATION, PaymentRequestStatus.COMPLETED] }, assigned_at: { $exists: true, $ne: null }, assistant_completed_at: { $exists: true, $ne: null } } },
@@ -1126,12 +1136,12 @@ export class PaymentRequestsService {
       ]),
     ]);
 
-    type StatsProcessed = { total_usd?: number; total_ngn?: number; commission_kobo?: number };
+    type StatsProcessed = { total_usd?: number; total_ngn?: number; commission_kobo?: number; commission_usd?: number };
     type StatsTiming = { avg_hours?: number };
     type StatsFacet = { processed?: StatsProcessed[]; timings?: StatsTiming[] };
 
     const facet = (statsAgg[0] ?? {}) as StatsFacet;
-    const processed: StatsProcessed = (facet.processed ?? [])[0] ?? { total_usd: 0, commission_kobo: 0 };
+    const processed: StatsProcessed = (facet.processed ?? [])[0] ?? { total_usd: 0, commission_kobo: 0, commission_usd: 0 };
     const avgHours: number = ((facet.timings ?? [])[0] ?? { avg_hours: 0 }).avg_hours ?? 0;
     const [countAll, countCompleted, countProcessing, countCancelled, countQueue] = counts as number[];
 
@@ -1151,6 +1161,7 @@ export class PaymentRequestsService {
         total_processed_usd: processed.total_usd ?? 0,
         total_processed_ngn: parseFloat((processed.total_ngn ?? 0).toFixed(2)),
         commission_ngn: (processed.commission_kobo ?? 0) / 100,
+        commission_usd: parseFloat((processed.commission_usd ?? 0).toFixed(2)),
         avg_processing_hours: Math.round(avgHours * 10) / 10,
         payment_success_rate: successRate,
       },
