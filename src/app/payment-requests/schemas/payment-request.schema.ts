@@ -166,4 +166,9 @@ PaymentRequestSchema.virtual('total_ngn_amount').get(function (this: PaymentRequ
   return (this.equivalent_ngn_amount || 0) + (this.service_fee_ngn || 0);
 });
 
+// Virtual for calculating the estimated commission upfront
+PaymentRequestSchema.virtual('estimated_commission_ngn').get(function (this: PaymentRequest) {
+  return (this.service_fee_ngn || 0) * 0.25;
+});
+
 PaymentRequestSchema.plugin(mongoosePaginate);
