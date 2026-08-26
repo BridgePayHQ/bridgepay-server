@@ -272,6 +272,15 @@ export class TransfersService {
       ? createHash('sha256').update(idempotencyKey).digest('hex')
       : undefined;
 
+    const senderAccount = await this.accountModel.findOne({ user_id: senderId });
+
+    meta = {
+      ...meta,
+      sender_name: `${sender.firstname ?? ''} ${sender.lastname ?? ''}`.trim() || 'BridgePay User',
+      sender_account_number: senderAccount?.account_number ?? null,
+      sender_bank_name: senderAccount ? 'BridgePay' : null,
+    };
+
     let pendingTx: TransactionDocument;
     try {
       pendingTx = await this.transactionModel.create({
@@ -960,6 +969,8 @@ export class TransfersService {
           sender_name:
             `${sender.firstname ?? ''} ${sender.lastname ?? ''}`.trim() ||
             'BridgePay User',
+          sender_account_number: senderAccount.account_number,
+          sender_bank_name: 'BridgePay',
           amount_naira: (pendingTx.meta as Record<string, unknown>)
             ?.amount_naira as number,
           original_reference: pendingTx.reference,
