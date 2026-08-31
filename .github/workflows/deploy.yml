@@ -50,7 +50,7 @@ jobs:
             fuser -k 3300/tcp || true
 
             echo "Restarting containers..."
-            PM2_NAME=api IMAGE_NAME=bridgepay-server:latest docker compose -p api up -d
+            PM2_NAME=api IMAGE_NAME=bridgepay-server:latest docker compose -p api up -d --force-recreate
 
   cleanup-production:
     needs: deploy-production
@@ -120,7 +120,7 @@ jobs:
             fuser -k 3301/tcp || true
 
             echo "Restarting containers..."
-            PM2_NAME=staging IMAGE_NAME=bridgepay-server:staging docker compose -p staging up -d
+            PM2_NAME=staging IMAGE_NAME=bridgepay-server:staging docker compose -p staging up -d --force-recreate
 
   cleanup-staging:
     needs: deploy-staging
