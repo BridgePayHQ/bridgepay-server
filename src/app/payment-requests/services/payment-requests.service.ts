@@ -157,6 +157,8 @@ export class PaymentRequestsService {
       serviceFeeNgn = Math.round(usdEquivalent * 0.01 * usdRate * 100) / 100;
     }
 
+    const vatNgn = Math.round(serviceFeeNgn * 0.075 * 100) / 100;
+
     const encryptedCredentials =
       !dto.is_checkout_session && dto.password
         ? this.encryptCredentials({
@@ -181,6 +183,7 @@ export class PaymentRequestsService {
         fx_rate_used: fxRate,
         equivalent_ngn_amount: equivalentNgn,
         service_fee_ngn: serviceFeeNgn,
+        vat_ngn: vatNgn,
         status: PaymentRequestStatus.PENDING,
       });
 
@@ -258,7 +261,7 @@ export class PaymentRequestsService {
   // ── Wallet funding path ────────────────────────────────────────────────────
 
   private async fundViaWallet(userId: string, pr: PaymentRequestDocument) {
-    const totalNgn = pr.equivalent_ngn_amount + pr.service_fee_ngn;
+    const totalNgn = pr.equivalent_ngn_amount + pr.service_fee_ngn + (pr.vat_ngn || 0);
     const totalKobo = Math.round(totalNgn * 100);
     // Principal kobo: equivalent_ngn only (service_fee stored separately as a fee field)
     const principalKobo = Math.round(pr.equivalent_ngn_amount * 100);
@@ -292,8 +295,8 @@ export class PaymentRequestsService {
         amount: principalKobo,
         fee: {
           bridgepay_fee: pr.service_fee_ngn,
-          vat: 0,
-          total_bridgepay: pr.service_fee_ngn,
+          vat: pr.vat_ngn || 0,
+          total_bridgepay: pr.service_fee_ngn + (pr.vat_ngn || 0),
           safehaven_fee: 0,
           safehaven_vat: 0,
           safehaven_stamp_duty: 0,
@@ -379,7 +382,7 @@ export class PaymentRequestsService {
       funding_method: FundingMethod.BANK_TRANSFER,
     });
 
-    const totalNgn = pr.equivalent_ngn_amount + pr.service_fee_ngn;
+    const totalNgn = pr.equivalent_ngn_amount + pr.service_fee_ngn + (pr.vat_ngn || 0);
     // SafeHaven charges 0.5% on incoming NIP transfers, minimum ₦5, capped at ₦75.
     const bankingPartnerFee = Math.max(Math.min(Math.ceil(totalNgn * 0.005 * 100) / 100, 75), 5);
     const amountToSend = totalNgn + bankingPartnerFee;
@@ -418,7 +421,7 @@ export class PaymentRequestsService {
       if (!pendingPr) return;
 
       const totalKobo = Math.round(
-        (pendingPr.equivalent_ngn_amount + pendingPr.service_fee_ngn) * 100,
+        (pendingPr.equivalent_ngn_amount + pendingPr.service_fee_ngn + (pendingPr.vat_ngn || 0)) * 100,
       );
 
       if (event.balance_kobo < totalKobo) {
@@ -672,7 +675,43 @@ export class PaymentRequestsService {
       }
     }
 
-    const totalNgn = updated.equivalent_ngn_amount + updated.service_fee_ngn;
+    // Transfer fee and VAT to revenue account
+    const prAccount =
+      this.configService.get<string>('SAFEHAVEN_PR_ACCOUNT') ||
+      this.configService.get<string>('SAFEHAVEN_DEBIT_ACCOUNT');
+    
+    const revenueAccount = this.configService.get<string>('SAFEHAVEN_PR_REVENUE_ACCOUNT');
+
+    if (prAccount && revenueAccount && (updated.service_fee_ngn > 0 || updated.vat_ngn > 0)) {
+      const bankCode = this.configService.get<string>('SAFEHAVEN_BANK_CODE') ?? '999240';
+      const revenueNgn = updated.service_fee_ngn + (updated.vat_ngn || 0);
+
+      try {
+        const enquiry = await this.safeHavenService.transfers().nameEnquiry({
+          bankCode,
+          accountNumber: revenueAccount,
+        });
+
+        const transferPayload = {
+          nameEnquiryReference: enquiry.sessionId,
+          debitAccountNumber: prAccount,
+          beneficiaryAccountNumber: revenueAccount,
+          beneficiaryAccountName: enquiry.accountName,
+          beneficiaryBankCode: bankCode,
+          amount: revenueNgn,
+          narration: `BridgePay PR Revenue: ${updated.website_name}`,
+          paymentReference: `PR-REV-${ulid()}`,
+          saveBeneficiary: false,
+        };
+
+        await this.safeHavenService.transfers().transfer(transferPayload);
+        this.logger.log(`Transferred ₦${revenueNgn} fee+vat to revenue account for PR ${requestId}`);
+      } catch (err) {
+        this.logger.error(`Failed to transfer fee+vat to revenue account for PR ${requestId}`, err);
+      }
+    }
+
+    const totalNgn = updated.equivalent_ngn_amount + updated.service_fee_ngn + (updated.vat_ngn || 0);
     const shortRef = String(updated._id).substring(0, 8).toUpperCase();
 
     await this.notificationService.enqueueNotification({
@@ -770,13 +809,11 @@ export class PaymentRequestsService {
     const commissionNgn = (pr.commission_kobo ?? 0) / 100;
     const reference = `ASST-COM-${ulid()}`;
 
-    const prAccount =
-      this.configService.get<string>('SAFEHAVEN_PR_ACCOUNT') ||
-      this.configService.get<string>('SAFEHAVEN_DEBIT_ACCOUNT');
+    const prRevenueAccount = this.configService.get<string>('SAFEHAVEN_PR_REVENUE_ACCOUNT');
 
-    if (!prAccount) {
+    if (!prRevenueAccount) {
       throw new CustomException(
-        'Payment request payout account is not configured.',
+        'Payment request revenue account is not configured.',
         500,
         ErrorCodes.INTERNAL_SERVER_ERROR,
       );
@@ -800,7 +837,7 @@ export class PaymentRequestsService {
 
     const transferPayload = {
       nameEnquiryReference: enquiry.sessionId,
-      debitAccountNumber: prAccount,
+      debitAccountNumber: prRevenueAccount,
       beneficiaryAccountNumber: assistant.account_number,
       beneficiaryAccountName: enquiry.accountName,
       beneficiaryBankCode: bankCode,
@@ -1766,7 +1803,7 @@ export class PaymentRequestsService {
   // ── Refund helper ──────────────────────────────────────────────────────────
 
   private async issueRefund(pr: PaymentRequestDocument, reason: string): Promise<void> {
-    const totalNgn = pr.equivalent_ngn_amount + pr.service_fee_ngn;
+    const totalNgn = pr.equivalent_ngn_amount + pr.service_fee_ngn + (pr.vat_ngn || 0);
     const totalKobo = Math.round(totalNgn * 100);
 
     const creditResult = await this.walletService.atomicCredit(pr.user_id, totalKobo);
