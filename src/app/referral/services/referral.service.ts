@@ -131,12 +131,14 @@ export class ReferralService {
     );
 
     return {
-      earnings: result.docs.map((e) => ({
-        ...e,
-        commission_naira: e.commission_kobo / 100,
-        bridgepay_fee_naira: e.bridgepay_fee_kobo / 100,
-        transaction_amount_naira: e.transaction_amount_kobo / 100,
-      })),
+      earnings: result.docs.map((e) => {
+        const { transaction_amount_kobo, ...rest } = e;
+        return {
+          ...rest,
+          commission_naira: e.commission_kobo / 100,
+          bridgepay_fee_naira: e.bridgepay_fee_kobo / 100,
+        };
+      }),
       meta: {
         totalDocs: result.totalDocs,
         limit: result.limit,
