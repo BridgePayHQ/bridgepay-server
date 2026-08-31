@@ -76,6 +76,9 @@ export class PaymentRequest {
   @Prop({ required: true, type: Number })
   service_fee_ngn: number;
 
+  @Prop({ required: true, type: Number, default: 0 })
+  vat_ngn: number;
+
   @Prop({ required: false, type: String, enum: Object.values(FundingMethod) })
   funding_method?: FundingMethod;
 
@@ -163,7 +166,7 @@ export const PaymentRequestSchema = SchemaFactory.createForClass(PaymentRequest)
 
 // Virtual for dynamically calculating the total NGN amount
 PaymentRequestSchema.virtual('total_ngn_amount').get(function (this: PaymentRequest) {
-  return (this.equivalent_ngn_amount || 0) + (this.service_fee_ngn || 0);
+  return (this.equivalent_ngn_amount || 0) + (this.service_fee_ngn || 0) + (this.vat_ngn || 0);
 });
 
 // Virtual for calculating the estimated commission upfront
