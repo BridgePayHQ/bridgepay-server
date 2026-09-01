@@ -61,12 +61,16 @@ export class NotificationProcessor extends WorkerHost {
 
   private resolveAlertPreference(
     activityType: NotificationActivityType,
-    prefs: { push_enabled: boolean; email_enabled: boolean; product_updates: boolean; transaction_alerts: boolean },
-  ): { canPush: boolean; canEmail: boolean } {
+    prefs: { mobile_push_enabled?: boolean; push_enabled: boolean; email_enabled: boolean; product_updates: boolean; transaction_alerts: boolean },
+  ): { canSocket: boolean; canMobilePush: boolean; canEmail: boolean } {
     // SECURITY notifications bypass all category toggles — login and
     // password-change alerts must always reach the user.
     if (activityType === NotificationActivityType.SECURITY) {
-      return { canPush: prefs.push_enabled, canEmail: prefs.email_enabled };
+      return {
+        canSocket: prefs.push_enabled,
+        canMobilePush: prefs.mobile_push_enabled === true,
+        canEmail: prefs.email_enabled,
+      };
     }
 
     const categoryEnabled = TRANSACTION_TYPES.has(activityType)
@@ -76,7 +80,10 @@ export class NotificationProcessor extends WorkerHost {
         : true;
 
     return {
-      canPush: prefs.push_enabled && categoryEnabled,
+      canSocket: prefs.push_enabled && categoryEnabled,
+      // Mobile push is intentionally all-or-nothing. Legacy web/email/category
+      // preferences must never suppress an enabled mobile installation.
+      canMobilePush: prefs.mobile_push_enabled === true,
       canEmail: prefs.email_enabled && categoryEnabled,
     };
   }
@@ -96,17 +103,18 @@ export class NotificationProcessor extends WorkerHost {
         ? await this.assistantModel.findById(notification.receiver_id).select('notification_preferences')
         : await this.userModel.findById(notification.receiver_id).select('notification_preferences fcmTokens');
       const prefs = entity?.notification_preferences ?? {
+        mobile_push_enabled: false,
         push_enabled: true,
         email_enabled: true,
         product_updates: true,
         transaction_alerts: true,
       };
 
-      const { canPush, canEmail } = this.resolveAlertPreference(notification.activity_type, prefs);
+      const { canSocket, canMobilePush, canEmail } = this.resolveAlertPreference(notification.activity_type, prefs);
 
       // Socket.io — real-time delivery to the web client (bridgepay-client).
       // The mobile app does NOT listen for this event; it receives FCM push instead.
-      if (canPush) {
+      if (canSocket) {
         try {
           const notificationObj = notification.toObject() as unknown as Record<string, unknown> & { createdAt: Date };
           this.notificationGateway.sendToUser(notification.receiver_id, 'notification', {
@@ -129,7 +137,7 @@ export class NotificationProcessor extends WorkerHost {
       // FCM push via Expo (users only — assistants have no mobile app).
       // Notification tap deep-link data is embedded in the `data` payload so the
       // mobile app can route directly to the relevant screen when opened.
-      if (canPush && receiverType === 'user') {
+      if (canMobilePush && receiverType === 'user') {
         const fcmTokens = (entity as UserDocument | null)?.fcmTokens ?? [];
         if (fcmTokens.length > 0) {
           try {
@@ -157,9 +165,11 @@ export class NotificationProcessor extends WorkerHost {
               `FCM push failed (non-fatal): ${fcmErr instanceof Error ? fcmErr.message : String(fcmErr)}`,
             );
           }
+        } else {
+          this.logger.warn(`Mobile push enabled but no device tokens are registered for user: ${notification.receiver_id}`);
         }
-      } else if (!canPush) {
-        this.logger.debug(`Push suppressed for ${receiverType} ${notification.receiver_id} (activity: ${notification.activity_type})`);
+      } else if (!canMobilePush && receiverType === 'user') {
+        this.logger.debug(`Mobile push suppressed for user ${notification.receiver_id} (mobile_push_enabled=false)`);
       }
 
       // Email.

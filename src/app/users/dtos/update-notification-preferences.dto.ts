@@ -2,6 +2,11 @@ import { IsBoolean, IsOptional } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 export class UpdateNotificationPreferencesDto {
+  @ApiPropertyOptional({ description: 'Enable or disable all Expo mobile push notifications' })
+  @IsOptional()
+  @IsBoolean()
+  mobile_push_enabled?: boolean;
+
   @ApiPropertyOptional({ description: 'Enable or disable push (WebSocket) notifications' })
   @IsOptional()
   @IsBoolean()
