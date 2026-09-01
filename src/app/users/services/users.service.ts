@@ -726,7 +726,10 @@ export class UsersService {
   async addFcmToken(userId: string, token: string): Promise<void> {
     const result = await this.userModel.updateOne(
       { _id: userId },
-      { $addToSet: { fcmTokens: token } },
+      {
+        $addToSet: { fcmTokens: token },
+        $set: { 'notification_preferences.mobile_push_enabled': true },
+      },
     );
     if (result.matchedCount === 0) {
       throw new NotFoundException('User not found');

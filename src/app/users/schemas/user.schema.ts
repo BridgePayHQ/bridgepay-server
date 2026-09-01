@@ -13,6 +13,7 @@ export interface UserPhone {
 }
 
 export interface NotificationPreferences {
+  mobile_push_enabled: boolean;
   push_enabled: boolean;
   email_enabled: boolean;
   product_updates: boolean;
@@ -235,12 +236,14 @@ export class User {
 
   @Prop({
     type: {
+      mobile_push_enabled: { type: Boolean, default: false },
       push_enabled: { type: Boolean, default: true },
       email_enabled: { type: Boolean, default: true },
       product_updates: { type: Boolean, default: true },
       transaction_alerts: { type: Boolean, default: true },
     },
     default: () => ({
+      mobile_push_enabled: false,
       push_enabled: true,
       email_enabled: true,
       product_updates: true,
