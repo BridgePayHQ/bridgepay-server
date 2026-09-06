@@ -53,6 +53,9 @@ export class Transaction {
   @Prop({ required: false, type: Number, default: null })
   balance?: number;
 
+  @Prop({ required: false, type: Number, default: null })
+  previous_balance?: number;
+
   @Prop({ required: true, type: String })
   currency_code: string;
 
@@ -147,6 +150,16 @@ const stripSensitive = (_doc: any, ret: any): void => {
     transaction.mode === 'CREDIT'
       ? baseAmount - totalCharges
       : baseAmount + totalCharges;
+
+  if (transaction.balance != null) {
+    const balanceKobo = Number(transaction.balance);
+    const amountKobo = Number(transaction.amount || 0);
+    const totalChargesKobo = Math.round(totalCharges * 100);
+    
+    transaction.previous_balance = transaction.mode === 'CREDIT'
+      ? balanceKobo - amountKobo
+      : balanceKobo + amountKobo + totalChargesKobo;
+  }
 
   // Normalize meta.account_number so the client always reads one consistent key.
   // Different transaction paths store the account under different names:

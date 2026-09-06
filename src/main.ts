@@ -192,9 +192,9 @@ Endpoints are protected by roles and permissions:
     })
     .build();
 
-  SwaggerModule.setup('docs', app, () =>
-    SwaggerModule.createDocument(app, swaggerConfig),
-  );
+  // SwaggerModule.setup('docs', app, () =>
+  //   SwaggerModule.createDocument(app, swaggerConfig),
+  // );
 
   const port = process.env.PORT || 3300;
   await app.listen(port);

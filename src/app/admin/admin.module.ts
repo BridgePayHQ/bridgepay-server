@@ -12,6 +12,7 @@ import { UsersModule } from '../users/users.module';
 import { Wallet, WalletSchema } from '../wallets/schemas/wallet.schema';
 import { Account, AccountSchema } from '../auth/schemas/account.schema';
 import { Address, AddressSchema } from '@common/schemas/address.schema';
+import { NextOfKin, NextOfKinSchema } from '@common/schemas/next-of-kin.schema';
 
 @Module({
   imports: [
@@ -22,6 +23,7 @@ import { Address, AddressSchema } from '@common/schemas/address.schema';
       { name: Wallet.name, schema: WalletSchema },
       { name: Account.name, schema: AccountSchema },
       { name: Address.name, schema: AddressSchema },
+      { name: NextOfKin.name, schema: NextOfKinSchema },
     ]),
     MailModule,
     AuthModule,
