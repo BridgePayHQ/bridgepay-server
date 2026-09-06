@@ -47,6 +47,7 @@ export class SettingsService implements OnModuleInit {
         const cadRate = await Convert(1).from('CAD').to('NGN');
         const eurRate = await Convert(1).from('EUR').to('NGN');
         const gbpRate = await Convert(1).from('GBP').to('NGN');
+        const cnyRate = await Convert(1).from('CNY').to('NGN');
         
         await this.settingModel.create({
           key: 'manual_rates',
@@ -54,7 +55,8 @@ export class SettingsService implements OnModuleInit {
             USD: Math.round(usdRate),
             CAD: Math.round(cadRate),
             EUR: Math.round(eurRate),
-            GBP: Math.round(gbpRate)
+            GBP: Math.round(gbpRate),
+            CNY: Math.round(cnyRate)
           }
         });
         this.logger.log('Successfully initialized manual_rates setting.');
@@ -138,12 +140,14 @@ export class SettingsService implements OnModuleInit {
       const cadRate = await Convert(1).from('CAD').to('NGN');
       const eurRate = await Convert(1).from('EUR').to('NGN');
       const gbpRate = await Convert(1).from('GBP').to('NGN');
+      const cnyRate = await Convert(1).from('CNY').to('NGN');
       
       return {
         USD: Math.round(usdRate),
         CAD: Math.round(cadRate),
         EUR: Math.round(eurRate),
-        GBP: Math.round(gbpRate)
+        GBP: Math.round(gbpRate),
+        CNY: Math.round(cnyRate)
       };
     } catch (err) {
       this.logger.error(`Failed to fetch open market rates: ${err instanceof Error ? err.message : String(err)}`);

@@ -20,6 +20,7 @@ import { TransactionType } from '../../transactions/schemas/transaction.schema';
 import { Wallet, WalletDocument } from '../../wallets/schemas/wallet.schema';
 import { Account, AccountDocument } from '../../auth/schemas/account.schema';
 import { Address, AddressDocument } from '@common/schemas/address.schema';
+import { NextOfKin, NextOfKinDocument } from '@common/schemas/next-of-kin.schema';
 import { UsersService } from '../../users/services/users.service';
 import { MailService } from '@app/modules/mail/mail.service';
 import { OtpService } from '@app/auth/services/otp.service';
@@ -40,6 +41,7 @@ export class AdminService {
     @InjectModel(Wallet.name) private readonly walletModel: Model<WalletDocument>,
     @InjectModel(Account.name) private readonly accountModel: Model<AccountDocument>,
     @InjectModel(Address.name) private readonly addressModel: Model<AddressDocument>,
+    @InjectModel(NextOfKin.name) private readonly nokModel: Model<NextOfKinDocument>,
     private readonly usersService: UsersService,
     private readonly configService: ConfigService,
     private readonly mailService: MailService,
@@ -500,7 +502,10 @@ export class AdminService {
     }
 
     if (section === UserDetailsSection.ACCOUNT_INFO) {
-      const address = user.address_id ? await this.addressModel.findById(user.address_id) : null;
+      const [address, nok] = await Promise.all([
+        user.address_id ? this.addressModel.findById(user.address_id) : null,
+        this.nokModel.findOne({ user_id: userId }),
+      ]);
       
       return {
         basic_information: {
@@ -539,7 +544,7 @@ export class AdminService {
         },
         employment_information: {
           employmentStatus: user.employment_status || 'Not specified',
-          nextOfKinId: user.next_of_kin_id || 'Not set',
+          nextOfKinId: nok ? nok._id.toString() : 'Not set',
         }
       };
     }
