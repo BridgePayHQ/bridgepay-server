@@ -21,22 +21,24 @@ jobs:
           docker save -o server-prod.tar bridgepay-server:latest
           sudo chmod 666 server-prod.tar
 
-      - name: Transfer Docker Image to VPS
-        uses: appleboy/scp-action@v0.1.7
+      - name: Setup SSH
+        uses: webfactory/ssh-agent@v0.9.0
         with:
-          host: ${{ secrets.SSH_HOST }}
-          username: ${{ secrets.SSH_USER }}
-          key: ${{ secrets.SSH_PRIVATE_KEY }}
-          source: "server-prod.tar,docker-compose.yml"
-          target: "/var/www/api"
+          ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
+
+      - name: Transfer Docker Image to VPS
+        uses: nick-fields/retry@v3
+        with:
+          timeout_minutes: 10
+          max_attempts: 3
+          retry_wait_seconds: 5
+          command: |
+            ssh -o StrictHostKeyChecking=no ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }} 'mkdir -p /var/www/api'
+            scp -o StrictHostKeyChecking=no server-prod.tar docker-compose.yml ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:/var/www/api/
 
       - name: Load and Run on VPS
-        uses: appleboy/ssh-action@v1.0.3
-        with:
-          host: ${{ secrets.SSH_HOST }}
-          username: ${{ secrets.SSH_USER }}
-          key: ${{ secrets.SSH_PRIVATE_KEY }}
-          script: |
+        run: |
+          ssh -o StrictHostKeyChecking=no ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }} << 'EOF'
             cd /var/www/api
 
             echo "Loading Docker image..."
@@ -51,6 +53,7 @@ jobs:
 
             echo "Restarting containers..."
             PM2_NAME=api IMAGE_NAME=bridgepay-server:latest docker compose -p api up -d --force-recreate
+          EOF
 
   cleanup-production:
     needs: deploy-production
@@ -58,13 +61,14 @@ jobs:
     continue-on-error: true
 
     steps:
-      - name: Prune old images and build cache on VPS
-        uses: appleboy/ssh-action@v1.0.3
+      - name: Setup SSH
+        uses: webfactory/ssh-agent@v0.9.0
         with:
-          host: ${{ secrets.SSH_HOST }}
-          username: ${{ secrets.SSH_USER }}
-          key: ${{ secrets.SSH_PRIVATE_KEY }}
-          script: |
+          ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
+
+      - name: Prune old images and build cache on VPS
+        run: |
+          ssh -o StrictHostKeyChecking=no ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }} << 'EOF'
             echo "Removing dangling images..."
             docker image prune -f
 
@@ -72,10 +76,11 @@ jobs:
             docker builder prune --filter until=24h -f
 
             echo "Removing any leftover tar files..."
-            find /var/www -name "*.tar" -delete
+            find /var/www/api -name "*.tar" -delete
 
             echo "Done. Current disk usage:"
             df -h /
+          EOF
 
   deploy-staging:
     if: github.ref == 'refs/heads/staging'
@@ -91,22 +96,24 @@ jobs:
           docker save -o server-staging.tar bridgepay-server:staging
           sudo chmod 666 server-staging.tar
 
-      - name: Transfer Docker Image to VPS
-        uses: appleboy/scp-action@v0.1.7
+      - name: Setup SSH
+        uses: webfactory/ssh-agent@v0.9.0
         with:
-          host: ${{ secrets.SSH_HOST }}
-          username: ${{ secrets.SSH_USER }}
-          key: ${{ secrets.SSH_PRIVATE_KEY }}
-          source: "server-staging.tar,docker-compose.yml"
-          target: "/var/www/staging"
+          ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
+
+      - name: Transfer Docker Image to VPS
+        uses: nick-fields/retry@v3
+        with:
+          timeout_minutes: 10
+          max_attempts: 3
+          retry_wait_seconds: 5
+          command: |
+            ssh -o StrictHostKeyChecking=no ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }} 'mkdir -p /var/www/staging'
+            scp -o StrictHostKeyChecking=no server-staging.tar docker-compose.yml ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:/var/www/staging/
 
       - name: Load and Run on VPS
-        uses: appleboy/ssh-action@v1.0.3
-        with:
-          host: ${{ secrets.SSH_HOST }}
-          username: ${{ secrets.SSH_USER }}
-          key: ${{ secrets.SSH_PRIVATE_KEY }}
-          script: |
+        run: |
+          ssh -o StrictHostKeyChecking=no ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }} << 'EOF'
             cd /var/www/staging
 
             echo "Loading Docker image..."
@@ -121,6 +128,7 @@ jobs:
 
             echo "Restarting containers..."
             PM2_NAME=staging IMAGE_NAME=bridgepay-server:staging docker compose -p staging up -d --force-recreate
+          EOF
 
   cleanup-staging:
     needs: deploy-staging
@@ -128,13 +136,14 @@ jobs:
     continue-on-error: true
 
     steps:
-      - name: Prune old images and build cache on VPS
-        uses: appleboy/ssh-action@v1.0.3
+      - name: Setup SSH
+        uses: webfactory/ssh-agent@v0.9.0
         with:
-          host: ${{ secrets.SSH_HOST }}
-          username: ${{ secrets.SSH_USER }}
-          key: ${{ secrets.SSH_PRIVATE_KEY }}
-          script: |
+          ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
+
+      - name: Prune old images and build cache on VPS
+        run: |
+          ssh -o StrictHostKeyChecking=no ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }} << 'EOF'
             echo "Removing dangling images..."
             docker image prune -f
 
@@ -142,7 +151,8 @@ jobs:
             docker builder prune --filter until=24h -f
 
             echo "Removing any leftover tar files..."
-            find /var/www -name "*.tar" -delete
+            find /var/www/staging -name "*.tar" -delete
 
             echo "Done. Current disk usage:"
             df -h /
+          EOF
