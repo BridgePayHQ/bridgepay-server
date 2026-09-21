@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
-import Expo, { ExpoPushMessage, ExpoPushTicket } from 'expo-server-sdk';
+import { loadExpoServerSdk } from '@common/utils/load-expo-sdk';
 import { User, UserDocument } from '../../users/schemas/user.schema';
 
 export interface SentPushReceipt {
@@ -11,7 +11,11 @@ export interface SentPushReceipt {
 
 @Injectable()
 export class PushNotificationService {
-  private readonly expo = new Expo();
+  // expo-server-sdk v6 is ESM-only while this Nest application emits
+  // CommonJS. A cached dynamic import preserves the current server module
+  // format and prevents Node from trying to require() the ESM package.
+  private readonly expoSdk = loadExpoServerSdk();
+  private readonly expo = this.expoSdk.then(({ Expo }) => new Expo());
   private readonly logger = new Logger(PushNotificationService.name);
 
   constructor(
@@ -30,6 +34,7 @@ export class PushNotificationService {
     body: string,
     data?: Record<string, string>,
   ): Promise<SentPushReceipt[]> {
+    const [{ Expo }, expo] = await Promise.all([this.expoSdk, this.expo]);
     const validTokens = tokens.filter((token) => {
       if (Expo.isExpoPushToken(token)) return true;
       this.logger.warn(`Invalid Expo push token — skipping: ${String(token)}`);
@@ -37,23 +42,24 @@ export class PushNotificationService {
     });
     if (validTokens.length === 0) return [];
 
-    // A single message with an array `to` is Expo's documented way to send
-    // identical content to multiple devices — tickets come back in the same
-    // order as `validTokens`.
-    const message: ExpoPushMessage = {
-      to: validTokens,
+    // One message per device keeps each Expo ticket and delayed receipt tied
+    // to the exact token that should be removed if delivery becomes invalid.
+    const messages = validTokens.map((token) => ({
+      to: token,
       title,
       body,
       sound: 'default',
+      channelId: 'default',
+      priority: 'high' as const,
       ...(data && { data }),
-    };
+    }));
 
     const sent: SentPushReceipt[] = [];
     try {
-      const chunks = this.expo.chunkPushNotifications([message]);
+      const chunks = expo.chunkPushNotifications(messages);
       let cursor = 0;
       for (const chunk of chunks) {
-        const tickets: ExpoPushTicket[] = await this.expo.sendPushNotificationsAsync(chunk);
+        const tickets = await expo.sendPushNotificationsAsync(chunk);
         for (const ticket of tickets) {
           const token = validTokens[cursor++];
           if (ticket.status === 'error') {
@@ -82,10 +88,11 @@ export class PushNotificationService {
   async checkReceipts(entries: SentPushReceipt[]): Promise<void> {
     if (entries.length === 0) return;
     try {
+      const expo = await this.expo;
       const receiptIds = entries.map((entry) => entry.receiptId);
-      const chunks = this.expo.chunkPushNotificationReceiptIds(receiptIds);
+      const chunks = expo.chunkPushNotificationReceiptIds(receiptIds);
       for (const chunk of chunks) {
-        const receipts = await this.expo.getPushNotificationReceiptsAsync(chunk);
+        const receipts = await expo.getPushNotificationReceiptsAsync(chunk);
         for (const [receiptId, receipt] of Object.entries(receipts)) {
           if (receipt.status === 'error') {
             this.logger.warn(
