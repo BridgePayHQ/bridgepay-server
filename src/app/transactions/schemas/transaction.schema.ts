@@ -166,6 +166,14 @@ const stripSensitive = (_doc: any, ret: any): void => {
   //   DEBIT  → recipient_account_number (bank/book transfers out)
   //   CREDIT → sender_account_number   (SafeHaven inbound webhook)
   const meta = transaction.meta;
+  if (
+    meta &&
+    (typeof meta.channel !== 'string' || meta.channel.trim().length === 0)
+  ) {
+    // Bank names describe the counterparty and belong in sender/recipient
+    // details. The transaction itself is funded through the BridgePay wallet.
+    meta.channel = 'BridgePay Wallet';
+  }
   if (meta && !meta.account_number) {
     meta.account_number =
       transaction.mode === 'DEBIT'
