@@ -1,6 +1,7 @@
 import * as moment from 'moment';
 // import { Convert } from 'easy-currencies';
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   Logger,
@@ -27,6 +28,7 @@ import { NotificationActivityType } from '../../notifications/schemas/notificati
 import { NotificationService } from '../../notifications/notification.service';
 import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
 import { StorageService } from '@common/storage/storage.service';
+import { loadExpoServerSdk } from '@common/utils/load-expo-sdk';
 import { TransactionFiltersDto, TransactionCategory } from '../dtos/transactions-filter.dto';
 import { UpdateAddressDto } from '../dtos/address.dto';
 import { UpdateProfileDto } from '../dtos/users.dto';
@@ -624,6 +626,7 @@ export class UsersService {
       tier: user.tier,
       is_verified: user.is_verified,
       totp_enabled: user.totp_enabled,
+      notification_preferences: user.notification_preferences,
       profilePicture,
       created_at: user.created_at,
     };
@@ -724,12 +727,22 @@ export class UsersService {
   }
 
   async addFcmToken(userId: string, token: string): Promise<void> {
+    const { Expo } = await loadExpoServerSdk();
+    if (!Expo.isExpoPushToken(token)) {
+      throw new BadRequestException('Invalid Expo push token');
+    }
+
+    // A physical installation can only belong to the currently signed-in
+    // account. This also repairs stale associations left by an interrupted
+    // logout before attaching the token to the new user.
+    await this.userModel.updateMany(
+      { _id: { $ne: userId }, fcmTokens: token },
+      { $pull: { fcmTokens: token } },
+    );
+
     const result = await this.userModel.updateOne(
       { _id: userId },
-      {
-        $addToSet: { fcmTokens: token },
-        $set: { 'notification_preferences.mobile_push_enabled': true },
-      },
+      { $addToSet: { fcmTokens: token } },
     );
     if (result.matchedCount === 0) {
       throw new NotFoundException('User not found');
