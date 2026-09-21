@@ -1,3 +1,5 @@
+import { importEsmModule } from './import-esm';
+
 interface ExpoPushMessage {
   to: string | string[];
   data?: Record<string, unknown>;
@@ -57,18 +59,9 @@ interface ExpoServerSdk {
   default: ExpoConstructor;
 }
 
-// TypeScript and Nest's Webpack build both rewrite a normal dynamic import in
-// CommonJS sources into require(). Constructing it at runtime keeps the native
-// Node import() boundary required by expo-server-sdk v6.
-// eslint-disable-next-line @typescript-eslint/no-implied-eval -- required to preserve native import() through the CommonJS Webpack build
-const importEsm = new Function(
-  'specifier',
-  'return import(specifier);',
-) as (specifier: string) => Promise<ExpoServerSdk>;
-
 let expoServerSdk: Promise<ExpoServerSdk> | undefined;
 
 export function loadExpoServerSdk(): Promise<ExpoServerSdk> {
-  expoServerSdk ??= importEsm('expo-server-sdk');
+  expoServerSdk ??= importEsmModule<ExpoServerSdk>('expo-server-sdk');
   return expoServerSdk;
 }
