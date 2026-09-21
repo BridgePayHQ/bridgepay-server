@@ -12,7 +12,14 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags, ApiOperation, ApiConsumes, ApiBody, ApiQuery } from '@nestjs/swagger';
 import { StorageService } from './storage.service';
 import { ResponseMessage } from '@common/decorators';
-import { extname } from 'path';
+import { importEsmModule } from '@common/utils/import-esm';
+import { basename, extname } from 'path';
+
+interface FileTypeModule {
+  fileTypeFromBuffer(
+    input: Uint8Array | ArrayBuffer,
+  ): Promise<{ ext: string; mime: string } | undefined>;
+}
 
 @ApiTags('Storage')
 @Controller('storage')
@@ -69,8 +76,8 @@ export class StorageController {
     }
 
     // 1. Magic byte validation (verify actual binary signature)
-    const { fileTypeFromBuffer } = await import('file-type');
-    const trueType = await fileTypeFromBuffer(file.buffer);
+    const fileType = await importEsmModule<FileTypeModule>('file-type');
+    const trueType = await fileType.fileTypeFromBuffer(file.buffer);
     if (!trueType) {
       throw new BadRequestException('Invalid file: unable to determine true file signature (magic bytes).');
     }
@@ -110,8 +117,30 @@ export class StorageController {
     const fileExtension = extname(file.originalname).toLowerCase();
     const expectedMimes = extensionMimeMap[fileExtension];
     if (!expectedMimes || !expectedMimes.includes(trueType.mime)) {
-      throw new BadRequestException(`Security alert: file extension (${fileExtension}) does not match its real binary contents (${trueType.mime}).`);
+      const declaredImage = file.mimetype.startsWith('image/');
+      const actualImage = trueType.mime.startsWith('image/');
+      if (!declaredImage || !actualImage) {
+        throw new BadRequestException(`Security alert: file extension (${fileExtension}) does not match its real binary contents (${trueType.mime}).`);
+      }
+
+      // Mobile photo pickers may crop/convert an image while retaining the
+      // original filename (for example JPEG bytes with a .heic name). The
+      // magic-byte check above is authoritative, so normalize legitimate
+      // image metadata rather than rejecting a safe converted image.
+      const canonicalImageExtensions: Record<string, string> = {
+        'image/jpeg': '.jpg',
+        'image/png': '.png',
+        'image/webp': '.webp',
+        'image/gif': '.gif',
+        'image/heic': '.heic',
+        'image/heif': '.heif',
+      };
+      const canonicalExtension = canonicalImageExtensions[trueType.mime];
+      const stem = basename(file.originalname, fileExtension) || 'upload';
+      file.originalname = `${stem}${canonicalExtension}`;
     }
+
+    file.mimetype = trueType.mime;
 
     const result = await this.storageService.uploadFile(file);
     
