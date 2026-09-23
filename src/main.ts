@@ -198,7 +198,33 @@ Endpoints are protected by roles and permissions:
 
   const port = process.env.PORT || 3300;
   await app.listen(port);
+
+  // nginx (and most load balancers) keep idle upstream connections open for
+  // 60s+. Node's default keepAliveTimeout is 5s, so nginx can reuse a socket
+  // Node has already closed and answer the client with a spurious 502
+  // ("upstream prematurely closed connection"). Outlive the proxy's idle
+  // window; headersTimeout must stay strictly greater than keepAliveTimeout.
+  const httpServer = app.getHttpServer();
+  httpServer.keepAliveTimeout = 65_000;
+  httpServer.headersTimeout = 66_000;
+
   mainLogger.log(`BridgePay server running on port ${port}`);
 }
+
+// Node 20 terminates the process on an unhandled rejection by default. Behind
+// Docker's restart policy that turns one stray promise into a 502 for every
+// in-flight request while the container comes back. Log it loudly instead;
+// request-scoped failures are already answered by AppExceptionFilter.
+process.on('unhandledRejection', (reason) => {
+  const message = reason instanceof Error ? reason.stack ?? reason.message : String(reason);
+  new Logger('Process').error(`Unhandled promise rejection: ${message}`);
+});
+
+// A synchronous throw outside any request means the process state is unknown;
+// log it and exit so the container restarts cleanly rather than limping on.
+process.on('uncaughtException', (error) => {
+  new Logger('Process').error(`Uncaught exception: ${error.stack ?? error.message}`);
+  process.exit(1);
+});
 
 void bootstrap();
