@@ -322,10 +322,15 @@ export class UsersController {
 
   @HttpCode(HttpStatus.OK)
   @Post('deactivate')
-  @ApiOperation({ summary: 'Deactivate user account (soft delete)' })
-  @ResponseMessage('Your account has been deactivated successfully')
+  @ApiOperation({
+    summary: 'Delete user account',
+    description:
+      'Closes the account immediately (sessions revoked, login blocked) and schedules permanent ' +
+      'anonymisation after the ACCOUNT_DELETION_GRACE_DAYS grace period. Support can restore the ' +
+      'account until that date; afterwards deletion is irreversible.',
+  })
+  @ResponseMessage('Your account has been closed and is scheduled for permanent deletion')
   async deactivateAccount(@NestRequest() req: AuthenticatedRequest) {
-    await this.usersService.deactivateAccount(req.user.id);
-    return null;
+    return this.usersService.deactivateAccount(req.user.id);
   }
 }

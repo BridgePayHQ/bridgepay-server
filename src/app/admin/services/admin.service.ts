@@ -1,5 +1,5 @@
 import { timingSafeEqual, randomBytes, createHash } from 'crypto';
-import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { Parser } from 'json2csv';
 import moment from 'moment';
 import { InjectModel } from '@nestjs/mongoose';
@@ -618,16 +618,25 @@ export class AdminService {
     if (!user) {
       throw new UnauthorizedException('User not found');
     }
-    
+
+    // Once the purge job has anonymised the record there is nothing left to
+    // restore — the PII is gone and the email has been released for re-use.
+    if (user.purged_at) {
+      throw new BadRequestException(
+        'This account was permanently deleted and cannot be restored.',
+      );
+    }
+
+    // Restoring also cancels any pending user-initiated deletion.
     await this.userModel.updateOne(
       { _id: userId },
-      { 
-        $set: { 
-          status: UserStatus.ACTIVE, 
-          is_deactivated: false 
+      {
+        $set: {
+          status: UserStatus.ACTIVE,
+          is_deactivated: false,
         },
-        $unset: { deactivated_at: 1 } 
-      }
+        $unset: { deactivated_at: 1, deletion_scheduled_for: 1 },
+      },
     );
     return { success: true, message: 'User activated successfully' };
   }

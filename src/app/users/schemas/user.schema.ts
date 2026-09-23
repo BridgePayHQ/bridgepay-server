@@ -159,6 +159,19 @@ export class User {
   @Prop({ required: false, nullable: true, default: null })
   deactivated_at?: Date;
 
+  /**
+   * Set only by a user-initiated account deletion (POST /users/deactivate).
+   * The account is kept in a recoverable, deactivated state until this date;
+   * after it, AccountPurgeService anonymises the record. Admin-initiated
+   * deactivation never sets this, so admin restrictions are not purged.
+   */
+  @Prop({ required: false, nullable: true, default: null, index: true })
+  deletion_scheduled_for?: Date;
+
+  /** Set once the purge job has anonymised this account. Irreversible. */
+  @Prop({ required: false, nullable: true, default: null })
+  purged_at?: Date;
+
   @Prop({ select: false })
   login_otp?: string;
 

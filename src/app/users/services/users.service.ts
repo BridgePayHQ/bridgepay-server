@@ -39,6 +39,10 @@ import { SafeHavenAuditLogService, SafeHavenOperationType } from '../../audit/sa
 import { SettingsService } from '../../master/settings/services/settings.service';
 import { RefreshTokenService } from '../../auth/services/refresh-token.service';
 import { SessionService } from '../../security/services/session.service';
+import { ConfigService } from '@nestjs/config';
+
+/** Days a user-deleted account stays recoverable before AccountPurgeService anonymises it. */
+export const DEFAULT_ACCOUNT_DELETION_GRACE_DAYS = 30;
 
 export type UserWithAddress = Partial<User> & { address?: Partial<Address> | null };
 
@@ -65,6 +69,7 @@ export class UsersService {
     private readonly storageService: StorageService,
     private readonly refreshTokenService: RefreshTokenService,
     private readonly sessionService: SessionService,
+    private readonly configService: ConfigService,
   ) {}
 
   /**
@@ -762,15 +767,25 @@ export class UsersService {
   }
 
   /**
-   * Deactivates the user's account (soft delete).
+   * User-initiated account deletion (App Store 5.1.1(v) / Play "Delete account").
+   *
+   * Two-phase: the account is deactivated immediately (sessions revoked, login
+   * blocked) and scheduled for permanent anonymisation after a grace period, so
+   * support can restore it if the user changes their mind. AccountPurgeService
+   * performs the irreversible step. Transaction history and approved KYC
+   * records are retained for the statutory period even after purge.
    */
-  async deactivateAccount(userId: string): Promise<void> {
+  async deactivateAccount(userId: string): Promise<{ deletion_scheduled_for: Date }> {
+    const graceDays = this.getDeletionGraceDays();
+    const deletionScheduledFor = moment.utc().add(graceDays, 'days').toDate();
+
     const result = await this.userModel.updateOne(
-      { _id: userId },
+      { _id: userId, purged_at: null },
       {
         is_deactivated: true,
         status: UserStatus.DEACTIVATED,
         deactivated_at: moment.utc().toDate(),
+        deletion_scheduled_for: deletionScheduledFor,
       },
     );
 
@@ -786,13 +801,25 @@ export class UsersService {
       this.sessionService.revokeAllSessionsForUser(userId),
     ]);
 
-    this.logger.log(`Account deactivated for user ${userId}`);
+    this.logger.log(
+      `Account deletion scheduled for user ${userId} on ${deletionScheduledFor.toISOString()} (${graceDays}d grace)`,
+    );
 
     await this.notificationService.enqueueNotification({
       receiver_id: userId,
       activity_type: NotificationActivityType.ACCOUNT,
-      title: 'Account Deactivated',
-      message: 'Your account has been successfully deactivated as per your request.',
+      title: 'Account Deletion Scheduled',
+      message: `Your account has been closed and will be permanently deleted on ${moment
+        .utc(deletionScheduledFor)
+        .format('D MMM YYYY')}. Contact support before then if you want to restore it.`,
     });
+
+    return { deletion_scheduled_for: deletionScheduledFor };
+  }
+
+  private getDeletionGraceDays(): number {
+    const raw = this.configService.get<string>('ACCOUNT_DELETION_GRACE_DAYS');
+    const parsed = raw ? Number(raw) : NaN;
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : DEFAULT_ACCOUNT_DELETION_GRACE_DAYS;
   }
 }

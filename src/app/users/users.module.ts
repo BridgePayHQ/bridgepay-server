@@ -2,10 +2,12 @@ import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { UsersController } from './controllers/users.controller';
 import { UsersService } from './services/users.service';
+import { AccountPurgeService } from './services/account-purge.service';
 import { User, UserSchema } from './schemas/user.schema';
 import { Wallet, WalletSchema } from '../wallets/schemas/wallet.schema';
 import { Account, AccountSchema } from '../auth/schemas/account.schema';
 import { Address, AddressSchema } from '@common/schemas/address.schema';
+import { NextOfKin, NextOfKinSchema } from '@common/schemas/next-of-kin.schema';
 import {
   Transaction,
   TransactionSchema,
@@ -25,6 +27,7 @@ import { forwardRef } from '@nestjs/common';
       { name: Account.name, schema: AccountSchema },
       { name: Transaction.name, schema: TransactionSchema },
       { name: Address.name, schema: AddressSchema },
+      { name: NextOfKin.name, schema: NextOfKinSchema },
     ]),
     forwardRef(() => AuthModule),
     SafeHavenModule,
@@ -32,7 +35,7 @@ import { forwardRef } from '@nestjs/common';
     SettingsModule,
   ],
   controllers: [UsersController],
-  providers: [UsersService],
+  providers: [UsersService, AccountPurgeService],
   exports: [UsersService],
 })
 export class UsersModule {}
