@@ -1,0 +1,339 @@
+import { Test } from '@nestjs/testing';
+import { getModelToken } from '@nestjs/mongoose';
+import { ConfigService } from '@nestjs/config';
+import { Types } from 'mongoose';
+import { AuthException } from '@common/exceptions/auth.exception';
+import { BaseException } from '@common/exceptions/base.exception';
+import { ProviderException } from '@common/exceptions/provider.exception';
+import { ErrorCodes } from '@common/exceptions/error-codes.enum';
+import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
+import { SafeHavenAuditLogService } from '../../audit/safehaven-audit-log.service';
+import { FeeService } from '../../transfers/services/fee.service';
+import { WithdrawalsService } from './withdrawals.service';
+import { MerchantNotificationsService } from './merchant-notifications.service';
+import { MerchantsService } from './merchants.service';
+import { Merchant, MerchantStatus } from '../schemas/merchant.schema';
+import { Purpose } from '../schemas/purpose.schema';
+import {
+  Withdrawal,
+  WithdrawalQuote,
+  WithdrawalStatus,
+} from '../schemas/withdrawal.schema';
+
+const merchantId = new Types.ObjectId();
+const purposeId = new Types.ObjectId();
+const settlement = {
+  bank_name: 'Guaranty Trust Bank',
+  bank_code: '058',
+  account_number: '0123456789',
+  account_name: 'GRACE CHAPEL LAGOS',
+  verified: true,
+};
+
+function activeMerchant(overrides: Record<string, unknown> = {}) {
+  return {
+    _id: merchantId,
+    status: MerchantStatus.ACTIVE,
+    settlement_account: settlement,
+    account_number: '9978777577',
+    ...overrides,
+  };
+}
+
+/** A document stub whose save() resolves to itself. */
+function doc<T extends Record<string, unknown>>(fields: T) {
+  const d = { ...fields, save: jest.fn() };
+  d.save.mockImplementation(() => Promise.resolve(d));
+  return d;
+}
+
+describe('WithdrawalsService', () => {
+  const withdrawalModel = {
+    findOne: jest.fn(),
+    create: jest.fn(),
+    find: jest.fn(),
+  };
+  const quoteModel = { findOne: jest.fn(), create: jest.fn() };
+  const purposeModel = {
+    findOne: jest.fn(),
+    findById: jest.fn(),
+    updateOne: jest.fn(),
+    find: jest.fn(),
+  };
+  const merchantModel = {};
+  const config: Record<string, string | undefined> = {
+    SAFEHAVEN_MOCK_ENABLED: 'true',
+  };
+  const configService = { get: jest.fn((key: string) => config[key]) };
+  const merchantsService = { getContext: jest.fn(), verifyPasscode: jest.fn() };
+  const feeService = {
+    calculate: jest.fn().mockReturnValue({ total_bridgepay: 15 }),
+  };
+  const transfers = { nameEnquiry: jest.fn(), transfer: jest.fn() };
+  const safeHavenService = { transfers: () => transfers };
+  const audit = { log: jest.fn() };
+  let service: WithdrawalsService;
+
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    config.SAFEHAVEN_MOCK_ENABLED = 'true';
+    merchantsService.getContext.mockResolvedValue({
+      merchant: activeMerchant(),
+    });
+    merchantsService.verifyPasscode.mockResolvedValue(undefined);
+    purposeModel.findOne.mockResolvedValue({
+      _id: purposeId,
+      name: 'General',
+      icon: 'chart',
+      color: 'purple',
+      balance_kobo: 637250,
+    });
+    purposeModel.updateOne.mockResolvedValue({ modifiedCount: 1 });
+    withdrawalModel.findOne.mockReturnValue({
+      lean: jest.fn().mockResolvedValue(null),
+    });
+    quoteModel.create.mockImplementation((fields: Record<string, unknown>) =>
+      Promise.resolve({ ...fields, _id: new Types.ObjectId() }),
+    );
+    withdrawalModel.create.mockImplementation(
+      (fields: Record<string, unknown>) =>
+        Promise.resolve(
+          doc({ ...fields, _id: new Types.ObjectId(), created_at: new Date() }),
+        ),
+    );
+
+    const notifications = { notify: jest.fn() };
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        WithdrawalsService,
+        { provide: getModelToken(Withdrawal.name), useValue: withdrawalModel },
+        { provide: getModelToken(WithdrawalQuote.name), useValue: quoteModel },
+        { provide: getModelToken(Purpose.name), useValue: purposeModel },
+        { provide: getModelToken(Merchant.name), useValue: merchantModel },
+        { provide: ConfigService, useValue: configService },
+        { provide: MerchantsService, useValue: merchantsService },
+        { provide: FeeService, useValue: feeService },
+        { provide: SafeHavenService, useValue: safeHavenService },
+        { provide: SafeHavenAuditLogService, useValue: audit },
+        { provide: MerchantNotificationsService, useValue: notifications },
+      ],
+    }).compile();
+    service = moduleRef.get(WithdrawalsService);
+  });
+
+  describe('quote', () => {
+    const input = { purpose_id: purposeId.toString(), amount_kobo: 100000 };
+
+    it('is refused while the organisation is pending approval', async () => {
+      merchantsService.getContext.mockResolvedValue({
+        merchant: activeMerchant({ status: MerchantStatus.PENDING_APPROVAL }),
+      });
+      await expect(service.quote('staff', input)).rejects.toBeInstanceOf(
+        AuthException,
+      );
+    });
+
+    it('is refused without a verified settlement account', async () => {
+      merchantsService.getContext.mockResolvedValue({
+        merchant: activeMerchant({
+          settlement_account: { ...settlement, verified: false },
+        }),
+      });
+      await expect(service.quote('staff', input)).rejects.toBeInstanceOf(
+        AuthException,
+      );
+    });
+
+    it('prices the payout with the business transfer fee and masks the beneficiary', async () => {
+      const quote = await service.quote('staff', input);
+      expect(feeService.calculate).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        1000,
+      );
+      expect(quote.fee_kobo).toBe(1500);
+      expect(quote.total_debit_kobo).toBe(101500);
+      expect(quote.beneficiary).toEqual({
+        bank_name: 'Guaranty Trust Bank',
+        account_name: 'GRACE CHAPEL LAGOS',
+        account_last4: '6789',
+        verified: true,
+      });
+    });
+
+    it('counts the fee when checking the available balance', async () => {
+      purposeModel.findOne.mockResolvedValue({
+        _id: purposeId,
+        name: 'General',
+        balance_kobo: 101000,
+      });
+      await expect(service.quote('staff', input)).rejects.toMatchObject({
+        errorCode: ErrorCodes.INSUFFICIENT_FUNDS,
+      });
+    });
+
+    it('enforces the ₦100 minimum', async () => {
+      await expect(
+        service.quote('staff', { ...input, amount_kobo: 5000 }),
+      ).rejects.toBeInstanceOf(BaseException);
+    });
+  });
+
+  describe('create', () => {
+    const dto = { quote_id: new Types.ObjectId().toString(), pin: '1234' };
+    const freshQuote = () =>
+      doc({
+        _id: new Types.ObjectId(),
+        merchant_id: merchantId.toString(),
+        purpose_id: purposeId.toString(),
+        amount_kobo: 100000,
+        fee_kobo: 1500,
+        total_debit_kobo: 101500,
+        beneficiary: settlement,
+        name_enquiry_reference: null,
+        used: false,
+        expires_at: new Date(Date.now() + 60_000),
+      });
+
+    it('returns the original withdrawal for a repeated idempotency key', async () => {
+      const existing = {
+        _id: new Types.ObjectId(),
+        purpose_id: purposeId.toString(),
+        amount_kobo: 100000,
+        fee_kobo: 1500,
+        status: WithdrawalStatus.COMPLETED,
+        reference: 'BPW-EXISTING',
+        created_at: new Date(),
+      };
+      withdrawalModel.findOne.mockReturnValue({
+        lean: jest.fn().mockResolvedValue(existing),
+      });
+      purposeModel.findById.mockReturnValue({
+        lean: jest.fn().mockResolvedValue({ name: 'General' }),
+      });
+
+      const result = await service.create('staff', dto, 'idem-1');
+      expect(result.reference).toBe('BPW-EXISTING');
+      expect(result.status).toBe('completed');
+      expect(merchantsService.verifyPasscode).not.toHaveBeenCalled();
+      expect(withdrawalModel.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses a used or expired quote', async () => {
+      quoteModel.findOne.mockResolvedValue(
+        doc({ ...freshQuote(), used: true }),
+      );
+      await expect(service.create('staff', dto, 'idem-2')).rejects.toThrow(
+        'already been used',
+      );
+
+      quoteModel.findOne.mockResolvedValue(
+        doc({ ...freshQuote(), expires_at: new Date(Date.now() - 1) }),
+      );
+      await expect(service.create('staff', dto, 'idem-3')).rejects.toThrow(
+        'expired',
+      );
+    });
+
+    it('never overdraws: a lost balance guard fails before anything is created', async () => {
+      quoteModel.findOne.mockResolvedValue(freshQuote());
+      purposeModel.updateOne.mockResolvedValue({ modifiedCount: 0 });
+      await expect(
+        service.create('staff', dto, 'idem-4'),
+      ).rejects.toMatchObject({
+        errorCode: ErrorCodes.INSUFFICIENT_FUNDS,
+      });
+      expect(withdrawalModel.create).not.toHaveBeenCalled();
+    });
+
+    it('debits amount + fee, marks the quote used and completes in mock mode', async () => {
+      const quote = freshQuote();
+      quoteModel.findOne.mockResolvedValue(quote);
+
+      const result = await service.create('staff', dto, 'idem-5');
+      expect(merchantsService.verifyPasscode).toHaveBeenCalledWith(
+        'staff',
+        '1234',
+      );
+      expect(purposeModel.updateOne).toHaveBeenCalledWith(
+        { _id: purposeId, balance_kobo: { $gte: 101500 } },
+        { $inc: { balance_kobo: -101500 } },
+      );
+      expect(quote.used).toBe(true);
+      expect(result.status).toBe('completed');
+      expect(result.reference).toMatch(/^BPW-/);
+    });
+
+    it('refunds the purpose and fails the withdrawal when the bank transfer throws', async () => {
+      config.SAFEHAVEN_MOCK_ENABLED = 'false';
+      quoteModel.findOne.mockResolvedValue(freshQuote());
+      transfers.nameEnquiry.mockResolvedValue({
+        sessionId: 'sess',
+        accountName: 'GRACE CHAPEL LAGOS',
+      });
+      transfers.transfer.mockRejectedValue(new Error('timeout'));
+
+      await expect(
+        service.create('staff', dto, 'idem-6'),
+      ).rejects.toBeInstanceOf(ProviderException);
+      const created = (await withdrawalModel.create.mock.results[0].value) as {
+        status: string;
+      };
+      expect(created.status).toBe(WithdrawalStatus.FAILED);
+      expect(purposeModel.updateOne).toHaveBeenLastCalledWith(
+        { _id: purposeId.toString() },
+        { $inc: { balance_kobo: 101500 } },
+      );
+      expect(audit.log).toHaveBeenCalledWith(
+        expect.objectContaining({ outcome: 'failed' }),
+      );
+    });
+  });
+
+  describe('applyTransferWebhook', () => {
+    it('completes a processing payout once and ignores later events', async () => {
+      const withdrawal = doc({
+        _id: new Types.ObjectId(),
+        merchant_id: merchantId.toString(),
+        amount_kobo: 100000,
+        beneficiary: { bank_name: 'GTBank', account_number: '0123456789' },
+        reference: 'BPW-1',
+        purpose_id: purposeId.toString(),
+        status: WithdrawalStatus.PROCESSING,
+        total_debit_kobo: 101500,
+        completed_at: null,
+      });
+      withdrawalModel.findOne.mockResolvedValue(withdrawal);
+
+      await service.applyTransferWebhook('BPW-1', 'Completed');
+      expect(withdrawal.status).toBe(WithdrawalStatus.COMPLETED);
+      expect(withdrawal.save).toHaveBeenCalledTimes(1);
+
+      await service.applyTransferWebhook('BPW-1', 'Failed');
+      expect(withdrawal.status).toBe(WithdrawalStatus.COMPLETED);
+      expect(withdrawal.save).toHaveBeenCalledTimes(1);
+    });
+
+    it('refunds the purpose when the payout fails downstream', async () => {
+      const withdrawal = doc({
+        _id: new Types.ObjectId(),
+        merchant_id: merchantId.toString(),
+        amount_kobo: 100000,
+        beneficiary: { bank_name: 'GTBank', account_number: '0123456789' },
+        reference: 'BPW-2',
+        purpose_id: purposeId.toString(),
+        status: WithdrawalStatus.PROCESSING,
+        total_debit_kobo: 101500,
+        failure_reason: null,
+      });
+      withdrawalModel.findOne.mockResolvedValue(withdrawal);
+
+      await service.applyTransferWebhook('BPW-2', 'reversed');
+      expect(withdrawal.status).toBe(WithdrawalStatus.FAILED);
+      expect(purposeModel.updateOne).toHaveBeenCalledWith(
+        { _id: purposeId.toString() },
+        { $inc: { balance_kobo: 101500 } },
+      );
+    });
+  });
+});

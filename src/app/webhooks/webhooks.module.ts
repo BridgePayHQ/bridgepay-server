@@ -10,6 +10,7 @@ import { SafeHavenWebhookController } from './safehaven-webhook.controller';
 import { SafeHavenWebhookService } from './safehaven-webhook.service';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { AuditModule } from '../audit/audit.module';
+import { MerchantsModule } from '../merchants/merchants.module';
 
 @Module({
   imports: [
@@ -20,6 +21,7 @@ import { AuditModule } from '../audit/audit.module';
     ]),
     NotificationsModule,
     AuditModule,
+    MerchantsModule,
   ],
   controllers: [SafeHavenWebhookController],
   providers: [SafeHavenWebhookService],

@@ -18,6 +18,7 @@ import { Model } from 'mongoose';
 import { User, UserDocument } from '../../users/schemas/user.schema';
 import { Admin, AdminDocument } from '../../admin/schemas/admin.schema';
 import { Assistant, AssistantDocument } from '../../assistants/schemas/assistant.schema';
+import { MerchantUser, MerchantUserDocument } from '../../merchants/schemas/merchant-user.schema';
 
 interface JwtPayload {
   sub: string;
@@ -50,6 +51,10 @@ export class JwtAuthGuard implements CanActivate {
 
   private get assistantModel(): Model<AssistantDocument> {
     return this.moduleRef.get(getModelToken(Assistant.name), { strict: false });
+  }
+
+  private get merchantUserModel(): Model<MerchantUserDocument> {
+    return this.moduleRef.get(getModelToken(MerchantUser.name), { strict: false });
   }
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -91,6 +96,13 @@ export class JwtAuthGuard implements CanActivate {
         const assistant = await this.assistantModel.findById(payload.sub).select('status is_deactivated').lean();
         isDeactivated = (assistant as { is_deactivated?: boolean } | null)?.is_deactivated ?? false;
         status = assistant?.status;
+      } else if (payload.roles?.includes(UserRole.MERCHANT)) {
+        const staff = await this.merchantUserModel
+          .findById(payload.sub)
+          .select('status is_deactivated')
+          .lean();
+        isDeactivated = staff?.is_deactivated ?? false;
+        status = staff?.status;
       } else {
         const admin = await this.adminModel.findById(payload.sub).select('status').lean();
         status = admin?.status;

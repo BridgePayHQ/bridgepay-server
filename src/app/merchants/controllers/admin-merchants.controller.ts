@@ -1,0 +1,78 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Patch,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { CurrentUser, ResponseMessage, Roles } from '@common/decorators';
+import { UserRole } from '@common/enums/roles.enum';
+import { JwtAuthGuard } from '@app/auth/guards/jwt-auth.guard';
+import { RolesGuard } from '@app/auth/guards/roles.guard';
+import { AdminMerchantsService } from '../services/admin-merchants.service';
+import {
+  AdminMerchantsQueryDto,
+  ApproveMerchantDto,
+  SuspendMerchantDto,
+} from '../dtos/ledger.dto';
+
+/** Operations review of organisations (MER-03). */
+@ApiTags('Admin Merchants')
+@Controller('admin/merchants')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)
+@ApiBearerAuth()
+export class AdminMerchantsController {
+  constructor(private readonly adminMerchantsService: AdminMerchantsService) {}
+
+  @Get()
+  @ApiOperation({
+    summary: 'List organisations (filter by status, search by name/CAC/email)',
+  })
+  @ResponseMessage('Organisations retrieved')
+  async list(@Query() query: AdminMerchantsQueryDto) {
+    return this.adminMerchantsService.list(query);
+  }
+
+  @Get(':id')
+  @ApiOperation({ summary: 'One organisation with its staff' })
+  @ResponseMessage('Organisation retrieved')
+  async get(@Param('id') id: string) {
+    return this.adminMerchantsService.get(id);
+  }
+
+  @Patch(':id/approve')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Approve an organisation and set its verified settlement account',
+    description:
+      'Runs a SafeHaven name enquiry on the account, then activates the organisation so it can withdraw.',
+  })
+  @ResponseMessage('Organisation approved')
+  async approve(
+    @CurrentUser('id') adminId: string,
+    @Param('id') id: string,
+    @Body() dto: ApproveMerchantDto,
+  ) {
+    return this.adminMerchantsService.approve(id, adminId, dto);
+  }
+
+  @Patch(':id/suspend')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Suspend an organisation (blocks sign-in and withdrawals)',
+  })
+  @ResponseMessage('Organisation suspended')
+  async suspend(
+    @CurrentUser('id') adminId: string,
+    @Param('id') id: string,
+    @Body() dto: SuspendMerchantDto,
+  ) {
+    return this.adminMerchantsService.suspend(id, adminId, dto.reason);
+  }
+}

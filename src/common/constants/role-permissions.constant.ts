@@ -169,4 +169,8 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     // Account
     Permission.VIEW_ACCOUNT,
   ],
+
+  // Merchant staff are scoped by their MerchantRole inside the merchants
+  // module; they hold none of the admin/consumer permissions.
+  [UserRole.MERCHANT]: [],
 };

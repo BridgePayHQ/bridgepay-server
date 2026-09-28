@@ -1,0 +1,138 @@
+import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
+import { HydratedDocument } from 'mongoose';
+import mongoosePaginate from 'mongoose-paginate-v2';
+
+export type WithdrawalDocument = HydratedDocument<Withdrawal>;
+export type WithdrawalQuoteDocument = HydratedDocument<WithdrawalQuote>;
+
+/** LDG-11 — the same vocabulary the merchant app renders. */
+export enum WithdrawalStatus {
+  PENDING_APPROVAL = 'PENDING_APPROVAL',
+  PROCESSING = 'PROCESSING',
+  COMPLETED = 'COMPLETED',
+  FAILED = 'FAILED',
+  REVERSED = 'REVERSED',
+}
+
+/** Snapshot of where the money went, so history survives settlement changes. */
+export interface WithdrawalBeneficiary {
+  bank_name: string;
+  bank_code: string;
+  account_number: string;
+  account_name: string;
+}
+
+/**
+ * A payout from one purpose to the organisation's verified settlement
+ * account (NFR-27). The purpose is debited `total_debit_kobo` when the
+ * withdrawal is created and refunded if the transfer fails.
+ */
+@Schema({
+  timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' },
+  collection: 'merchant_withdrawals',
+})
+export class Withdrawal {
+  @Prop({ required: true, index: true })
+  merchant_id: string;
+
+  @Prop({ required: true, index: true })
+  purpose_id: string;
+
+  /** The staff member whose passcode confirmed it (MER-23). */
+  @Prop({ required: true })
+  initiated_by: string;
+
+  @Prop({ required: true })
+  amount_kobo: number;
+
+  @Prop({ required: true })
+  fee_kobo: number;
+
+  /** amount + fee — what left the purpose. */
+  @Prop({ required: true })
+  total_debit_kobo: number;
+
+  @Prop({
+    type: String,
+    enum: Object.values(WithdrawalStatus),
+    required: true,
+    index: true,
+  })
+  status: WithdrawalStatus;
+
+  /** BPW-<ulid>; also SafeHaven's paymentReference so the webhook can find it. */
+  @Prop({ required: true, unique: true, index: true })
+  reference: string;
+
+  /** SafeHaven transfer reference / session, once the transfer is accepted. */
+  @Prop({ type: String, required: false, nullable: true, default: null })
+  provider_reference: string | null;
+
+  @Prop({ type: Object, required: true })
+  beneficiary: WithdrawalBeneficiary;
+
+  /** The client's X-Idempotency-Key: the same key never pays out twice (BKD-03). */
+  @Prop({ required: true, unique: true, index: true })
+  idempotency_key: string;
+
+  @Prop({ type: String, required: false, nullable: true, default: null })
+  failure_reason: string | null;
+
+  @Prop({ type: Date, required: false, nullable: true, default: null })
+  completed_at: Date | null;
+
+  created_at: Date;
+  updated_at: Date;
+}
+
+export const WithdrawalSchema = SchemaFactory.createForClass(Withdrawal);
+WithdrawalSchema.index({ merchant_id: 1, created_at: -1 });
+WithdrawalSchema.plugin(mongoosePaginate);
+
+/**
+ * A priced, name-enquiry-confirmed withdrawal the staff member reviews
+ * before entering their passcode (MER-18/19). Expires after ten minutes.
+ */
+@Schema({
+  timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' },
+  collection: 'merchant_withdrawal_quotes',
+})
+export class WithdrawalQuote {
+  @Prop({ required: true, index: true })
+  merchant_id: string;
+
+  @Prop({ required: true })
+  purpose_id: string;
+
+  @Prop({ required: true })
+  staff_id: string;
+
+  @Prop({ required: true })
+  amount_kobo: number;
+
+  @Prop({ required: true })
+  fee_kobo: number;
+
+  @Prop({ required: true })
+  total_debit_kobo: number;
+
+  @Prop({ type: Object, required: true })
+  beneficiary: WithdrawalBeneficiary;
+
+  /** SafeHaven name-enquiry session confirming the beneficiary (MER-19). */
+  @Prop({ type: String, required: false, nullable: true, default: null })
+  name_enquiry_reference: string | null;
+
+  @Prop({ default: false })
+  used: boolean;
+
+  /** TTL: MongoDB deletes the quote once this passes. */
+  @Prop({ type: Date, required: true, expires: 0 })
+  expires_at: Date;
+
+  created_at: Date;
+  updated_at: Date;
+}
+
+export const WithdrawalQuoteSchema =
+  SchemaFactory.createForClass(WithdrawalQuote);

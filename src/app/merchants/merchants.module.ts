@@ -1,0 +1,95 @@
+import { Module } from '@nestjs/common';
+import { MongooseModule } from '@nestjs/mongoose';
+import { SafeHavenModule } from '../../common/http/safehaven/safehaven.module';
+import { AuditModule } from '../audit/audit.module';
+import { FeeService } from '../transfers/services/fee.service';
+import {
+  RegistrationSession,
+  RegistrationSessionSchema,
+} from '../auth/schemas/registration-session.schema';
+import { Merchant, MerchantSchema } from './schemas/merchant.schema';
+import {
+  MerchantUser,
+  MerchantUserSchema,
+} from './schemas/merchant-user.schema';
+import { Purpose, PurposeSchema } from './schemas/purpose.schema';
+import { Donation, DonationSchema } from './schemas/donation.schema';
+import {
+  MerchantNotification,
+  MerchantNotificationSchema,
+} from './schemas/merchant-notification.schema';
+import {
+  Withdrawal,
+  WithdrawalQuote,
+  WithdrawalQuoteSchema,
+  WithdrawalSchema,
+} from './schemas/withdrawal.schema';
+import { MerchantRegistrationService } from './services/merchant-registration.service';
+import { MerchantAuthService } from './services/merchant-auth.service';
+import { MerchantsService } from './services/merchants.service';
+import { MerchantActivityService } from './services/merchant-activity.service';
+import { PurposesService } from './services/purposes.service';
+import { DonationsService } from './services/donations.service';
+import { WithdrawalsService } from './services/withdrawals.service';
+import { AdminMerchantsService } from './services/admin-merchants.service';
+import { MerchantNotificationsService } from './services/merchant-notifications.service';
+import { MerchantRegistrationController } from './controllers/merchant-registration.controller';
+import { MerchantAuthController } from './controllers/merchant-auth.controller';
+import { MerchantsController } from './controllers/merchants.controller';
+import { PurposesController } from './controllers/purposes.controller';
+import {
+  DonationsController,
+  WithdrawalsController,
+} from './controllers/ledger.controller';
+import { AdminMerchantsController } from './controllers/admin-merchants.controller';
+import { MerchantNotificationsController } from './controllers/merchant-notifications.controller';
+
+/**
+ * Organisations (churches, mosques, NGOs…) that receive giving through
+ * BridgePay: registration, staff sign-in, settings, purposes, donations and
+ * withdrawals, plus the operations review endpoints. The merchant mobile app
+ * and the admin dashboard are the clients; the SafeHaven webhook feeds the
+ * donations ledger through DonationsService/WithdrawalsService.
+ */
+@Module({
+  imports: [
+    MongooseModule.forFeature([
+      { name: Merchant.name, schema: MerchantSchema },
+      { name: MerchantUser.name, schema: MerchantUserSchema },
+      { name: Purpose.name, schema: PurposeSchema },
+      { name: Donation.name, schema: DonationSchema },
+      { name: MerchantNotification.name, schema: MerchantNotificationSchema },
+      { name: Withdrawal.name, schema: WithdrawalSchema },
+      { name: WithdrawalQuote.name, schema: WithdrawalQuoteSchema },
+      // Shared with consumer registration so its session guard works here.
+      { name: RegistrationSession.name, schema: RegistrationSessionSchema },
+    ]),
+    SafeHavenModule,
+    AuditModule,
+  ],
+  controllers: [
+    MerchantRegistrationController,
+    MerchantAuthController,
+    MerchantsController,
+    PurposesController,
+    DonationsController,
+    WithdrawalsController,
+    AdminMerchantsController,
+    MerchantNotificationsController,
+  ],
+  providers: [
+    MerchantRegistrationService,
+    MerchantAuthService,
+    MerchantsService,
+    MerchantActivityService,
+    PurposesService,
+    DonationsService,
+    WithdrawalsService,
+    AdminMerchantsService,
+    MerchantNotificationsService,
+    // Stateless fee schedule shared with consumer transfers.
+    FeeService,
+  ],
+  exports: [MerchantsService, DonationsService, WithdrawalsService],
+})
+export class MerchantsModule {}

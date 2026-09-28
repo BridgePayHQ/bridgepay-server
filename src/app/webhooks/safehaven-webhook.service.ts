@@ -20,6 +20,8 @@ import { NotificationService } from '../notifications/notification.service';
 import { NotificationActivityType } from '../notifications/schemas/notification.schema';
 import { SafeHavenAuditLogService, SafeHavenOperationType } from '../audit/safehaven-audit-log.service';
 import type { WalletCreditedEvent } from '../payment-requests/services/payment-requests.service';
+import { DonationsService } from '../merchants/services/donations.service';
+import { WithdrawalsService } from '../merchants/services/withdrawals.service';
 
 // ─── Payload types (mirrors the actual SafeHaven webhook schema) ──────────────
 
@@ -110,6 +112,8 @@ export class SafeHavenWebhookService {
     private readonly safeHavenAuditLog: SafeHavenAuditLogService,
     private readonly cacheService: CacheService,
     private readonly eventEmitter: EventEmitter2,
+    private readonly merchantDonations: DonationsService,
+    private readonly merchantWithdrawals: WithdrawalsService,
   ) {}
 
   async handleWebhook(payload: SafeHavenWebhookPayload): Promise<void> {
@@ -215,6 +219,14 @@ export class SafeHavenWebhookService {
       // For debits, we can allow both but handle them idempotently in the handler.
       const debitFailureStatuses = new Set(['failed', 'canceled', 'cancelled', 'reversed']);
       const statusLower = payloadData.status?.toLowerCase();
+
+      if (payloadData.paymentReference?.startsWith('BPW-')) {
+        await this.merchantWithdrawals.applyTransferWebhook(
+          payloadData.paymentReference,
+          statusLower ?? 'unknown',
+        );
+        return;
+      }
       if (statusLower && debitFailureStatuses.has(statusLower)) {
         this.logger.warn(
           `SafeHaven debit webhook skipped — terminal failure status=${payloadData.status} (paymentReference=${payloadData.paymentReference})`,
@@ -278,6 +290,16 @@ export class SafeHavenWebhookService {
     }
 
     if (!account) {
+      const isMerchantCredit = await this.merchantDonations.handleCreditWebhook({
+        safehavenAccountId: eventType === 'account.credit' ? data.account : undefined,
+        creditAccountNumber: data.creditAccountNumber,
+        amountNaira: data.amount,
+        reference: data.paymentReference ?? data.sessionId ?? data._id,
+        payerName: data.debitAccountName,
+        narration: data.narration,
+      });
+      if (isMerchantCredit) return;
+
       this.logger.warn(
         `SafeHaven credit webhook: no account found — safehaven_id=${data.account ?? 'N/A'}, creditAccountNumber=${data.creditAccountNumber ?? 'N/A'}`,
       );

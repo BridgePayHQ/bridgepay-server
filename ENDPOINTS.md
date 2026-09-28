@@ -758,9 +758,14 @@ Create or update next of kin details (always PATCH — upserts on first call).
   }
   ```
 
-### 2.32 Security: Deactivate Account
+### 2.32 Security: Delete Account
 
-Soft delete/deactivate the user's account and log them out.
+User-initiated account deletion (satisfies App Store guideline 5.1.1(v) and Google Play's account-deletion policy).
+
+Two phases:
+
+1. **Immediately**: the account is deactivated, all refresh tokens and sessions are revoked, login is blocked, and a `deletion_scheduled_for` date is set `ACCOUNT_DELETION_GRACE_DAYS` (default 30) days out. Support can restore the account via `PATCH /admin/users/:id/activate` until that date.
+2. **After the grace period**: `AccountPurgeService` (hourly cron) anonymises the user record — name, email, username, phone, DOB, gender, address, next of kin, profile picture, push tokens, TOTP secrets, transaction PIN and password are removed; the original email is released for re-registration. Transaction history, wallet/ledger entries and approved KYC documents are retained for the statutory record-keeping period. Purged accounts cannot be restored.
 
 - **URL**: `/users/deactivate`
 - **Method**: `POST`
@@ -771,8 +776,8 @@ Soft delete/deactivate the user's account and log them out.
     ```json
     {
       "status": "success",
-      "message": "Your account has been deactivated successfully",
-      "data": null
+      "message": "Your account has been closed and is scheduled for permanent deletion",
+      "data": { "deletion_scheduled_for": "2026-10-23T13:05:00.000Z" }
     }
     ```
 
@@ -975,6 +980,385 @@ Update notification delivery preferences. All fields are optional — send only 
   ```
 
 ---
+
+## 🏛️ Merchant (organisations)
+
+The merchant mobile app is the only client. Staff sign in with `UserRole.MERCHANT`
+tokens; the refresh cookie is scoped to `/api/v1/merchant/auth`. Money fields are
+integer kobo.
+
+### Merchant Register: Send Email Code
+
+Start (or restart) organisation registration; emails a 6-digit code.
+
+- **URL**: `/merchant/register/email-code`
+- **Method**: `POST`
+- **Auth Required**: No
+- **Request Body**:
+  ```json
+  { "email": "treasurer@gracechapel.org" }
+  ```
+- **Success Response**:
+  ```json
+  { "status": "success", "message": "Code sent to your email address.", "data": null }
+  ```
+
+### Merchant Register: Verify Email
+
+- **URL**: `/merchant/register/verify-email`
+- **Method**: `POST`
+- **Auth Required**: No
+- **Request Body**:
+  ```json
+  { "email": "treasurer@gracechapel.org", "otp": "123456" }
+  ```
+- **Success Response**:
+  ```json
+  { "status": "success", "message": "Email confirmed", "data": { "sessionToken": "ey..." } }
+  ```
+  Send `sessionToken` as `Authorization: Bearer` for the remaining steps.
+
+### Merchant Register: Submit Director Identity
+
+SafeHaven identity initiation for one director/trustee of the organisation. No date of
+birth is taken — the OTP to the BVN/NIN phone is the proof, and the corporate
+sub-account only needs a validated identity.
+
+- **URL**: `/merchant/register/identity`
+- **Method**: `POST`
+- **Auth Required**: Yes (Session Token)
+- **Request Body**:
+  ```json
+  { "identity_type": "BVN", "identity_number": "12345678901" }
+  ```
+- **Success Response**: `{ "status": "success", "message": "OTP sent to the phone linked to this identity", "data": { "providerMessage": "..." } }`
+
+### Merchant Register: Verify Director OTP
+
+- **URL**: `/merchant/register/identity/verify`
+- **Method**: `POST`
+- **Auth Required**: Yes (Session Token)
+- **Request Body**:
+  ```json
+  { "otp": "123456" }
+  ```
+- **Success Response**:
+  ```json
+  {
+    "status": "success",
+    "message": "Identity confirmed",
+    "data": {
+      "firstName": "Adewole", "middleName": "", "lastName": "Azeez",
+      "dateOfBirth": "15/06/1990", "gender": "male", "phone": "08106454127",
+      "address": { "state": "Lagos", "lga": "Ikeja", "city": "Ikeja", "street": "9 Allen Avenue" }
+    }
+  }
+  ```
+  `GET /merchant/register/identity/preview` returns the same record again.
+
+### Merchant Register: Complete
+
+Creates the organisation (`PENDING_APPROVAL`), its owner (the verified director), the
+default **General** purpose and the SafeHaven corporate sub-account
+(`companyRegistrationNumber` = the CAC number, `identityId` = the director's), then
+signs the owner in and sets the `refresh_token` cookie.
+
+- **URL**: `/merchant/register`
+- **Method**: `POST`
+- **Auth Required**: Yes (Session Token)
+- **Request Body**:
+  ```json
+  {
+    "password": "Secret123",
+    "phone": "08106454127",
+    "organisation": {
+      "name": "Grace Chapel Lagos",
+      "type": "church",
+      "registration_number": "RC123456",
+      "address": { "state": "Lagos", "lga": "Ikeja", "city": "Ikeja", "street": "9 Allen Avenue" }
+    }
+  }
+  ```
+  `type`: `church | mosque | ngo | foundation | school | other`. `registration_number`: `RC`/`BN` + 5–8 digits.
+- **Success Response**:
+  ```json
+  {
+    "status": "success",
+    "message": "Account created",
+    "data": {
+      "accessToken": "ey...",
+      "user": { "id": "...", "email": "...", "firstname": "Adewole", "lastname": "Azeez", "role": "owner" },
+      "merchant": { "id": "...", "name": "Grace Chapel Lagos", "status": "PENDING_APPROVAL", "account_number": "0123456789" }
+    }
+  }
+  ```
+  `account_number` is `null` if SafeHaven provisioning failed; the organisation is still created and ops can retry.
+
+### Merchant Auth: Login
+
+- **URL**: `/merchant/auth/login`
+- **Method**: `POST`
+- **Auth Required**: No
+- **Request Body**:
+  ```json
+  { "email": "treasurer@gracechapel.org", "password": "Secret123" }
+  ```
+- **Success Response**: `{ "status": "success", "message": "Signed in", "data": { "accessToken": "ey...", "user": { ... }, "merchant": { "id", "name", "status" } } }` — also sets the `refresh_token` cookie.
+
+### Merchant Auth: Forgot Password
+
+Emails a single-use reset link (`MERCHANT_APP_RESET_URL?token=…`, valid 30 minutes). Always 200.
+
+- **URL**: `/merchant/auth/forgot-password`
+- **Method**: `POST`
+- **Auth Required**: No
+- **Request Body**: `{ "email": "treasurer@gracechapel.org" }`
+
+### Merchant Auth: Reset Password
+
+Consumes the link token, sets the password and signs every device out.
+
+- **URL**: `/merchant/auth/reset-password`
+- **Method**: `POST`
+- **Auth Required**: No
+- **Request Body**: `{ "token": "<64 hex chars>", "password": "Secret123" }`
+
+### Merchant Auth: Refresh Token
+
+- **URL**: `/merchant/auth/token/refresh`
+- **Method**: `POST`
+- **Auth Required**: `refresh_token` cookie
+- **Success Response**: `{ "data": { "accessToken": "ey..." } }` — rotates the cookie.
+
+### Merchant Auth: Logout
+
+- **URL**: `/merchant/auth/logout`
+- **Method**: `POST`
+- **Auth Required**: `refresh_token` cookie (optional)
+
+### Merchant: Dashboard
+
+- **URL**: `/merchant/dashboard`
+- **Method**: `GET`
+- **Auth Required**: Yes (merchant access token)
+- **Success Response**:
+  ```json
+  {
+    "data": {
+      "organisation": { "name": "Grace Chapel Lagos", "logo_url": null },
+      "staff_first_name": "Adewole",
+      "total_balance_kobo": 0,
+      "currency_code": "NGN",
+      "budget_insight": null,
+      "unread_notifications": 0,
+      "recent_activity": [],
+      "approval_status": "PENDING_APPROVAL"
+    }
+  }
+  ```
+
+### Merchant: Settings
+
+- **URL**: `/merchant/settings`
+- **Method**: `GET`
+- **Auth Required**: Yes
+- **Success Response**:
+  ```json
+  {
+    "data": {
+      "organisation": { "name": "...", "logo_url": null, "registration_number": "RC123456" },
+      "me": { "id": "...", "name": "Adewole Azeez", "email": "...", "role": "owner", "is_me": true },
+      "settlement_account": { "bank_name": "", "account_name": "", "account_last4": "", "verified": false },
+      "staff": [ { ... } ],
+      "has_passcode": false,
+      "push_notifications": true,
+      "approval_status": "PENDING_APPROVAL"
+    }
+  }
+  ```
+
+### Merchant: Set / Change Passcode
+
+4-digit transaction passcode that confirms withdrawals. `current_pin` is required when one is already set; 5 wrong attempts clear it.
+
+- **URL**: `/merchant/passcode`
+- **Method**: `PUT`
+- **Auth Required**: Yes
+- **Request Body**: `{ "current_pin": "1234", "new_pin": "4321" }`
+
+### Merchant: Push Notifications
+
+- **URL**: `/merchant/settings/notifications`
+- **Method**: `PATCH`
+- **Auth Required**: Yes
+- **Request Body**: `{ "enabled": true }`
+
+### Merchant Purposes: List
+
+- **URL**: `/merchant/purposes`
+- **Method**: `GET`
+- **Auth Required**: Yes (merchant access token)
+- **Success Response**:
+  ```json
+  { "data": [ { "id": "...", "name": "General", "icon": "chart", "color": "purple", "is_default": true, "balance_kobo": 637250 } ] }
+  ```
+
+### Merchant Purposes: Create / Rename / Delete
+
+- **URL**: `/merchant/purposes` (`POST`), `/merchant/purposes/:id` (`PATCH` rename, `DELETE`)
+- **Auth Required**: Yes
+- **POST Body**: `{ "name": "Building Fund", "icon": "building", "color": "purple" }` — icons `chart|building|heart|gift|academic|home|sparkles|globe|users|book`, colours `purple|violet|green|forest|orange|gold|red|wine`.
+- **PATCH Body**: `{ "name": "Building Fund" }`
+- **DELETE**: refused for General (DON-13) and for a purpose that still holds a balance. Soft-deletes.
+
+### Merchant Purposes: Insight
+
+A month of giving, in total and per purpose.
+
+- **URL**: `/merchant/purposes/insight?month=YYYY-MM` (defaults to the current month, Africa/Lagos)
+- **Method**: `GET`
+- **Success Response**:
+  ```json
+  { "data": { "month": "2026-09", "raised_kobo": 350000, "donation_count": 3, "purposes": [ { ...purpose, "raised_kobo": 350000, "donation_count": 3 } ] } }
+  ```
+  `GET /merchant/dashboard` → `giving_this_month: { raised_kobo, donation_count }` is the same total for the current month.
+
+### Merchant Purposes: Detail
+
+- **URL**: `/merchant/purposes/:id?month=YYYY-MM`
+- **Method**: `GET`
+- **Success Response**: `{ "data": { "month", "purpose": { ...insight item }, "activity": [ { "id", "type": "donation" | "withdrawal", "counterparty_name", "purpose_name", "amount_kobo", "created_at" } ] } }`
+
+### Merchant Donations: List
+
+Cursor-paged, newest first; `total_kobo`/`count` cover the whole filter.
+
+- **URL**: `/merchant/donations?month=YYYY-MM&purpose_id=&cursor=`
+- **Method**: `GET`
+- **Success Response**:
+  ```json
+  { "data": { "month": "2026-09", "total_kobo": 350000, "count": 3, "donations": [ { "id", "donor_name": "Ada O.", "purpose": { "id", "name", "icon", "color" }, "amount_kobo", "created_at" } ], "next_cursor": null } }
+  ```
+  `donor_name` is `null` for anonymous gifts (NFR-24).
+
+### Merchant Donations: Detail
+
+- **URL**: `/merchant/donations/:id`
+- **Method**: `GET`
+- **Success Response**: list item plus `reference` (`BPD-…`), `fee_kobo`, `net_kobo`, `status: "completed"`, `purpose_account_last4`.
+
+### Merchant Donations: Export
+
+- **URL**: `/merchant/donations/export?month=YYYY-MM&purpose_id=`
+- **Method**: `GET`
+- **Success Response**: `data` is CSV text (Date, Reference, Purpose, Donor, Donor email, Amount, Fee, Net). Donor emails only where consent was given (MER-31).
+
+How gifts get in: a completed SafeHaven credit to an organisation's account is recorded by the webhook (`handleCreditWebhook`) into General, or into the purpose named by a `BPP:<purposeId>` tag in the transfer narration. Fee = `MERCHANT_DONATION_FEE_BPS` capped at `MERCHANT_DONATION_FEE_CAP_KOBO`; the purpose is credited the net amount.
+
+### Merchant Withdrawals: Overview
+
+- **URL**: `/merchant/withdrawals/overview`
+- **Method**: `GET`
+- **Success Response**:
+  ```json
+  { "data": { "settlement_account": { "bank_name", "account_name", "account_last4", "verified" }, "can_withdraw": false, "blocked_reason": "Withdrawals unlock once BridgePay has approved your organisation.", "purposes": [ { "id", "name", "icon", "color", "available_kobo" } ], "recent": [ { "id", "purpose", "amount_kobo", "fee_kobo", "status", "reference", "created_at" } ] } }
+  ```
+
+### Merchant Withdrawals: Quote
+
+Prices a payout (business-tier transfer fee) and re-confirms the settlement account by SafeHaven name enquiry (MER-18/19). Needs the organisation `ACTIVE` with a verified settlement account. Minimum ₦100.
+
+- **URL**: `/merchant/withdrawals/quote`
+- **Method**: `POST`
+- **Request Body**: `{ "purpose_id": "...", "amount_kobo": 5000000 }`
+- **Success Response**: `{ "data": { "quote_id", "purpose", "amount_kobo", "fee_kobo", "total_debit_kobo", "beneficiary": { "bank_name", "account_name", "account_last4", "verified": true }, "expires_at" } }` (valid 10 minutes)
+
+### Merchant Withdrawals: Create
+
+Confirms a quote with the staff member's passcode (5 wrong attempts clear it), debits the purpose atomically and sends the SafeHaven transfer with `paymentReference = BPW-…`. A `Completed` response finalises it; `Pending` is finished by the outward-transfer webhook; failures refund the purpose.
+
+- **URL**: `/merchant/withdrawals`
+- **Method**: `POST`
+- **Headers**: `X-Idempotency-Key` (required, 8–128 chars) — the same key returns the original withdrawal (BKD-03).
+- **Request Body**: `{ "quote_id": "...", "pin": "1234" }`
+- **Success Response**: `{ "data": { "id", "purpose", "amount_kobo", "fee_kobo", "status": "processing" | "completed", "reference": "BPW-…", "created_at" } }`
+
+### Admin: Merchants
+
+- **URL**: `/admin/merchants?status=&search=&page=&limit=` (`GET`), `/admin/merchants/:id` (`GET`)
+- **Auth Required**: Yes (SUPER_ADMIN / ADMIN)
+
+### Admin: Approve Merchant
+
+Sets the verified settlement account (SafeHaven name enquiry) and activates the organisation (MER-03).
+
+- **URL**: `/admin/merchants/:id/approve`
+- **Method**: `PATCH`
+- **Request Body**: `{ "bank_code": "058", "bank_name": "Guaranty Trust Bank", "account_number": "0123456789", "account_name": "optional, mock mode only" }`
+
+### Admin: Suspend Merchant
+
+- **URL**: `/admin/merchants/:id/suspend`
+- **Method**: `PATCH`
+- **Request Body**: `{ "reason": "optional" }`
+
+### Merchant Notifications
+
+The bell on Home. Organisation-wide notices (gift received, withdrawal completed/failed, organisation approved) plus personal ones (new-device sign-in). Generated by the ledger services; never block the action they describe.
+
+- **URL**: `/merchant/notifications?page=&limit=` (`GET`), `/merchant/notifications/:id/read` (`PATCH`), `/merchant/notifications/read-all` (`PATCH`)
+- **Auth Required**: Yes (merchant access token)
+- **Success Response** (list): paginated
+  ```json
+  { "data": { "docs": [ { "id", "type": "donation" | "withdrawal" | "account" | "security" | "system", "title", "message", "reference_type": "donation" | "withdrawal" | null, "reference_id", "read_at": null, "created_at" } ], "totalDocs", "page", "hasNextPage", "nextPage" } }
+  ```
+  `GET /merchant/dashboard` → `unread_notifications` is the unread count of the same set.
+
+## 💝 Giving (consumers → organisations)
+
+Consumer-app endpoints for giving to a merchant organisation. A gift is a SafeHaven
+book transfer from the donor's sub-account to the organisation's, recorded as a
+`BOOK_TRANSFER` DEBIT transaction for the donor and a donation for the organisation.
+The donor pays no fee (the platform fee is organisation-paid, SRD §11). Amounts are kobo.
+
+### Giving: Search Organisations
+
+- **URL**: `/giving/organisations?search=&page=&limit=`
+- **Method**: `GET`
+- **Auth Required**: Yes (user access token)
+- **Success Response**: paginated `{ docs: [ { "id", "name", "type", "logo_url", "location": "Ikeja, Lagos" } ], totalDocs, page, ... }` — only approved organisations with a collection account.
+
+### Giving: Organisation Detail
+
+- **URL**: `/giving/organisations/:id`
+- **Method**: `GET`
+- **Auth Required**: Yes
+- **Success Response**: `{ "id", "name", "type", "logo_url", "location", "purposes": [ { "id", "name", "icon", "color", "is_default" } ] }`
+
+### Giving: Give
+
+Confirmed with the donor's transaction PIN and subject to their KYC-tier single/daily limits. Minimum ₦100.
+
+- **URL**: `/giving`
+- **Method**: `POST`
+- **Auth Required**: Yes
+- **Headers**: `X-Idempotency-Key` (required, 8–128 chars) — the same key returns the original gift.
+- **Request Body**:
+  ```json
+  {
+    "organisation_id": "...", "purpose_id": "...", "amount_kobo": 500000,
+    "anonymous": false, "share_email": false, "message": "For the building fund", "pin": "1234"
+  }
+  ```
+  `anonymous` hides the donor's name from the organisation (NFR-24); `share_email` lets the organisation see the donor's email (MER-31).
+- **Success Response**:
+  ```json
+  {
+    "status": "success", "message": "Gift sent",
+    "data": { "id", "reference": "BPD-…", "donation_reference": "BPD-…", "organisation": { "id", "name" }, "purpose": { "id", "name" }, "amount_kobo": 500000, "anonymous": false, "status": "completed", "created_at" }
+  }
+  ```
+- **Errors**: `401` wrong PIN · `400` insufficient balance / over tier limit · `502` bank transfer failed (balance restored) · `404` organisation not approved or purpose not found.
 
 ## 🟡 Referral & Commission
 
@@ -1217,7 +1601,7 @@ Deactivate a user account (soft delete).
 
 ### Admin: Activate User
 
-Re-activate a suspended or deactivated user account.
+Re-activate a suspended or deactivated user account. Also cancels a pending user-initiated deletion. Returns `400` if the account has already been purged by `AccountPurgeService` (irreversible).
 
 - **URL**: `/admin/users/:id/activate`
 - **Method**: `PATCH`

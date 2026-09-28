@@ -1,0 +1,415 @@
+import * as bcrypt from 'bcrypt';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model, Types } from 'mongoose';
+import type { PaginateModel } from 'mongoose';
+import { ulid } from 'ulid';
+import { AuthException } from '@common/exceptions/auth.exception';
+import { CustomException } from '@common/exceptions/custom.exception';
+import { ErrorCodes } from '@common/exceptions/error-codes.enum';
+import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
+import {
+  SafeHavenAuditLogService,
+  SafeHavenOperationType,
+} from '../../audit/safehaven-audit-log.service';
+import { Account, AccountDocument } from '../../auth/schemas/account.schema';
+import { User, UserDocument } from '../../users/schemas/user.schema';
+import { WalletService } from '../../wallets/services/wallet.service';
+import { TierService } from '../../master/kyc/services/tier.service';
+import { NotificationService } from '../../notifications/notification.service';
+import { NotificationActivityType } from '../../notifications/schemas/notification.schema';
+import {
+  Transaction,
+  TransactionDocument,
+  TransactionMode,
+  TransactionType,
+} from '../../transactions/schemas/transaction.schema';
+import { TransactionStatus } from '@common/schemas/status.schema';
+import {
+  Merchant,
+  MerchantDocument,
+  MerchantStatus,
+} from '../../merchants/schemas/merchant.schema';
+import {
+  Purpose,
+  PurposeDocument,
+  PurposeStatus,
+} from '../../merchants/schemas/purpose.schema';
+import { DonationSource } from '../../merchants/schemas/donation.schema';
+import { DonationsService } from '../../merchants/services/donations.service';
+import { GiveDto, OrganisationsQueryDto } from '../dtos/giving.dto';
+
+/**
+ * Giving from the consumer app: find an organisation, pick a purpose, give.
+ * A gift is a SafeHaven book transfer from the donor's sub-account to the
+ * organisation's, recorded on both sides — a DEBIT transaction for the donor
+ * and a donation for the organisation. The donor pays no fee; the platform
+ * fee is organisation-paid (SRD §11).
+ */
+@Injectable()
+export class GivingService {
+  private readonly logger = new Logger(GivingService.name);
+
+  constructor(
+    @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
+    @InjectModel(Account.name)
+    private readonly accountModel: Model<AccountDocument>,
+    @InjectModel(Transaction.name)
+    private readonly transactionModel: Model<TransactionDocument>,
+    @InjectModel(Merchant.name)
+    private readonly merchantModel: PaginateModel<MerchantDocument>,
+    @InjectModel(Purpose.name)
+    private readonly purposeModel: Model<PurposeDocument>,
+    private readonly configService: ConfigService,
+    private readonly walletService: WalletService,
+    private readonly tierService: TierService,
+    private readonly safeHavenService: SafeHavenService,
+    private readonly safeHavenAuditLog: SafeHavenAuditLogService,
+    private readonly notificationService: NotificationService,
+    private readonly donationsService: DonationsService,
+  ) {}
+
+  // ─── Discovery ────────────────────────────────────────────────────────────
+
+  /** Approved organisations that can receive gifts, searchable by name. */
+  async searchOrganisations(query: OrganisationsQueryDto) {
+    const filter: Record<string, unknown> = {
+      status: MerchantStatus.ACTIVE,
+      account_number: { $ne: null },
+    };
+    if (query.search?.trim()) {
+      filter.name = new RegExp(escapeRegExp(query.search.trim()), 'i');
+    }
+    const page = await this.merchantModel.paginate(filter, {
+      page: query.page,
+      limit: query.limit,
+      sort: { name: 1 },
+      select: 'name type logo_url address',
+    });
+    return {
+      ...page,
+      docs: page.docs.map((m) => this.toOrganisationView(m)),
+    };
+  }
+
+  /** One organisation with the purposes a donor can give to. */
+  async getOrganisation(organisationId: string) {
+    const merchant = await this.findActiveMerchant(organisationId);
+    const purposes = await this.purposeModel
+      .find({
+        merchant_id: merchant._id.toString(),
+        status: PurposeStatus.ACTIVE,
+      })
+      .sort({ is_default: -1, created_at: 1 })
+      .lean();
+    return {
+      ...this.toOrganisationView(merchant),
+      purposes: purposes.map((p) => ({
+        id: String(p._id),
+        name: p.name,
+        icon: p.icon,
+        color: p.color,
+        is_default: p.is_default,
+      })),
+    };
+  }
+
+  // ─── Give ─────────────────────────────────────────────────────────────────
+
+  /**
+   * Moves the gift and records it. Same idempotency key → the original
+   * result; nothing is debited twice (BKD-03).
+   */
+  async give(userId: string, dto: GiveDto, idempotencyKey: string) {
+    const existing = await this.transactionModel
+      .findOne({ idempotency_key: idempotencyKey, user_id: userId })
+      .lean();
+    if (existing) return this.toGiftView(existing);
+
+    const [user, merchant] = await Promise.all([
+      this.userModel.findById(userId).select('+transaction_pin'),
+      this.findActiveMerchant(dto.organisation_id),
+    ]);
+    if (!user) throw new NotFoundException('User not found');
+    if (!user.transaction_pin) {
+      throw new CustomException(
+        'Set a transaction PIN before giving.',
+        400,
+        ErrorCodes.VALIDATION_ERROR,
+      );
+    }
+    if (!(await bcrypt.compare(dto.pin, user.transaction_pin))) {
+      throw new AuthException(
+        'Incorrect transaction PIN.',
+        ErrorCodes.INVALID_CREDENTIALS,
+      );
+    }
+
+    const purpose = await this.purposeModel.findOne({
+      _id: dto.purpose_id,
+      merchant_id: merchant._id.toString(),
+      status: PurposeStatus.ACTIVE,
+    });
+    if (!purpose) throw new NotFoundException('Purpose not found');
+
+    // Gifts count against the donor's KYC-tier limits like any transfer.
+    const limit = await this.tierService.checkTransactionLimit(
+      user.tier,
+      dto.amount_kobo,
+    );
+    if (!limit.allowed) {
+      throw new CustomException(
+        limit.reason ?? 'This amount is above your account limit.',
+        400,
+        ErrorCodes.VALIDATION_ERROR,
+      );
+    }
+    const daily = await this.tierService.checkDailyVolume(
+      userId,
+      dto.amount_kobo,
+      user.tier,
+    );
+    if (!daily.allowed) {
+      throw new CustomException(
+        daily.reason ?? 'This gift would exceed your daily limit.',
+        400,
+        ErrorCodes.VALIDATION_ERROR,
+      );
+    }
+
+    const senderAccount = await this.accountModel.findOne({ user_id: userId });
+    if (!senderAccount?.account_number) {
+      throw new CustomException(
+        'Your BridgePay account isn’t ready to send money yet.',
+        400,
+        ErrorCodes.VALIDATION_ERROR,
+      );
+    }
+
+    const reference = `BPD-${ulid()}`;
+    const description = `Gift to ${merchant.name} — ${purpose.name}`;
+    const tx = await this.transactionModel.create({
+      user_id: userId,
+      amount: dto.amount_kobo,
+      currency_code: 'NGN',
+      description,
+      reference,
+      type: TransactionType.BOOK_TRANSFER,
+      mode: TransactionMode.DEBIT,
+      status: TransactionStatus.PROCESSING,
+      idempotency_key: idempotencyKey,
+      recipient_id: merchant._id.toString(),
+      meta: {
+        donation: true,
+        organisation_id: merchant._id.toString(),
+        organisation_name: merchant.name,
+        purpose_id: purpose._id.toString(),
+        purpose_name: purpose.name,
+        amount_naira: dto.amount_kobo / 100,
+        anonymous: Boolean(dto.anonymous),
+        recipient_account_number: merchant.account_number,
+        recipient_name: merchant.name,
+      },
+    });
+
+    // Debit with the balance guard; the donor pays no fee.
+    const wallet = await this.walletService.atomicDebit(
+      userId,
+      dto.amount_kobo,
+    );
+    if (!wallet) {
+      await this.transactionModel.updateOne(
+        { _id: tx._id },
+        {
+          $set: {
+            status: TransactionStatus.FAILED,
+            transaction_status: 'insufficient_funds',
+          },
+        },
+      );
+      throw new CustomException(
+        'Insufficient balance for this gift.',
+        400,
+        ErrorCodes.INSUFFICIENT_FUNDS,
+      );
+    }
+    const previousBalance = wallet.balance + dto.amount_kobo;
+
+    try {
+      await this.bookTransfer(
+        userId,
+        senderAccount.account_number,
+        merchant,
+        dto.amount_kobo,
+        description,
+        reference,
+      );
+    } catch (err) {
+      await this.walletService.atomicCredit(userId, dto.amount_kobo);
+      await this.transactionModel.updateOne(
+        { _id: tx._id },
+        {
+          $set: {
+            status: TransactionStatus.FAILED,
+            transaction_status:
+              err instanceof Error
+                ? err.message.slice(0, 200)
+                : 'transfer_failed',
+          },
+        },
+      );
+      if (err instanceof CustomException) throw err;
+      this.logger.error(`Gift transfer failed for ${reference}`, err);
+      throw new CustomException(
+        'We couldn’t send this gift. Your balance is unchanged — please try again.',
+        502,
+        ErrorCodes.PROVIDER_ERROR,
+      );
+    }
+
+    // The organisation's side. provider_reference = our reference, so the
+    // credit webhook that follows is recognised and not recorded twice.
+    const donation = await this.donationsService.record({
+      merchantId: merchant._id.toString(),
+      purposeId: purpose._id.toString(),
+      amountKobo: dto.amount_kobo,
+      source: DonationSource.APP,
+      donorUserId: userId,
+      donorName: `${user.firstname} ${user.lastname}`.trim(),
+      donorEmail: dto.share_email ? user.email : null,
+      isAnonymous: Boolean(dto.anonymous),
+      providerReference: reference,
+      narration: dto.message ?? null,
+    });
+
+    tx.status = TransactionStatus.COMPLETED;
+    tx.balance = wallet.balance;
+    tx.previous_balance = previousBalance;
+    tx.meta = { ...tx.meta, donation_reference: donation.reference };
+    await tx.save();
+
+    void this.notificationService.enqueueNotification({
+      receiver_id: userId,
+      activity_type: NotificationActivityType.TRANSFER,
+      title: 'Gift sent',
+      message: `Your gift of ₦${(dto.amount_kobo / 100).toLocaleString('en-NG')} to ${merchant.name} (${purpose.name}) was successful.`,
+      reference_id: tx._id.toString(),
+      reference_type: 'transaction',
+      metadata: { donation_reference: donation.reference },
+    });
+
+    this.logger.log(
+      `Gift ${reference}: user ${userId} → ${merchant.name}/${purpose.name} ${dto.amount_kobo} kobo`,
+    );
+    return this.toGiftView(tx.toObject());
+  }
+
+  // ─── Helpers ──────────────────────────────────────────────────────────────
+
+  /** SafeHaven intra-bank transfer donor sub-account → organisation sub-account. */
+  private async bookTransfer(
+    userId: string,
+    senderAccountNumber: string,
+    merchant: MerchantDocument,
+    amountKobo: number,
+    narration: string,
+    reference: string,
+  ): Promise<void> {
+    if (this.configService.get<string>('SAFEHAVEN_MOCK_ENABLED') === 'true') {
+      this.logger.log(`[MOCK] Gift transfer ${reference} treated as completed`);
+      return;
+    }
+    const bankCode =
+      this.configService.get<string>('SAFEHAVEN_BANK_CODE') ?? '999240';
+    const enquiry = await this.safeHavenService.transfers().nameEnquiry({
+      bankCode,
+      accountNumber: merchant.account_number!,
+    });
+    const payload = {
+      nameEnquiryReference: enquiry.sessionId,
+      debitAccountNumber: senderAccountNumber,
+      beneficiaryAccountNumber: merchant.account_number!,
+      beneficiaryAccountName: enquiry.accountName,
+      beneficiaryBankCode: bankCode,
+      amount: amountKobo / 100,
+      narration: narration.slice(0, 100),
+      paymentReference: reference,
+      saveBeneficiary: false,
+    };
+    const response = await this.safeHavenService.transfers().transfer(payload);
+    this.safeHavenAuditLog.log({
+      user_id: userId,
+      operation_type: SafeHavenOperationType.TRANSFER,
+      request_payload: payload,
+      raw_response: response as unknown as Record<string, unknown>,
+      outcome: response.status === 'Failed' ? 'failed' : 'success',
+      reference,
+    });
+    if (response.status === 'Failed') {
+      throw new CustomException(
+        response.message || 'The bank rejected this transfer.',
+        400,
+        ErrorCodes.PROVIDER_ERROR,
+      );
+    }
+  }
+
+  private async findActiveMerchant(id: string): Promise<MerchantDocument> {
+    if (!Types.ObjectId.isValid(id))
+      throw new NotFoundException('Organisation not found');
+    const merchant = await this.merchantModel.findById(id);
+    if (
+      !merchant ||
+      merchant.status !== MerchantStatus.ACTIVE ||
+      !merchant.account_number
+    ) {
+      throw new NotFoundException('Organisation not found');
+    }
+    return merchant;
+  }
+
+  private toOrganisationView(
+    m: Pick<Merchant, 'name' | 'type' | 'logo_url' | 'address'> & {
+      _id: unknown;
+    },
+  ) {
+    return {
+      id: String(m._id),
+      name: m.name,
+      type: m.type,
+      logo_url: m.logo_url,
+      location: [m.address?.city, m.address?.state].filter(Boolean).join(', '),
+    };
+  }
+
+  private toGiftView(
+    tx: Pick<
+      Transaction,
+      'reference' | 'amount' | 'status' | 'meta' | 'created_at'
+    > & { _id: unknown },
+  ) {
+    return {
+      id: String(tx._id),
+      reference: tx.reference,
+      donation_reference:
+        (tx.meta?.donation_reference as string | undefined) ?? null,
+      organisation: {
+        id: tx.meta?.organisation_id as string,
+        name: tx.meta?.organisation_name as string,
+      },
+      purpose: {
+        id: tx.meta?.purpose_id as string,
+        name: tx.meta?.purpose_name as string,
+      },
+      amount_kobo: tx.amount,
+      anonymous: Boolean(tx.meta?.anonymous),
+      status: String(tx.status).toLowerCase(),
+      created_at: tx.created_at,
+    };
+  }
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}

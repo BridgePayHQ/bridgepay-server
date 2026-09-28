@@ -1,0 +1,88 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import {
+  IsBoolean,
+  IsInt,
+  IsMongoId,
+  IsOptional,
+  IsString,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
+
+export class OrganisationsQueryDto {
+  @ApiPropertyOptional({
+    description: 'Organisation name to search for',
+    example: 'Grace Chapel',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  search?: string;
+
+  @ApiPropertyOptional({ default: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number = 1;
+
+  @ApiPropertyOptional({ default: 20 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  limit?: number = 20;
+}
+
+/** ₦100 minimum, like withdrawals — SafeHaven's transfer fee dominates below that. */
+export const MIN_GIFT_KOBO = 10_000;
+
+export class GiveDto {
+  @ApiProperty()
+  @IsMongoId()
+  organisation_id: string;
+
+  @ApiProperty()
+  @IsMongoId()
+  purpose_id: string;
+
+  @ApiProperty({ description: 'Amount in kobo', example: 500000 })
+  @IsInt()
+  @Min(MIN_GIFT_KOBO)
+  amount_kobo: number;
+
+  @ApiPropertyOptional({
+    description: 'Hide your name from the organisation (NFR-24)',
+    default: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  anonymous?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'Let the organisation see your email (for receipts / thank-yous; MER-31)',
+    default: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  share_email?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Short note for the organisation',
+    example: 'For the building fund',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  message?: string;
+
+  @ApiProperty({ description: 'Your 4-digit transaction PIN', example: '1234' })
+  @IsString()
+  @Matches(/^\d{4}$/, { message: 'PIN must be 4 digits' })
+  pin: string;
+}

@@ -1,0 +1,180 @@
+import { Injectable } from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model, Types } from 'mongoose';
+import { Donation, DonationDocument } from '../schemas/donation.schema';
+import { Withdrawal, WithdrawalDocument } from '../schemas/withdrawal.schema';
+import { Purpose, PurposeDocument } from '../schemas/purpose.schema';
+
+/** Africa/Lagos is UTC+1 all year, so a month boundary is 23:00 UTC the day before. */
+const LAGOS_OFFSET_HOURS = 1;
+
+export interface MonthRange {
+  /** "YYYY-MM" */
+  month: string;
+  start: Date;
+  /** Exclusive. */
+  end: Date;
+}
+
+export interface RaisedByPurpose {
+  raised_kobo: number;
+  donation_count: number;
+}
+
+/** What the app renders as one row of "recent activity". */
+export interface ActivityItem {
+  id: string;
+  type: 'donation' | 'withdrawal';
+  counterparty_name: string | null;
+  purpose_name: string;
+  amount_kobo: number;
+  created_at: string;
+}
+
+/**
+ * Read-only ledger queries shared by the dashboard, purposes and
+ * withdrawals services. Kept dependency-free (models only) so none of the
+ * services that use it have to import each other.
+ */
+@Injectable()
+export class MerchantActivityService {
+  constructor(
+    @InjectModel(Donation.name)
+    private readonly donationModel: Model<DonationDocument>,
+    @InjectModel(Withdrawal.name)
+    private readonly withdrawalModel: Model<WithdrawalDocument>,
+    @InjectModel(Purpose.name)
+    private readonly purposeModel: Model<PurposeDocument>,
+  ) {}
+
+  /** Parses "YYYY-MM" (or the current Lagos month) into UTC bounds. */
+  monthRange(month?: string): MonthRange {
+    let year: number;
+    let monthIndex: number;
+    if (month) {
+      const [y, m] = month.split('-').map(Number);
+      year = y;
+      monthIndex = m - 1;
+    } else {
+      const lagosNow = new Date(Date.now() + LAGOS_OFFSET_HOURS * 3_600_000);
+      year = lagosNow.getUTCFullYear();
+      monthIndex = lagosNow.getUTCMonth();
+    }
+    return {
+      month: `${year}-${String(monthIndex + 1).padStart(2, '0')}`,
+      start: new Date(Date.UTC(year, monthIndex, 1, -LAGOS_OFFSET_HOURS)),
+      end: new Date(Date.UTC(year, monthIndex + 1, 1, -LAGOS_OFFSET_HOURS)),
+    };
+  }
+
+  /** Net giving and gift count per purpose inside a range. */
+  async raisedByPurpose(
+    merchantId: string,
+    range: MonthRange,
+  ): Promise<Map<string, RaisedByPurpose>> {
+    const rows = await this.donationModel.aggregate<{
+      _id: string;
+      raised_kobo: number;
+      donation_count: number;
+    }>([
+      {
+        $match: {
+          merchant_id: merchantId,
+          created_at: { $gte: range.start, $lt: range.end },
+        },
+      },
+      {
+        $group: {
+          _id: '$purpose_id',
+          raised_kobo: { $sum: '$net_kobo' },
+          donation_count: { $sum: 1 },
+        },
+      },
+    ]);
+    return new Map(
+      rows.map((r) => [
+        r._id,
+        { raised_kobo: r.raised_kobo, donation_count: r.donation_count },
+      ]),
+    );
+  }
+
+  /** Net giving and gift count across all purposes inside a range. */
+  async givingSummary(
+    merchantId: string,
+    range: MonthRange,
+  ): Promise<RaisedByPurpose> {
+    const perPurpose = await this.raisedByPurpose(merchantId, range);
+    let raised_kobo = 0;
+    let donation_count = 0;
+    for (const row of perPurpose.values()) {
+      raised_kobo += row.raised_kobo;
+      donation_count += row.donation_count;
+    }
+    return { raised_kobo, donation_count };
+  }
+
+  /**
+   * The latest donations and withdrawals merged by time. Optionally limited
+   * to one purpose and one month (the purpose detail screen).
+   */
+  async recentActivity(
+    merchantId: string,
+    options: { limit: number; purposeId?: string; range?: MonthRange },
+  ): Promise<ActivityItem[]> {
+    const timeFilter = options.range
+      ? { created_at: { $gte: options.range.start, $lt: options.range.end } }
+      : {};
+    const purposeFilter = options.purposeId
+      ? { purpose_id: options.purposeId }
+      : {};
+
+    const [donations, withdrawals] = await Promise.all([
+      this.donationModel
+        .find({ merchant_id: merchantId, ...purposeFilter, ...timeFilter })
+        .sort({ created_at: -1 })
+        .limit(options.limit)
+        .lean(),
+      this.withdrawalModel
+        .find({ merchant_id: merchantId, ...purposeFilter, ...timeFilter })
+        .sort({ created_at: -1 })
+        .limit(options.limit)
+        .lean(),
+    ]);
+
+    const purposeIds = new Set<string>();
+    for (const d of donations) purposeIds.add(d.purpose_id);
+    for (const w of withdrawals) purposeIds.add(w.purpose_id);
+    const names = await this.purposeNames([...purposeIds]);
+
+    const items: ActivityItem[] = [
+      ...donations.map((d) => ({
+        id: String(d._id),
+        type: 'donation' as const,
+        counterparty_name: d.is_anonymous ? null : d.donor_name,
+        purpose_name: names.get(d.purpose_id) ?? 'Purpose',
+        amount_kobo: d.amount_kobo,
+        created_at: d.created_at.toISOString(),
+      })),
+      ...withdrawals.map((w) => ({
+        id: String(w._id),
+        type: 'withdrawal' as const,
+        counterparty_name: w.beneficiary.account_name,
+        purpose_name: names.get(w.purpose_id) ?? 'Purpose',
+        amount_kobo: w.amount_kobo,
+        created_at: w.created_at.toISOString(),
+      })),
+    ];
+    items.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+    return items.slice(0, options.limit);
+  }
+
+  async purposeNames(ids: string[]): Promise<Map<string, string>> {
+    if (ids.length === 0) return new Map();
+    const purposes = await this.purposeModel
+      .find({ _id: { $in: ids.map((id) => new Types.ObjectId(id)) } })
+      .select('name')
+      .lean();
+    return new Map(purposes.map((p) => [String(p._id), p.name]));
+  }
+}

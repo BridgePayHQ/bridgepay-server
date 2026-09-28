@@ -1,0 +1,530 @@
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model, Types } from 'mongoose';
+import { ulid } from 'ulid';
+import { AuthException } from '@common/exceptions/auth.exception';
+import { BaseException } from '@common/exceptions/base.exception';
+import { ProviderException } from '@common/exceptions/provider.exception';
+import { ValidationException } from '@common/exceptions/validation.exception';
+import { ErrorCodes } from '@common/exceptions/error-codes.enum';
+import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
+import {
+  SafeHavenAuditLogService,
+  SafeHavenOperationType,
+} from '../../audit/safehaven-audit-log.service';
+import { FeeService } from '../../transfers/services/fee.service';
+import { TierLevel } from '../../master/kyc/schemas/tier.schema';
+import { TransactionType } from '../../transactions/schemas/transaction.schema';
+import {
+  Merchant,
+  MerchantDocument,
+  MerchantStatus,
+} from '../schemas/merchant.schema';
+import {
+  Purpose,
+  PurposeDocument,
+  PurposeStatus,
+} from '../schemas/purpose.schema';
+import {
+  Withdrawal,
+  WithdrawalBeneficiary,
+  WithdrawalDocument,
+  WithdrawalQuote,
+  WithdrawalQuoteDocument,
+  WithdrawalStatus,
+} from '../schemas/withdrawal.schema';
+import { CreateWithdrawalDto, QuoteWithdrawalDto } from '../dtos/ledger.dto';
+import { MerchantsService } from './merchants.service';
+import { MerchantNotificationsService } from './merchant-notifications.service';
+import { MerchantNotificationType } from '../schemas/merchant-notification.schema';
+
+const QUOTE_TTL_MS = 10 * 60 * 1_000;
+/** ₦100 — below this SafeHaven's fee would dominate the payout. */
+const MIN_WITHDRAWAL_KOBO = 10_000;
+const RECENT_LIMIT = 10;
+
+/**
+ * Payouts from a purpose to the organisation's verified settlement account
+ * (MER-17..23, NFR-27). Two steps: a quote (pricing + name enquiry) that the
+ * staff member reviews, then creation confirmed with their passcode, which
+ * debits the purpose and sends the SafeHaven transfer.
+ */
+@Injectable()
+export class WithdrawalsService {
+  private readonly logger = new Logger(WithdrawalsService.name);
+
+  constructor(
+    @InjectModel(Withdrawal.name)
+    private readonly withdrawalModel: Model<WithdrawalDocument>,
+    @InjectModel(WithdrawalQuote.name)
+    private readonly quoteModel: Model<WithdrawalQuoteDocument>,
+    @InjectModel(Purpose.name)
+    private readonly purposeModel: Model<PurposeDocument>,
+    @InjectModel(Merchant.name)
+    private readonly merchantModel: Model<MerchantDocument>,
+    private readonly configService: ConfigService,
+    private readonly merchantsService: MerchantsService,
+    private readonly feeService: FeeService,
+    private readonly safeHavenService: SafeHavenService,
+    private readonly safeHavenAuditLog: SafeHavenAuditLogService,
+    private readonly notifications: MerchantNotificationsService,
+  ) {}
+
+  // ─── Reads ────────────────────────────────────────────────────────────────
+
+  async getOverview(staffId: string) {
+    const { merchant } = await this.merchantsService.getContext(staffId);
+    const merchantId = merchant._id.toString();
+    const [purposes, recent] = await Promise.all([
+      this.purposeModel
+        .find({ merchant_id: merchantId, status: PurposeStatus.ACTIVE })
+        .sort({ is_default: -1, created_at: 1 })
+        .lean(),
+      this.withdrawalModel
+        .find({ merchant_id: merchantId })
+        .sort({ created_at: -1 })
+        .limit(RECENT_LIMIT)
+        .lean(),
+    ]);
+    const names = new Map(purposes.map((p) => [String(p._id), p]));
+
+    return {
+      settlement_account: this.toSettlementView(merchant),
+      can_withdraw: this.withdrawalBlocker(merchant) === null,
+      blocked_reason: this.withdrawalBlocker(merchant),
+      purposes: purposes.map((p) => ({
+        id: String(p._id),
+        name: p.name,
+        icon: p.icon,
+        color: p.color,
+        available_kobo: p.balance_kobo,
+      })),
+      recent: recent.map((w) => this.toListItem(w, names.get(w.purpose_id))),
+    };
+  }
+
+  // ─── Quote ────────────────────────────────────────────────────────────────
+
+  /** Prices a payout and confirms the beneficiary by name enquiry (MER-18/19). */
+  async quote(staffId: string, dto: QuoteWithdrawalDto) {
+    const { merchant } = await this.merchantsService.getContext(staffId);
+    const merchantId = merchant._id.toString();
+
+    const blocker = this.withdrawalBlocker(merchant);
+    if (blocker)
+      throw new AuthException(blocker, ErrorCodes.INSUFFICIENT_PERMISSIONS);
+    const settlement = merchant.settlement_account!;
+
+    const purpose = await this.purposeModel.findOne({
+      _id: dto.purpose_id,
+      merchant_id: merchantId,
+      status: PurposeStatus.ACTIVE,
+    });
+    if (!purpose) throw new NotFoundException('Purpose not found');
+
+    if (dto.amount_kobo < MIN_WITHDRAWAL_KOBO) {
+      throw new ValidationException(
+        `The minimum withdrawal is ₦${MIN_WITHDRAWAL_KOBO / 100}.`,
+        { amount_kobo: [`Enter at least ${MIN_WITHDRAWAL_KOBO} kobo.`] },
+        ErrorCodes.VALIDATION_ERROR,
+      );
+    }
+    const feeKobo = this.payoutFee(dto.amount_kobo);
+    const totalKobo = dto.amount_kobo + feeKobo;
+    if (totalKobo > purpose.balance_kobo) {
+      throw new BaseException(
+        `${purpose.name} has ${(purpose.balance_kobo / 100).toLocaleString('en-NG')} naira available; this payout needs ${(totalKobo / 100).toLocaleString('en-NG')} including the fee.`,
+        400,
+        ErrorCodes.INSUFFICIENT_FUNDS,
+      );
+    }
+
+    // Name enquiry re-confirms the settlement account each time (MER-19).
+    let enquiryRef: string | null = null;
+    let accountName = settlement.account_name;
+    if (!this.isSafeHavenMocked()) {
+      const enquiry = await this.safeHavenService.transfers().nameEnquiry({
+        bankCode: settlement.bank_code,
+        accountNumber: settlement.account_number,
+      });
+      enquiryRef = enquiry.sessionId;
+      accountName = enquiry.accountName || accountName;
+    }
+
+    const beneficiary: WithdrawalBeneficiary = {
+      bank_name: settlement.bank_name,
+      bank_code: settlement.bank_code,
+      account_number: settlement.account_number,
+      account_name: accountName,
+    };
+    const expiresAt = new Date(Date.now() + QUOTE_TTL_MS);
+    const quote = await this.quoteModel.create({
+      merchant_id: merchantId,
+      purpose_id: purpose._id.toString(),
+      staff_id: staffId,
+      amount_kobo: dto.amount_kobo,
+      fee_kobo: feeKobo,
+      total_debit_kobo: totalKobo,
+      beneficiary,
+      name_enquiry_reference: enquiryRef,
+      expires_at: expiresAt,
+    });
+
+    return {
+      quote_id: quote._id.toString(),
+      purpose: {
+        id: purpose._id.toString(),
+        name: purpose.name,
+        icon: purpose.icon,
+        color: purpose.color,
+      },
+      amount_kobo: dto.amount_kobo,
+      fee_kobo: feeKobo,
+      total_debit_kobo: totalKobo,
+      beneficiary: {
+        bank_name: beneficiary.bank_name,
+        account_name: beneficiary.account_name,
+        account_last4: beneficiary.account_number.slice(-4),
+        verified: true,
+      },
+      expires_at: expiresAt.toISOString(),
+    };
+  }
+
+  // ─── Create ───────────────────────────────────────────────────────────────
+
+  /**
+   * Confirms a quote with the staff member's passcode, debits the purpose
+   * and sends the transfer. The same idempotency key always returns the
+   * withdrawal it first created (BKD-03).
+   */
+  async create(
+    staffId: string,
+    dto: CreateWithdrawalDto,
+    idempotencyKey: string,
+  ) {
+    const existing = await this.withdrawalModel
+      .findOne({ idempotency_key: idempotencyKey })
+      .lean();
+    if (existing) {
+      const purpose = await this.purposeModel
+        .findById(existing.purpose_id)
+        .lean();
+      return this.toListItem(existing, purpose ?? undefined);
+    }
+
+    const { merchant } = await this.merchantsService.getContext(staffId);
+    const merchantId = merchant._id.toString();
+    const blocker = this.withdrawalBlocker(merchant);
+    if (blocker)
+      throw new AuthException(blocker, ErrorCodes.INSUFFICIENT_PERMISSIONS);
+    if (!merchant.account_number) {
+      throw new AuthException(
+        'Your organisation’s collection account isn’t ready yet. Please contact support.',
+        ErrorCodes.INSUFFICIENT_PERMISSIONS,
+      );
+    }
+
+    // The passcode is the money-movement factor (MER-23); wrong ones count down.
+    await this.merchantsService.verifyPasscode(staffId, dto.pin);
+
+    if (!Types.ObjectId.isValid(dto.quote_id))
+      throw new NotFoundException('Quote not found');
+    const quote = await this.quoteModel.findOne({
+      _id: dto.quote_id,
+      merchant_id: merchantId,
+    });
+    if (!quote) throw new NotFoundException('Quote not found');
+    if (quote.used)
+      throw new BadRequestException('This quote has already been used.');
+    if (quote.expires_at < new Date()) {
+      throw new BadRequestException(
+        'This quote has expired. Start the withdrawal again.',
+      );
+    }
+
+    const purpose = await this.purposeModel.findOne({
+      _id: quote.purpose_id,
+      merchant_id: merchantId,
+      status: PurposeStatus.ACTIVE,
+    });
+    if (!purpose) throw new NotFoundException('Purpose not found');
+
+    // Debit with a balance guard so two confirmations can't overdraw.
+    const debit = await this.purposeModel.updateOne(
+      { _id: purpose._id, balance_kobo: { $gte: quote.total_debit_kobo } },
+      { $inc: { balance_kobo: -quote.total_debit_kobo } },
+    );
+    if (debit.modifiedCount === 0) {
+      throw new BaseException(
+        `${purpose.name} no longer has enough to cover this payout.`,
+        400,
+        ErrorCodes.INSUFFICIENT_FUNDS,
+      );
+    }
+    quote.used = true;
+    await quote.save();
+
+    const withdrawal = await this.withdrawalModel.create({
+      merchant_id: merchantId,
+      purpose_id: purpose._id.toString(),
+      initiated_by: staffId,
+      amount_kobo: quote.amount_kobo,
+      fee_kobo: quote.fee_kobo,
+      total_debit_kobo: quote.total_debit_kobo,
+      status: WithdrawalStatus.PROCESSING,
+      reference: `BPW-${ulid()}`,
+      beneficiary: quote.beneficiary,
+      idempotency_key: idempotencyKey,
+    });
+
+    await this.sendTransfer(
+      withdrawal,
+      merchant,
+      purpose,
+      quote.name_enquiry_reference,
+    );
+    return this.toListItem(withdrawal, purpose);
+  }
+
+  /**
+   * Called by the SafeHaven webhook for outward transfers carrying one of
+   * our BPW- references. Completes, or fails and refunds, once.
+   */
+  async applyTransferWebhook(reference: string, status: string): Promise<void> {
+    const withdrawal = await this.withdrawalModel.findOne({ reference });
+    if (!withdrawal) {
+      this.logger.warn(`Transfer webhook for unknown withdrawal ${reference}`);
+      return;
+    }
+    if (withdrawal.status !== WithdrawalStatus.PROCESSING) return; // already final
+
+    const s = status.toLowerCase();
+    if (s === 'completed') {
+      withdrawal.status = WithdrawalStatus.COMPLETED;
+      withdrawal.completed_at = new Date();
+      await withdrawal.save();
+      this.logger.log(`Withdrawal ${reference} completed via webhook`);
+      this.notifyPayout(withdrawal, true);
+    } else if (['failed', 'reversed', 'canceled', 'cancelled'].includes(s)) {
+      await this.failAndRefund(withdrawal, `SafeHaven reported ${status}`);
+    }
+  }
+
+  // ─── Helpers ──────────────────────────────────────────────────────────────
+
+  private async sendTransfer(
+    withdrawal: WithdrawalDocument,
+    merchant: MerchantDocument,
+    purpose: PurposeDocument,
+    enquiryRef: string | null,
+  ): Promise<void> {
+    if (this.isSafeHavenMocked()) {
+      withdrawal.status = WithdrawalStatus.COMPLETED;
+      withdrawal.completed_at = new Date();
+      withdrawal.provider_reference = `MOCK-${withdrawal.reference}`;
+      await withdrawal.save();
+      this.logger.log(
+        `[MOCK] Withdrawal ${withdrawal.reference} marked completed`,
+      );
+      this.notifyPayout(withdrawal, true);
+      return;
+    }
+
+    const payload = {
+      nameEnquiryReference: enquiryRef ?? '',
+      debitAccountNumber: merchant.account_number!,
+      beneficiaryBankCode: withdrawal.beneficiary.bank_code,
+      beneficiaryAccountNumber: withdrawal.beneficiary.account_number,
+      beneficiaryAccountName: withdrawal.beneficiary.account_name,
+      amount: withdrawal.amount_kobo / 100,
+      narration: `BridgePay payout: ${purpose.name}`.slice(0, 100),
+      paymentReference: withdrawal.reference,
+      saveBeneficiary: false,
+    };
+
+    let outcome: 'success' | 'failed' = 'failed';
+    let raw: Record<string, unknown> | undefined;
+    let error: unknown = null;
+    try {
+      // A quote's enquiry may have expired; SafeHaven needs a live session.
+      if (!payload.nameEnquiryReference) {
+        const enquiry = await this.safeHavenService.transfers().nameEnquiry({
+          bankCode: payload.beneficiaryBankCode,
+          accountNumber: payload.beneficiaryAccountNumber,
+        });
+        payload.nameEnquiryReference = enquiry.sessionId;
+      }
+      const response = await this.safeHavenService
+        .transfers()
+        .transfer(payload);
+      raw = response as unknown as Record<string, unknown>;
+      outcome = response.status === 'Failed' ? 'failed' : 'success';
+
+      withdrawal.provider_reference = response.reference ?? null;
+      if (response.status === 'Completed') {
+        withdrawal.status = WithdrawalStatus.COMPLETED;
+        withdrawal.completed_at = new Date();
+        await withdrawal.save();
+        this.notifyPayout(withdrawal, true);
+      } else if (response.status === 'Failed') {
+        await this.failAndRefund(
+          withdrawal,
+          response.message || 'Transfer failed',
+        );
+        throw new ProviderException(
+          'The bank transfer was rejected. Nothing has left your purpose.',
+          ErrorCodes.PROVIDER_ERROR,
+          'safehaven',
+          'transfers.transfer',
+        );
+      } else {
+        await withdrawal.save(); // Pending: the webhook will finish it
+      }
+    } catch (err) {
+      error = err;
+      if (withdrawal.status === WithdrawalStatus.PROCESSING) {
+        await this.failAndRefund(
+          withdrawal,
+          err instanceof Error ? err.message : 'Transfer failed',
+        );
+      }
+      if (err instanceof ProviderException) throw err;
+      this.logger.error(
+        `SafeHaven transfer failed for withdrawal ${withdrawal.reference}`,
+        err,
+      );
+      throw new ProviderException(
+        'We couldn’t reach the bank to send this payout. Nothing has left your purpose — please try again.',
+        ErrorCodes.PROVIDER_ERROR,
+        'safehaven',
+        'transfers.transfer',
+      );
+    } finally {
+      this.safeHavenAuditLog.log({
+        user_id: withdrawal.initiated_by,
+        operation_type: SafeHavenOperationType.TRANSFER,
+        request_payload: { ...payload, merchant_id: merchant._id.toString() },
+        raw_response: raw,
+        outcome,
+        error_message: error instanceof Error ? error.message : null,
+        reference: withdrawal.reference,
+      });
+    }
+  }
+
+  private async failAndRefund(
+    withdrawal: WithdrawalDocument,
+    reason: string,
+  ): Promise<void> {
+    withdrawal.status = WithdrawalStatus.FAILED;
+    withdrawal.failure_reason = reason.slice(0, 500);
+    await withdrawal.save();
+    await this.purposeModel.updateOne(
+      { _id: withdrawal.purpose_id },
+      { $inc: { balance_kobo: withdrawal.total_debit_kobo } },
+    );
+    this.logger.warn(
+      `Withdrawal ${withdrawal.reference} failed and refunded: ${reason}`,
+    );
+    this.notifyPayout(withdrawal, false);
+  }
+
+  private notifyPayout(
+    withdrawal: WithdrawalDocument,
+    completed: boolean,
+  ): void {
+    const amount = `₦${(withdrawal.amount_kobo / 100).toLocaleString('en-NG')}`;
+    this.notifications.notify({
+      merchantId: withdrawal.merchant_id,
+      type: MerchantNotificationType.WITHDRAWAL,
+      title: completed ? 'Withdrawal completed' : 'Withdrawal failed',
+      message: completed
+        ? `${amount} was sent to ${withdrawal.beneficiary.bank_name} ••••${withdrawal.beneficiary.account_number.slice(-4)}.`
+        : `${amount} could not be sent and has been returned to the purpose.`,
+      referenceType: 'withdrawal',
+      referenceId: withdrawal._id.toString(),
+    });
+  }
+
+  /** Why this organisation can't withdraw right now, or null when it can. */
+  private withdrawalBlocker(merchant: MerchantDocument): string | null {
+    if (merchant.status === MerchantStatus.PENDING_APPROVAL) {
+      return 'Withdrawals unlock once BridgePay has approved your organisation.';
+    }
+    if (merchant.status !== MerchantStatus.ACTIVE) {
+      return 'This organisation’s account is not active. Please contact support.';
+    }
+    if (!merchant.settlement_account?.verified) {
+      return 'A verified settlement account is needed before you can withdraw. Contact BridgePay operations.';
+    }
+    return null;
+  }
+
+  /** Same schedule as business-tier bank transfers in the consumer app. */
+  private payoutFee(amountKobo: number): number {
+    const fee = this.feeService.calculate(
+      TierLevel.BUSINESS_1,
+      TransactionType.BANK_TRANSFER,
+      amountKobo / 100,
+    );
+    return Math.round(fee.total_bridgepay * 100);
+  }
+
+  private isSafeHavenMocked(): boolean {
+    return this.configService.get<string>('SAFEHAVEN_MOCK_ENABLED') === 'true';
+  }
+
+  private toSettlementView(merchant: MerchantDocument) {
+    const account = merchant.settlement_account;
+    if (!account)
+      return {
+        bank_name: '',
+        account_name: '',
+        account_last4: '',
+        verified: false,
+      };
+    return {
+      bank_name: account.bank_name,
+      account_name: account.account_name,
+      account_last4: account.account_number.slice(-4),
+      verified: account.verified,
+    };
+  }
+
+  private toListItem(
+    w: Pick<
+      Withdrawal,
+      | 'purpose_id'
+      | 'amount_kobo'
+      | 'fee_kobo'
+      | 'status'
+      | 'reference'
+      | 'created_at'
+    > & {
+      _id: unknown;
+    },
+    purpose?: Pick<Purpose, 'name' | 'icon' | 'color'> | null,
+  ) {
+    return {
+      id: String(w._id),
+      purpose: {
+        id: w.purpose_id,
+        name: purpose?.name ?? 'Purpose',
+        icon: purpose?.icon ?? null,
+        color: purpose?.color ?? null,
+      },
+      amount_kobo: w.amount_kobo,
+      fee_kobo: w.fee_kobo,
+      status: w.status.toLowerCase(),
+      reference: w.reference,
+      created_at: w.created_at.toISOString(),
+    };
+  }
+}

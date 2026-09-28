@@ -19,6 +19,12 @@ export interface CreateSubAccountInput {
   callbackUrl?: string;
   /** Whether to auto-sweep incoming funds. Defaults to false. */
   autoSweep?: boolean;
+  /**
+   * CAC RC/BN number. Sending it makes this a corporate sub-account (the
+   * endpoint is shared); requires `identityType: "vID"` with the identityId of
+   * a director who completed identity verification.
+   */
+  companyRegistrationNumber?: string;
   /** Required when autoSweep is true. */
   autoSweepDetails?: {
     schedule: 'Instant';
@@ -103,6 +109,20 @@ export class AccountsResource extends SafeHavenResourceAbstract {
     } catch (error) {
       return this.handleError(error);
     }
+  }
+
+  /**
+   * Create a corporate (organisation) sub-account. Same endpoint as the
+   * individual one; SafeHaven treats the request as corporate because of
+   * `companyRegistrationNumber`. Requires one director's validated identity.
+   */
+  async createCorporateSubAccount(
+    data: CreateSubAccountInput & {
+      companyRegistrationNumber: string;
+      identityId: string;
+    },
+  ): Promise<SubAccountResponse> {
+    return this.createSubAccount(data);
   }
 
   /**

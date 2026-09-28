@@ -1,0 +1,95 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Patch,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { CurrentUser, ResponseMessage } from '@common/decorators';
+import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { PurposesService } from '../services/purposes.service';
+import {
+  CreatePurposeDto,
+  MonthQueryDto,
+  RenamePurposeDto,
+} from '../dtos/purposes.dto';
+
+@ApiTags('Merchant Purposes')
+@Controller('merchant/purposes')
+@UseGuards(JwtAuthGuard)
+@ApiBearerAuth()
+export class PurposesController {
+  constructor(private readonly purposesService: PurposesService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'The organisation’s active purposes' })
+  @ResponseMessage('Purposes retrieved')
+  async list(@CurrentUser('id') staffId: string) {
+    return this.purposesService.list(staffId);
+  }
+
+  @Get('insight')
+  @ApiOperation({ summary: 'A month of giving, in total and per purpose' })
+  @ResponseMessage('Insight retrieved')
+  async getInsight(
+    @CurrentUser('id') staffId: string,
+    @Query() query: MonthQueryDto,
+  ) {
+    return this.purposesService.getInsight(staffId, query.month);
+  }
+
+  @Post()
+  @ApiOperation({ summary: 'Create a purpose' })
+  @ResponseMessage('Purpose created')
+  async create(
+    @CurrentUser('id') staffId: string,
+    @Body() dto: CreatePurposeDto,
+  ) {
+    return this.purposesService.create(staffId, dto);
+  }
+
+  @Get(':id')
+  @ApiOperation({
+    summary: "One purpose's month: what it raised and the money that moved",
+  })
+  @ResponseMessage('Purpose retrieved')
+  async getDetail(
+    @CurrentUser('id') staffId: string,
+    @Param('id') id: string,
+    @Query() query: MonthQueryDto,
+  ) {
+    return this.purposesService.getDetail(staffId, id, query.month);
+  }
+
+  @Patch(':id')
+  @ApiOperation({ summary: 'Rename a purpose' })
+  @ResponseMessage('Purpose renamed')
+  async rename(
+    @CurrentUser('id') staffId: string,
+    @Param('id') id: string,
+    @Body() dto: RenamePurposeDto,
+  ) {
+    return this.purposesService.rename(staffId, id, dto.name);
+  }
+
+  @Delete(':id')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Delete a purpose (not General; must hold no balance)',
+  })
+  @ResponseMessage('Purpose deleted')
+  async remove(
+    @CurrentUser('id') staffId: string,
+    @Param('id') id: string,
+  ): Promise<null> {
+    await this.purposesService.remove(staffId, id);
+    return null;
+  }
+}

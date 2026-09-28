@@ -1,0 +1,142 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import {
+  IsEnum,
+  IsInt,
+  IsMongoId,
+  IsOptional,
+  IsString,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+} from 'class-validator';
+import { MerchantStatus } from '../schemas/merchant.schema';
+
+// ─── Donations ────────────────────────────────────────────────────────────────
+
+export class DonationsQueryDto {
+  @ApiProperty({ example: '2026-09' })
+  @IsString()
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, { message: 'month must be YYYY-MM' })
+  month: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsMongoId()
+  purpose_id?: string;
+
+  @ApiPropertyOptional({ description: 'Opaque cursor from the previous page' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  cursor?: string;
+}
+
+export class DonationsExportQueryDto {
+  @ApiProperty({ example: '2026-09' })
+  @IsString()
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, { message: 'month must be YYYY-MM' })
+  month: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsMongoId()
+  purpose_id?: string;
+}
+
+// ─── Withdrawals ──────────────────────────────────────────────────────────────
+
+export class QuoteWithdrawalDto {
+  @ApiProperty()
+  @IsMongoId()
+  purpose_id: string;
+
+  @ApiProperty({ description: 'Amount in kobo', example: 5000000 })
+  @IsInt()
+  @Min(1)
+  amount_kobo: number;
+}
+
+export class CreateWithdrawalDto {
+  @ApiProperty()
+  @IsMongoId()
+  quote_id: string;
+
+  @ApiProperty({
+    description: "The staff member's 4-digit transaction passcode",
+    example: '1234',
+  })
+  @IsString()
+  @Matches(/^\d{4}$/, { message: 'Passcode must be 4 digits' })
+  pin: string;
+}
+
+// ─── Admin ────────────────────────────────────────────────────────────────────
+
+export class AdminMerchantsQueryDto {
+  @ApiPropertyOptional({ enum: MerchantStatus })
+  @IsOptional()
+  @IsEnum(MerchantStatus)
+  status?: MerchantStatus;
+
+  @ApiPropertyOptional({
+    description: 'Search by organisation name or CAC number',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  search?: string;
+
+  @ApiPropertyOptional({ default: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number = 1;
+
+  @ApiPropertyOptional({ default: 20 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number = 20;
+}
+
+export class ApproveMerchantDto {
+  @ApiProperty({ example: '058' })
+  @IsString()
+  @MinLength(3)
+  @MaxLength(6)
+  bank_code: string;
+
+  @ApiProperty({ example: 'Guaranty Trust Bank' })
+  @IsString()
+  @MinLength(2)
+  @MaxLength(80)
+  bank_name: string;
+
+  @ApiProperty({ description: '10-digit NUBAN', example: '0123456789' })
+  @IsString()
+  @Matches(/^\d{10}$/, { message: 'Account number must be 10 digits' })
+  account_number: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Used only when SafeHaven name enquiry is unavailable (mock mode); otherwise the enquiry result wins.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  account_name?: string;
+}
+
+export class SuspendMerchantDto {
+  @ApiPropertyOptional({ example: 'Documents did not match the CAC record.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
+}
