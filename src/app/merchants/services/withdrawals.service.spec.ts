@@ -336,12 +336,12 @@ describe('WithdrawalsService', () => {
       expect(withdrawal.status).toBe(WithdrawalStatus.COMPLETED);
       // Settled through one atomic status claim, not a document save.
       expect(withdrawalModel.updateOne).toHaveBeenCalledTimes(1);
-      expect(withdrawalModel.updateOne).toHaveBeenCalledWith(
-        expect.objectContaining({ _id: withdrawal._id }),
-        expect.objectContaining({
-          $set: expect.objectContaining({ status: WithdrawalStatus.COMPLETED }),
-        }),
-      );
+      const [filter, update] = withdrawalModel.updateOne.mock.calls[0] as [
+        { _id: Types.ObjectId },
+        { $set: { status: WithdrawalStatus } },
+      ];
+      expect(filter._id).toBe(withdrawal._id);
+      expect(update.$set.status).toBe(WithdrawalStatus.COMPLETED);
 
       await service.applyTransferWebhook('BPW-1', 'Failed');
       expect(withdrawal.status).toBe(WithdrawalStatus.COMPLETED);
