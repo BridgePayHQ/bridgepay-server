@@ -728,6 +728,47 @@ describe('Merchant ledger (integration)', () => {
     });
   });
 
+  describe('legacy gifts', () => {
+    it('gifts recorded before credited_at existed are stamped on boot and never parked', async () => {
+      const merchantId = merchant._id.toString();
+      const createdAt = new Date(Date.now() - 3 * 24 * 60 * 60_000);
+      // Straight through the driver: no credited_at key at all, like a pre-migration record.
+      await donationModel.collection.insertOne({
+        merchant_id: merchantId,
+        purpose_id: general._id.toString(),
+        donor_user_id: null,
+        donor_name: 'Old Giver',
+        donor_email: null,
+        is_anonymous: false,
+        amount_kobo: 10_000,
+        fee_kobo: 150,
+        net_kobo: 9_850,
+        reference: 'BPD-LEGACY',
+        source: DonationSource.TRANSFER,
+        narration: null,
+        created_at: createdAt,
+        updated_at: createdAt,
+      });
+      await purposeModel.updateOne(
+        { _id: general._id },
+        { $set: { balance_kobo: 9_850 } },
+      );
+
+      await recovery.onModuleInit();
+      await recovery.flagStaleStates();
+
+      const legacy = await donationModel
+        .findOne({ reference: 'BPD-LEGACY' })
+        .lean();
+      expect(legacy!.credited_at).toEqual(createdAt);
+      expect(legacy!.review_reason).toBeNull();
+      expect(
+        (await recovery.ledger(merchantId)).donations_in_review,
+      ).toHaveLength(0);
+      expect((await recovery.reconcile(merchantId)).ok).toBe(true);
+    });
+  });
+
   describe('admin overview', () => {
     it('sums the month, counts organisations by status and ranks the top earners', async () => {
       const merchantId = merchant._id.toString();

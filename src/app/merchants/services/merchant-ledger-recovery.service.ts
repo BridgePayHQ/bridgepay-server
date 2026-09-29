@@ -71,6 +71,33 @@ export class MerchantLedgerRecoveryService {
     private readonly notifications: MerchantNotificationsService,
   ) {}
 
+  // ─── Migration ────────────────────────────────────────────────────────────
+
+  /**
+   * Gifts recorded before `credited_at` existed have no such key at all
+   * (new records carry an explicit null until credited). They were credited
+   * at the time, so stamp them rather than let the stale-state sweep park
+   * every historical gift for review.
+   */
+  async onModuleInit(): Promise<void> {
+    const legacy = await this.donationModel
+      .find({ credited_at: { $exists: false } })
+      .select('_id created_at')
+      .lean();
+    if (legacy.length === 0) return;
+    await this.donationModel.bulkWrite(
+      legacy.map((d) => ({
+        updateOne: {
+          filter: { _id: d._id },
+          update: { $set: { credited_at: d.created_at, review_reason: null } },
+        },
+      })),
+    );
+    this.logger.log(
+      `Backfilled credited_at on ${legacy.length} gift(s) recorded before the field existed`,
+    );
+  }
+
   // ─── Scheduled ────────────────────────────────────────────────────────────
 
   /** Chases every payout SafeHaven hasn't given a final answer on. */
@@ -118,8 +145,13 @@ export class MerchantLedgerRecoveryService {
       );
     }
 
+    // `$type: 'null'` — an explicit null, never a missing (pre-migration) key.
     const uncredited = await this.donationModel.updateMany(
-      { credited_at: null, review_reason: null, created_at: { $lt: cutoff } },
+      {
+        credited_at: { $type: 'null' },
+        review_reason: null,
+        created_at: { $lt: cutoff },
+      },
       {
         $set: {
           review_reason:
