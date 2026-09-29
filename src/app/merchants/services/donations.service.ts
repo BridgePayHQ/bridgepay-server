@@ -88,21 +88,36 @@ export class DonationsService {
     const feeKobo = this.platformFee(input.amountKobo);
     const netKobo = input.amountKobo - feeKobo;
 
-    const donation = await this.donationModel.create({
-      merchant_id: input.merchantId,
-      purpose_id: purpose._id.toString(),
-      donor_user_id: input.donorUserId ?? null,
-      donor_name: input.isAnonymous ? null : this.maskName(input.donorName),
-      donor_email: input.isAnonymous ? null : (input.donorEmail ?? null),
-      is_anonymous: Boolean(input.isAnonymous),
-      amount_kobo: input.amountKobo,
-      fee_kobo: feeKobo,
-      net_kobo: netKobo,
-      reference: `BPD-${ulid()}`,
-      provider_reference: input.providerReference ?? undefined,
-      source: input.source,
-      narration: input.narration ?? null,
-    });
+    let donation: DonationDocument;
+    try {
+      donation = await this.donationModel.create({
+        merchant_id: input.merchantId,
+        purpose_id: purpose._id.toString(),
+        donor_user_id: input.donorUserId ?? null,
+        donor_name: input.isAnonymous ? null : this.maskName(input.donorName),
+        donor_email: input.isAnonymous ? null : (input.donorEmail ?? null),
+        is_anonymous: Boolean(input.isAnonymous),
+        amount_kobo: input.amountKobo,
+        fee_kobo: feeKobo,
+        net_kobo: netKobo,
+        reference: `BPD-${ulid()}`,
+        provider_reference: input.providerReference ?? undefined,
+        source: input.source,
+        narration: input.narration ?? null,
+      });
+    } catch (err) {
+      // Two deliveries of the same webhook can both pass the pre-check above;
+      // the unique index on provider_reference decides the race. The loser
+      // returns the winner's record and must not credit the purpose.
+      const duplicate = await this.findDuplicate(err, input.providerReference);
+      if (duplicate) {
+        this.logger.warn(
+          `Donation for ${input.providerReference} recorded concurrently — skipping`,
+        );
+        return duplicate;
+      }
+      throw err;
+    }
 
     await this.purposeModel.updateOne(
       { _id: purpose._id },
@@ -339,6 +354,18 @@ export class DonationsService {
       });
     }
     return general;
+  }
+
+  /** The already-recorded donation when `err` is a provider_reference collision, else null. */
+  private async findDuplicate(
+    err: unknown,
+    providerReference?: string | null,
+  ): Promise<DonationDocument | null> {
+    const code = (err as { code?: number } | null)?.code;
+    if (code !== 11000 || !providerReference) return null;
+    return this.donationModel.findOne({
+      provider_reference: providerReference,
+    });
   }
 
   /** "Ada Okoro" → "Ada O."; unknown → null. */

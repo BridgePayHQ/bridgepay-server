@@ -1,0 +1,537 @@
+/**
+ * Money-movement integration tests against a real (in-memory) MongoDB.
+ *
+ * The unit specs mock the models, so they can't prove the queries that keep
+ * balances honest: the balance-guarded atomic debit, the refund on failure,
+ * webhook de-duplication and idempotent creation. These do.
+ */
+import { Test, TestingModule } from '@nestjs/testing';
+import { ConfigService } from '@nestjs/config';
+import { MongooseModule, getModelToken } from '@nestjs/mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+import { Model, Types } from 'mongoose';
+import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
+import { ProviderException } from '@common/exceptions/provider.exception';
+import { BaseException } from '@common/exceptions/base.exception';
+import { SafeHavenAuditLogService } from '../audit/safehaven-audit-log.service';
+import { FeeService } from '../transfers/services/fee.service';
+import {
+  Merchant,
+  MerchantSchema,
+  MerchantStatus,
+  OrganisationType,
+  MerchantDocument,
+} from './schemas/merchant.schema';
+import {
+  Purpose,
+  PurposeSchema,
+  PurposeDocument,
+} from './schemas/purpose.schema';
+import {
+  Donation,
+  DonationSchema,
+  DonationDocument,
+  DonationSource,
+} from './schemas/donation.schema';
+import {
+  Withdrawal,
+  WithdrawalDocument,
+  WithdrawalQuote,
+  WithdrawalQuoteSchema,
+  WithdrawalSchema,
+  WithdrawalStatus,
+} from './schemas/withdrawal.schema';
+import {
+  MerchantNotification,
+  MerchantNotificationDocument,
+  MerchantNotificationSchema,
+} from './schemas/merchant-notification.schema';
+import { DonationsService } from './services/donations.service';
+import { WithdrawalsService } from './services/withdrawals.service';
+import { MerchantActivityService } from './services/merchant-activity.service';
+import { MerchantNotificationsService } from './services/merchant-notifications.service';
+import { MerchantsService } from './services/merchants.service';
+
+jest.setTimeout(120_000);
+
+const STAFF_ID = new Types.ObjectId().toString();
+const ACCOUNT_NUMBER = '9978777577';
+/** Mocked business-tier payout fee: ₦25 → 2,500 kobo. */
+const PAYOUT_FEE_KOBO = 2_500;
+
+describe('Merchant ledger (integration)', () => {
+  let mongod: MongoMemoryServer;
+  let moduleRef: TestingModule;
+  let donations: DonationsService;
+  let withdrawals: WithdrawalsService;
+  let activity: MerchantActivityService;
+  let merchantModel: Model<MerchantDocument>;
+  let purposeModel: Model<PurposeDocument>;
+  let donationModel: Model<DonationDocument>;
+  let withdrawalModel: Model<WithdrawalDocument>;
+  let notificationModel: Model<MerchantNotificationDocument>;
+
+  let merchant: MerchantDocument;
+  let general: PurposeDocument;
+  let building: PurposeDocument;
+
+  const transfers = {
+    nameEnquiry: jest.fn(),
+    transfer: jest.fn(),
+  };
+  const config: Record<string, string> = {
+    SAFEHAVEN_MOCK_ENABLED: 'false',
+    MERCHANT_DONATION_FEE_BPS: '150',
+    MERCHANT_DONATION_FEE_CAP_KOBO: '200000',
+  };
+
+  beforeAll(async () => {
+    mongod = await MongoMemoryServer.create();
+    moduleRef = await Test.createTestingModule({
+      imports: [
+        MongooseModule.forRoot(mongod.getUri('bridgepay_test')),
+        MongooseModule.forFeature([
+          { name: Merchant.name, schema: MerchantSchema },
+          { name: Purpose.name, schema: PurposeSchema },
+          { name: Donation.name, schema: DonationSchema },
+          { name: Withdrawal.name, schema: WithdrawalSchema },
+          { name: WithdrawalQuote.name, schema: WithdrawalQuoteSchema },
+          {
+            name: MerchantNotification.name,
+            schema: MerchantNotificationSchema,
+          },
+        ]),
+      ],
+      providers: [
+        DonationsService,
+        WithdrawalsService,
+        MerchantActivityService,
+        MerchantNotificationsService,
+        { provide: ConfigService, useValue: { get: (k: string) => config[k] } },
+        {
+          provide: MerchantsService,
+          useValue: {
+            getContext: async () => ({
+              merchant: await merchantModel.findById(merchant._id),
+              staff: { _id: new Types.ObjectId(STAFF_ID) },
+            }),
+            verifyPasscode: jest.fn().mockResolvedValue(undefined),
+          },
+        },
+        {
+          provide: FeeService,
+          useValue: {
+            calculate: () => ({ total_bridgepay: PAYOUT_FEE_KOBO / 100 }),
+          },
+        },
+        { provide: SafeHavenService, useValue: { transfers: () => transfers } },
+        { provide: SafeHavenAuditLogService, useValue: { log: jest.fn() } },
+      ],
+    }).compile();
+
+    donations = moduleRef.get(DonationsService);
+    withdrawals = moduleRef.get(WithdrawalsService);
+    activity = moduleRef.get(MerchantActivityService);
+    merchantModel = moduleRef.get(getModelToken(Merchant.name));
+    purposeModel = moduleRef.get(getModelToken(Purpose.name));
+    donationModel = moduleRef.get(getModelToken(Donation.name));
+    withdrawalModel = moduleRef.get(getModelToken(Withdrawal.name));
+    notificationModel = moduleRef.get(getModelToken(MerchantNotification.name));
+  });
+
+  afterAll(async () => {
+    await moduleRef?.close();
+    await mongod?.stop();
+  });
+
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    transfers.nameEnquiry.mockResolvedValue({
+      sessionId: 'sess-1',
+      accountName: 'GRACE CHAPEL LAGOS',
+    });
+    transfers.transfer.mockResolvedValue({
+      status: 'Completed',
+      reference: 'SH-1',
+    });
+    await Promise.all([
+      merchantModel.deleteMany({}),
+      purposeModel.deleteMany({}),
+      donationModel.deleteMany({}),
+      withdrawalModel.deleteMany({}),
+      moduleRef
+        .get<Model<unknown>>(getModelToken(WithdrawalQuote.name))
+        .deleteMany({}),
+      notificationModel.deleteMany({}),
+    ]);
+
+    merchant = await merchantModel.create({
+      name: 'Grace Chapel Lagos',
+      type: OrganisationType.CHURCH,
+      registration_number: 'RC123456',
+      address: {
+        state: 'Lagos',
+        lga: 'Ikeja',
+        city: 'Ikeja',
+        street: '12 Allen Avenue',
+      },
+      email: 'admin@gracechapel.org',
+      phone: { phone_country_code: '+234', phone_number: '8106454127' },
+      status: MerchantStatus.ACTIVE,
+      owner_id: STAFF_ID,
+      safehaven_id: 'sh-acct-1',
+      account_number: ACCOUNT_NUMBER,
+      settlement_account: {
+        bank_name: 'GTBank',
+        bank_code: '000013',
+        account_number: '0123456789',
+        account_name: 'GRACE CHAPEL LAGOS',
+        verified: true,
+      },
+    });
+    const merchantId = merchant._id.toString();
+    general = await purposeModel.create({
+      merchant_id: merchantId,
+      name: 'General',
+      icon: 'chart',
+      color: 'purple',
+      is_default: true,
+    });
+    building = await purposeModel.create({
+      merchant_id: merchantId,
+      name: 'Building Fund',
+      icon: 'building',
+      color: 'gold',
+    });
+  });
+
+  const balanceOf = async (id: Types.ObjectId) =>
+    (await purposeModel.findById(id).lean())!.balance_kobo;
+  /** Notifications are written fire-and-forget; wait until at least one lands. */
+  const settle = async () => {
+    for (let i = 0; i < 40; i++) {
+      if ((await notificationModel.countDocuments({})) > 0) return;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  };
+
+  // ─── Donations ────────────────────────────────────────────────────────────
+
+  describe('webhook credits', () => {
+    it('credits the purpose the net of the organisation-paid fee and notifies once', async () => {
+      const handled = await donations.handleCreditWebhook({
+        creditAccountNumber: ACCOUNT_NUMBER,
+        amountNaira: 100,
+        reference: 'nip-1',
+        payerName: 'Ada Okoro',
+        narration: 'Sunday offering',
+      });
+      await settle();
+
+      expect(handled).toBe(true);
+      // 1.5% of ₦100 = ₦1.50 fee; 9,850 kobo credited.
+      expect(await balanceOf(general._id)).toBe(9_850);
+      const [donation] = await donationModel.find({}).lean();
+      expect(donation).toMatchObject({
+        amount_kobo: 10_000,
+        fee_kobo: 150,
+        net_kobo: 9_850,
+        donor_name: 'Ada O.',
+        source: DonationSource.TRANSFER,
+        provider_reference: 'nip-1',
+      });
+      expect(await notificationModel.countDocuments({ type: 'donation' })).toBe(
+        1,
+      );
+    });
+
+    it('routes a BPP-tagged narration to that purpose and ignores an unknown tag', async () => {
+      await donations.handleCreditWebhook({
+        creditAccountNumber: ACCOUNT_NUMBER,
+        amountNaira: 200,
+        reference: 'nip-2',
+        narration: `BPP:${building._id.toString()} roof`,
+      });
+      await donations.handleCreditWebhook({
+        creditAccountNumber: ACCOUNT_NUMBER,
+        amountNaira: 50,
+        reference: 'nip-3',
+        narration: `BPP:${new Types.ObjectId().toString()} stale tag`,
+      });
+
+      expect(await balanceOf(building._id)).toBe(19_700);
+      expect(await balanceOf(general._id)).toBe(4_925);
+    });
+
+    it('does not credit twice when SafeHaven re-delivers the same reference', async () => {
+      const payload = {
+        creditAccountNumber: ACCOUNT_NUMBER,
+        amountNaira: 100,
+        reference: 'nip-dup',
+      };
+      await Promise.all([
+        donations.handleCreditWebhook(payload),
+        donations.handleCreditWebhook(payload),
+      ]);
+      await donations.handleCreditWebhook(payload);
+
+      // Two concurrent first deliveries can race past the pre-check; the
+      // unique index on provider_reference is the backstop, so at most one
+      // donation survives and the balance reflects only that one.
+      const count = await donationModel.countDocuments({
+        provider_reference: 'nip-dup',
+      });
+      expect(count).toBe(1);
+      expect(await balanceOf(general._id)).toBe(9_850);
+    });
+
+    it('caps the fee', async () => {
+      // ₦1,000,000 → 1.5% would be ₦15,000; cap is ₦2,000.
+      await donations.record({
+        merchantId: merchant._id.toString(),
+        amountKobo: 100_000_000,
+        source: DonationSource.APP,
+        donorName: 'Big Giver',
+      });
+      expect(await balanceOf(general._id)).toBe(100_000_000 - 200_000);
+    });
+
+    it('ignores credits to accounts that are not an organisation', async () => {
+      expect(
+        await donations.handleCreditWebhook({
+          creditAccountNumber: '0000000000',
+          amountNaira: 10,
+          reference: 'x',
+        }),
+      ).toBe(false);
+      expect(await donationModel.countDocuments({})).toBe(0);
+    });
+  });
+
+  // ─── Withdrawals ──────────────────────────────────────────────────────────
+
+  describe('withdrawals', () => {
+    const fund = async (purposeId: Types.ObjectId, kobo: number) =>
+      purposeModel.updateOne(
+        { _id: purposeId },
+        { $set: { balance_kobo: kobo } },
+      );
+
+    const quoteFor = async (purposeId: Types.ObjectId, amountKobo: number) =>
+      withdrawals.quote(STAFF_ID, {
+        purpose_id: purposeId.toString(),
+        amount_kobo: amountKobo,
+      });
+
+    it('debits amount plus fee at creation and completes when SafeHaven completes', async () => {
+      await fund(general._id, 100_000);
+      const quote = await quoteFor(general._id, 50_000);
+      expect(quote.total_debit_kobo).toBe(50_000 + PAYOUT_FEE_KOBO);
+
+      const result = await withdrawals.create(
+        STAFF_ID,
+        { quote_id: quote.quote_id, pin: '1234' },
+        'idem-1',
+      );
+      await settle();
+
+      expect(result.status).toBe('completed');
+      expect(await balanceOf(general._id)).toBe(100_000 - 52_500);
+      expect(transfers.transfer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          amount: 500,
+          paymentReference: result.reference,
+          debitAccountNumber: ACCOUNT_NUMBER,
+        }),
+      );
+      expect(
+        await notificationModel.countDocuments({
+          type: 'withdrawal',
+          title: 'Withdrawal completed',
+        }),
+      ).toBe(1);
+    });
+
+    it('refunds the purpose exactly when the bank rejects the transfer', async () => {
+      await fund(general._id, 100_000);
+      const quote = await quoteFor(general._id, 50_000);
+      transfers.transfer.mockRejectedValueOnce(new Error('ECONNRESET'));
+
+      await expect(
+        withdrawals.create(
+          STAFF_ID,
+          { quote_id: quote.quote_id, pin: '1234' },
+          'idem-2',
+        ),
+      ).rejects.toBeInstanceOf(ProviderException);
+
+      expect(await balanceOf(general._id)).toBe(100_000);
+      const [w] = await withdrawalModel.find({}).lean();
+      expect(w.status).toBe(WithdrawalStatus.FAILED);
+      expect(w.failure_reason).toBe('ECONNRESET');
+    });
+
+    it('returns the same withdrawal for a repeated idempotency key without debiting again', async () => {
+      await fund(general._id, 100_000);
+      const quote = await quoteFor(general._id, 50_000);
+
+      const first = await withdrawals.create(
+        STAFF_ID,
+        { quote_id: quote.quote_id, pin: '1234' },
+        'idem-3',
+      );
+      const again = await withdrawals.create(
+        STAFF_ID,
+        { quote_id: quote.quote_id, pin: '1234' },
+        'idem-3',
+      );
+
+      expect(again.id).toBe(first.id);
+      expect(await withdrawalModel.countDocuments({})).toBe(1);
+      expect(await balanceOf(general._id)).toBe(100_000 - 52_500);
+      expect(transfers.transfer).toHaveBeenCalledTimes(1);
+    });
+
+    it('never overdraws when two quotes race for the same balance', async () => {
+      await fund(general._id, 60_000);
+      const [q1, q2] = await Promise.all([
+        quoteFor(general._id, 40_000),
+        quoteFor(general._id, 40_000),
+      ]);
+
+      const outcomes = await Promise.allSettled([
+        withdrawals.create(
+          STAFF_ID,
+          { quote_id: q1.quote_id, pin: '1234' },
+          'race-1',
+        ),
+        withdrawals.create(
+          STAFF_ID,
+          { quote_id: q2.quote_id, pin: '1234' },
+          'race-2',
+        ),
+      ]);
+
+      const fulfilled = outcomes.filter((o) => o.status === 'fulfilled');
+      const rejected = outcomes.filter(
+        (o): o is PromiseRejectedResult => o.status === 'rejected',
+      );
+      expect(fulfilled).toHaveLength(1);
+      expect(rejected).toHaveLength(1);
+      expect(rejected[0].reason).toBeInstanceOf(BaseException);
+      expect(await balanceOf(general._id)).toBe(60_000 - 42_500);
+      expect(await withdrawalModel.countDocuments({})).toBe(1);
+    });
+
+    it('refuses a used or expired quote', async () => {
+      await fund(general._id, 100_000);
+      const quote = await quoteFor(general._id, 50_000);
+      await withdrawals.create(
+        STAFF_ID,
+        { quote_id: quote.quote_id, pin: '1234' },
+        'idem-4',
+      );
+
+      await expect(
+        withdrawals.create(
+          STAFF_ID,
+          { quote_id: quote.quote_id, pin: '1234' },
+          'idem-5',
+        ),
+      ).rejects.toThrow('already been used');
+      expect(await balanceOf(general._id)).toBe(100_000 - 52_500);
+    });
+
+    it('the transfer webhook completes or refunds a pending payout exactly once', async () => {
+      await fund(general._id, 100_000);
+      transfers.transfer.mockResolvedValue({
+        status: 'Pending',
+        reference: 'SH-P',
+      });
+      const quote = await quoteFor(general._id, 50_000);
+      const pending = await withdrawals.create(
+        STAFF_ID,
+        { quote_id: quote.quote_id, pin: '1234' },
+        'idem-6',
+      );
+      expect(pending.status).toBe('processing');
+      expect(await balanceOf(general._id)).toBe(47_500);
+
+      await withdrawals.applyTransferWebhook(pending.reference, 'Reversed');
+      await withdrawals.applyTransferWebhook(pending.reference, 'Reversed');
+      await withdrawals.applyTransferWebhook(pending.reference, 'Completed');
+
+      expect(await balanceOf(general._id)).toBe(100_000);
+      const w = await withdrawalModel
+        .findOne({ reference: pending.reference })
+        .lean();
+      expect(w!.status).toBe(WithdrawalStatus.FAILED);
+    });
+  });
+
+  // ─── Reporting ────────────────────────────────────────────────────────────
+
+  describe('monthly figures', () => {
+    it('sums net giving per purpose for the month and merges recent activity', async () => {
+      const merchantId = merchant._id.toString();
+      await donations.record({
+        merchantId,
+        purposeId: general._id.toString(),
+        amountKobo: 10_000,
+        source: DonationSource.APP,
+        donorName: 'Ada Okoro',
+      });
+      await donations.record({
+        merchantId,
+        purposeId: building._id.toString(),
+        amountKobo: 20_000,
+        source: DonationSource.APP,
+        isAnonymous: true,
+        donorName: 'Hidden',
+      });
+      await purposeModel.updateOne(
+        { _id: general._id },
+        { $set: { balance_kobo: 100_000 } },
+      );
+      const quote = await withdrawals.quote(STAFF_ID, {
+        purpose_id: general._id.toString(),
+        amount_kobo: 10_000,
+      });
+      await withdrawals.create(
+        STAFF_ID,
+        { quote_id: quote.quote_id, pin: '1234' },
+        'idem-7',
+      );
+
+      const range = activity.monthRange();
+      const raised = await activity.raisedByPurpose(merchantId, range);
+      expect(raised.get(general._id.toString())).toEqual({
+        raised_kobo: 9_850,
+        donation_count: 1,
+      });
+      expect(raised.get(building._id.toString())).toEqual({
+        raised_kobo: 19_700,
+        donation_count: 1,
+      });
+      expect(await activity.givingSummary(merchantId, range)).toEqual({
+        raised_kobo: 29_550,
+        donation_count: 2,
+      });
+
+      const recent = await activity.recentActivity(merchantId, { limit: 10 });
+      expect(recent.map((r) => r.type)).toEqual([
+        'withdrawal',
+        'donation',
+        'donation',
+      ]);
+      expect(recent[1]).toMatchObject({
+        counterparty_name: null,
+        purpose_name: 'Building Fund',
+      });
+      expect(recent[2]).toMatchObject({
+        counterparty_name: 'Ada O.',
+        purpose_name: 'General',
+      });
+    });
+  });
+});

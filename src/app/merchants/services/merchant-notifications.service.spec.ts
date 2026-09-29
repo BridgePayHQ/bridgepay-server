@@ -1,0 +1,164 @@
+import { Test } from '@nestjs/testing';
+import { getModelToken } from '@nestjs/mongoose';
+import { NotFoundException } from '@nestjs/common';
+import { Types } from 'mongoose';
+import { MerchantNotificationsService } from './merchant-notifications.service';
+import {
+  MerchantNotification,
+  MerchantNotificationType,
+} from '../schemas/merchant-notification.schema';
+
+const merchantId = new Types.ObjectId().toString();
+const staffId = new Types.ObjectId().toString();
+const otherStaffId = new Types.ObjectId().toString();
+
+function notificationDoc(overrides: Record<string, unknown> = {}) {
+  return {
+    _id: new Types.ObjectId(),
+    merchant_id: merchantId,
+    staff_id: null,
+    type: MerchantNotificationType.DONATION,
+    title: 'Gift received',
+    message: 'Ada O. gave ₦5,000 to General.',
+    reference_type: 'donation',
+    reference_id: 'don_1',
+    read_at: null,
+    created_at: new Date('2026-09-28T10:00:00Z'),
+    ...overrides,
+  };
+}
+
+describe('MerchantNotificationsService', () => {
+  const model = {
+    create: jest.fn(),
+    paginate: jest.fn(),
+    countDocuments: jest.fn(),
+    findOneAndUpdate: jest.fn(),
+    findOne: jest.fn(),
+    updateMany: jest.fn(),
+  };
+  let service: MerchantNotificationsService;
+
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        MerchantNotificationsService,
+        { provide: getModelToken(MerchantNotification.name), useValue: model },
+      ],
+    }).compile();
+    service = moduleRef.get(MerchantNotificationsService);
+  });
+
+  describe('notify', () => {
+    it('writes an organisation-wide notice with null staff_id', async () => {
+      model.create.mockResolvedValue(notificationDoc());
+      service.notify({
+        merchantId,
+        type: MerchantNotificationType.DONATION,
+        title: 'Gift received',
+        message: 'Ada O. gave ₦5,000 to General.',
+        referenceType: 'donation',
+        referenceId: 'don_1',
+      });
+      await new Promise((r) => setImmediate(r));
+      expect(model.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          merchant_id: merchantId,
+          staff_id: null,
+          reference_type: 'donation',
+          reference_id: 'don_1',
+        }),
+      );
+    });
+
+    it('never throws when the write fails, so money movement is unaffected', async () => {
+      model.create.mockRejectedValue(new Error('mongo down'));
+      expect(() =>
+        service.notify({
+          merchantId,
+          type: MerchantNotificationType.SYSTEM,
+          title: 'x',
+          message: 'y',
+        }),
+      ).not.toThrow();
+      await new Promise((r) => setImmediate(r));
+    });
+  });
+
+  describe('visibility', () => {
+    it('lists organisation-wide notices plus the staff member’s own, newest first', async () => {
+      model.paginate.mockResolvedValue({
+        docs: [notificationDoc(), notificationDoc({ staff_id: staffId })],
+        totalDocs: 2,
+        page: 1,
+      });
+      const result = await service.list(merchantId, staffId, 1, 30);
+      expect(model.paginate).toHaveBeenCalledWith(
+        {
+          merchant_id: merchantId,
+          $or: [{ staff_id: null }, { staff_id: staffId }],
+        },
+        { page: 1, limit: 30, sort: { created_at: -1 } },
+      );
+      expect(result.docs).toHaveLength(2);
+      expect(result.docs[0]).toMatchObject({
+        title: 'Gift received',
+        read_at: null,
+        created_at: '2026-09-28T10:00:00.000Z',
+      });
+    });
+
+    it('counts only unread notices the staff member can see', async () => {
+      model.countDocuments.mockResolvedValue(3);
+      await expect(service.unreadCount(merchantId, otherStaffId)).resolves.toBe(
+        3,
+      );
+      expect(model.countDocuments).toHaveBeenCalledWith({
+        merchant_id: merchantId,
+        $or: [{ staff_id: null }, { staff_id: otherStaffId }],
+        read_at: null,
+      });
+    });
+  });
+
+  describe('markRead', () => {
+    it('stamps read_at once and returns the already-read notice unchanged after that', async () => {
+      const doc = notificationDoc();
+      const id = doc._id.toString();
+      model.findOneAndUpdate.mockResolvedValueOnce({
+        ...doc,
+        read_at: new Date('2026-09-28T11:00:00Z'),
+      });
+      const first = await service.markRead(merchantId, staffId, id);
+      expect(first.read_at).toBe('2026-09-28T11:00:00.000Z');
+
+      model.findOneAndUpdate.mockResolvedValueOnce(null);
+      model.findOne.mockResolvedValueOnce({
+        ...doc,
+        read_at: new Date('2026-09-28T11:00:00Z'),
+      });
+      const second = await service.markRead(merchantId, staffId, id);
+      expect(second.read_at).toBe('2026-09-28T11:00:00.000Z');
+    });
+
+    it('rejects a malformed or foreign notification id', async () => {
+      await expect(
+        service.markRead(merchantId, staffId, 'not-an-id'),
+      ).rejects.toBeInstanceOf(NotFoundException);
+
+      model.findOneAndUpdate.mockResolvedValueOnce(null);
+      model.findOne.mockResolvedValueOnce(null);
+      await expect(
+        service.markRead(merchantId, staffId, new Types.ObjectId().toString()),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('markAllRead reports how many were unread', async () => {
+      model.updateMany.mockResolvedValue({ modifiedCount: 4 });
+      await expect(service.markAllRead(merchantId, staffId)).resolves.toEqual({
+        marked: 4,
+      });
+    });
+  });
+});
