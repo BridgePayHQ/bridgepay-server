@@ -1096,6 +1096,7 @@ signs the owner in and sets the `refresh_token` cookie.
 
 ### Merchant Auth: Login
 
+- **Lockout**: 5 wrong passwords lock the staff account for 15 minutes (`401` / `1006`, message says how long); a successful sign-in clears the counter. The staff member gets a security notification when it happens.
 - **URL**: `/merchant/auth/login`
 - **Method**: `POST`
 - **Auth Required**: No

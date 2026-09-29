@@ -25,6 +25,9 @@ import {
 } from '../schemas/merchant-user.schema';
 
 const RESET_TOKEN_TTL_MS = 30 * 60 * 1_000;
+/** Wrong passwords before the account locks, and for how long. */
+const LOGIN_MAX_ATTEMPTS = 5;
+const LOGIN_LOCK_MS = 15 * 60 * 1_000;
 
 /** Sign-in, session refresh and password recovery for organisation staff. */
 @Injectable()
@@ -57,10 +60,59 @@ export class MerchantAuthService {
   ) {
     const staff = await this.merchantUserModel
       .findOne({ email: email.toLowerCase() })
-      .select('+password');
+      .select('+password +failed_login_attempts +login_locked_until');
 
     // Same message whether the email or the password is wrong.
-    if (!staff || !(await bcrypt.compare(password, staff.password))) {
+    if (!staff) {
+      throw new AuthException(
+        'Incorrect email or password.',
+        ErrorCodes.INVALID_CREDENTIALS,
+      );
+    }
+
+    // Per-account lockout: the per-IP throttle alone doesn't stop a
+    // password attack spread across addresses.
+    if (staff.login_locked_until && staff.login_locked_until > new Date()) {
+      const minutes = Math.max(
+        1,
+        Math.ceil((staff.login_locked_until.getTime() - Date.now()) / 60_000),
+      );
+      throw new AuthException(
+        `Too many failed sign-in attempts. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`,
+        ErrorCodes.OTP_ATTEMPTS_EXCEEDED,
+      );
+    }
+
+    if (!(await bcrypt.compare(password, staff.password))) {
+      const attempts = (staff.failed_login_attempts ?? 0) + 1;
+      const locking = attempts >= LOGIN_MAX_ATTEMPTS;
+      await this.merchantUserModel.updateOne(
+        { _id: staff._id },
+        locking
+          ? {
+              $set: {
+                failed_login_attempts: 0,
+                login_locked_until: new Date(Date.now() + LOGIN_LOCK_MS),
+              },
+            }
+          : { $set: { failed_login_attempts: attempts } },
+      );
+      if (locking) {
+        this.logger.warn(
+          `Merchant staff ${staff.email} locked out after ${attempts} failed sign-ins`,
+        );
+        this.notifications.notify({
+          merchantId: staff.merchant_id,
+          staffId: staff._id.toString(),
+          type: MerchantNotificationType.SECURITY,
+          title: 'Sign-in locked',
+          message: `Your account was locked for ${LOGIN_LOCK_MS / 60_000} minutes after ${LOGIN_MAX_ATTEMPTS} wrong passwords${ipAddress ? ` (from ${ipAddress})` : ''}. If this wasn’t you, reset your password.`,
+        });
+        throw new AuthException(
+          `Too many failed sign-in attempts. Try again in ${LOGIN_LOCK_MS / 60_000} minutes.`,
+          ErrorCodes.OTP_ATTEMPTS_EXCEEDED,
+        );
+      }
       throw new AuthException(
         'Incorrect email or password.',
         ErrorCodes.INVALID_CREDENTIALS,
@@ -97,7 +149,8 @@ export class MerchantAuthService {
     await this.merchantUserModel.updateOne(
       { _id: staff._id },
       {
-        $set: { last_login: new Date() },
+        $set: { last_login: new Date(), failed_login_attempts: 0 },
+        $unset: { login_locked_until: 1 },
         ...(isNewIp ? { $addToSet: { ip_addresses: ipAddress } } : {}),
       },
     );

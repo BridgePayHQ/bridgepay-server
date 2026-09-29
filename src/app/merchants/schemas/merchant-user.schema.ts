@@ -120,6 +120,14 @@ export class MerchantUser {
   @Prop({ required: false })
   last_login?: Date;
 
+  /** Wrong passwords since the last successful sign-in; cleared on success. */
+  @Prop({ default: 0, select: false })
+  failed_login_attempts: number;
+
+  /** Sign-in refused until this passes (set after too many wrong passwords). */
+  @Prop({ type: Date, required: false, select: false })
+  login_locked_until?: Date;
+
   /** IPs that have completed a login, for new-device notices. */
   @Prop({ type: [String], default: [] })
   ip_addresses: string[];

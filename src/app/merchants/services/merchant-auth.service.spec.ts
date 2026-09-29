@@ -153,6 +153,69 @@ describe('MerchantAuthService', () => {
       expect(sessionService.createSession).not.toHaveBeenCalled();
     });
 
+    it('locks the account after the fifth wrong password and tells the staff member', async () => {
+      merchantUserModel.findOne.mockReturnValueOnce(
+        selectable(staffDoc({ failed_login_attempts: 4 })),
+      );
+
+      await expect(
+        service.login('ada@gracechapel.org', 'nope', '9.9.9.9'),
+      ).rejects.toMatchObject({
+        errorCode: ErrorCodes.OTP_ATTEMPTS_EXCEEDED,
+      });
+
+      const [, update] = merchantUserModel.updateOne.mock.calls[0] as [
+        unknown,
+        { $set: { failed_login_attempts: number; login_locked_until: Date } },
+      ];
+      expect(update.$set.failed_login_attempts).toBe(0);
+      expect(update.$set.login_locked_until.getTime()).toBeGreaterThan(
+        Date.now() + 14 * 60_000,
+      );
+      expect(notifications.notify).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: 'Sign-in locked',
+          staffId: staffId.toString(),
+        }),
+      );
+      expect(sessionService.createSession).not.toHaveBeenCalled();
+    });
+
+    it('refuses a locked account even with the right password, and unlocks it after success', async () => {
+      merchantUserModel.findOne.mockReturnValueOnce(
+        selectable(
+          staffDoc({ login_locked_until: new Date(Date.now() + 5 * 60_000) }),
+        ),
+      );
+      await expect(
+        service.login('ada@gracechapel.org', PASSWORD),
+      ).rejects.toMatchObject({
+        errorCode: ErrorCodes.OTP_ATTEMPTS_EXCEEDED,
+      });
+      expect(sessionService.createSession).not.toHaveBeenCalled();
+
+      // Lock has expired: the correct password signs in and clears the counters.
+      merchantUserModel.findOne.mockReturnValueOnce(
+        selectable(
+          staffDoc({
+            failed_login_attempts: 3,
+            login_locked_until: new Date(Date.now() - 1000),
+          }),
+        ),
+      );
+      await service.login('ada@gracechapel.org', PASSWORD, '1.1.1.1');
+      const calls = merchantUserModel.updateOne.mock.calls as [
+        unknown,
+        {
+          $set: { failed_login_attempts?: number };
+          $unset?: Record<string, number>;
+        },
+      ][];
+      const [, lastUpdate] = calls[calls.length - 1];
+      expect(lastUpdate.$set.failed_login_attempts).toBe(0);
+      expect(lastUpdate.$unset).toEqual({ login_locked_until: 1 });
+    });
+
     it('refuses deactivated staff and suspended organisations', async () => {
       merchantUserModel.findOne.mockReturnValueOnce(
         selectable(staffDoc({ is_deactivated: true })),
