@@ -51,7 +51,20 @@ export class SafeHavenWebhookController {
     // the SafeHaven dashboard (Settings → Notifications → Webhook).
     // The header name below ('x-ibs-signature') should be confirmed against
     // what SafeHaven actually sends — update if their header differs.
-    const expectedSecret = this.configService.get<string>('SAFEHAVEN_WEBHOOK_SECRET');
+    const expectedSecret = this.configService.get<string>(
+      'SAFEHAVEN_WEBHOOK_SECRET',
+    );
+    if (
+      !expectedSecret &&
+      this.configService.get<string>('NODE_ENV') === 'production'
+    ) {
+      // Never accept unauthenticated credit/debit events in production: an
+      // unsigned webhook could mint balances.
+      this.logger.error(
+        'SAFEHAVEN_WEBHOOK_SECRET is not set — refusing webhook in production',
+      );
+      throw new UnauthorizedException('Webhook signature not configured');
+    }
     if (expectedSecret) {
       const receivedSecret = headers['x-ibs-signature'];
       if (!receivedSecret || receivedSecret !== expectedSecret) {

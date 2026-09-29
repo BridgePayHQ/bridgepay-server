@@ -1268,6 +1268,7 @@ How gifts get in: a completed SafeHaven credit to an organisation's account is r
 
 Prices a payout (business-tier transfer fee) and re-confirms the settlement account by SafeHaven name enquiry (MER-18/19). Needs the organisation `ACTIVE` with a verified settlement account. Minimum ₦100.
 
+- **Roles**: quote and create require the staff member to be an `owner`, `admin` or `treasurer`; an `approver` gets `403` / `1004`. Purpose create/rename/delete require `owner` or `admin`.
 - **URL**: `/merchant/withdrawals/quote`
 - **Method**: `POST`
 - **Request Body**: `{ "purpose_id": "...", "amount_kobo": 5000000 }`

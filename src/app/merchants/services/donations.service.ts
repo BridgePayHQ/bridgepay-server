@@ -436,6 +436,12 @@ export class DonationsService {
   }
 }
 
+/**
+ * Quotes a CSV cell and defuses spreadsheet formula injection: a donor name
+ * or narration beginning with = + - @ or a tab would otherwise execute when
+ * the export is opened in Excel or Sheets.
+ */
 function csvCell(value: string): string {
-  return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }

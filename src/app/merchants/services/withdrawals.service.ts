@@ -38,6 +38,7 @@ import { CreateWithdrawalDto, QuoteWithdrawalDto } from '../dtos/ledger.dto';
 import { MerchantsService } from './merchants.service';
 import { MerchantNotificationsService } from './merchant-notifications.service';
 import { MerchantNotificationType } from '../schemas/merchant-notification.schema';
+import { assertRole, CAN_MOVE_MONEY } from '../merchant-roles';
 
 const QUOTE_TTL_MS = 10 * 60 * 1_000;
 /** ₦100 — below this SafeHaven's fee would dominate the payout. */
@@ -108,7 +109,8 @@ export class WithdrawalsService {
 
   /** Prices a payout and confirms the beneficiary by name enquiry (MER-18/19). */
   async quote(staffId: string, dto: QuoteWithdrawalDto) {
-    const { merchant } = await this.merchantsService.getContext(staffId);
+    const { merchant, staff } = await this.merchantsService.getContext(staffId);
+    assertRole(staff, CAN_MOVE_MONEY, 'request a withdrawal');
     const merchantId = merchant._id.toString();
 
     const blocker = this.withdrawalBlocker(merchant);
@@ -204,8 +206,14 @@ export class WithdrawalsService {
     dto: CreateWithdrawalDto,
     idempotencyKey: string,
   ) {
+    const { merchant, staff } = await this.merchantsService.getContext(staffId);
+    assertRole(staff, CAN_MOVE_MONEY, 'withdraw');
+    const merchantId = merchant._id.toString();
+
+    // Scoped to this organisation: a key is only "the same request" when it
+    // comes from the same organisation, never across tenants.
     const existing = await this.withdrawalModel
-      .findOne({ idempotency_key: idempotencyKey })
+      .findOne({ idempotency_key: idempotencyKey, merchant_id: merchantId })
       .lean();
     if (existing) {
       const purpose = await this.purposeModel
@@ -214,8 +222,6 @@ export class WithdrawalsService {
       return this.toListItem(existing, purpose ?? undefined);
     }
 
-    const { merchant } = await this.merchantsService.getContext(staffId);
-    const merchantId = merchant._id.toString();
     const blocker = this.withdrawalBlocker(merchant);
     if (blocker)
       throw new AuthException(blocker, ErrorCodes.INSUFFICIENT_PERMISSIONS);

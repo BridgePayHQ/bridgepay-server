@@ -10,6 +10,7 @@ import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
 import { SafeHavenAuditLogService } from '../../audit/safehaven-audit-log.service';
 import { FeeService } from '../../transfers/services/fee.service';
 import { WithdrawalsService } from './withdrawals.service';
+import { MerchantRole } from '../schemas/merchant-user.schema';
 import { MerchantNotificationsService } from './merchant-notifications.service';
 import { MerchantsService } from './merchants.service';
 import { Merchant, MerchantStatus } from '../schemas/merchant.schema';
@@ -78,6 +79,7 @@ describe('WithdrawalsService', () => {
     jest.clearAllMocks();
     config.SAFEHAVEN_MOCK_ENABLED = 'true';
     merchantsService.getContext.mockResolvedValue({
+      staff: { _id: new Types.ObjectId(), role: MerchantRole.TREASURER },
       merchant: activeMerchant(),
     });
     merchantsService.verifyPasscode.mockResolvedValue(undefined);
@@ -124,8 +126,20 @@ describe('WithdrawalsService', () => {
   describe('quote', () => {
     const input = { purpose_id: purposeId.toString(), amount_kobo: 100000 };
 
+    it('is refused for an approver, who can only review', async () => {
+      merchantsService.getContext.mockResolvedValue({
+        staff: { _id: new Types.ObjectId(), role: MerchantRole.APPROVER },
+        merchant: activeMerchant(),
+      });
+      await expect(service.quote('staff', input)).rejects.toMatchObject({
+        errorCode: ErrorCodes.INSUFFICIENT_PERMISSIONS,
+      });
+      expect(quoteModel.create).not.toHaveBeenCalled();
+    });
+
     it('is refused while the organisation is pending approval', async () => {
       merchantsService.getContext.mockResolvedValue({
+        staff: { _id: new Types.ObjectId(), role: MerchantRole.TREASURER },
         merchant: activeMerchant({ status: MerchantStatus.PENDING_APPROVAL }),
       });
       await expect(service.quote('staff', input)).rejects.toBeInstanceOf(
@@ -135,6 +149,7 @@ describe('WithdrawalsService', () => {
 
     it('is refused without a verified settlement account', async () => {
       merchantsService.getContext.mockResolvedValue({
+        staff: { _id: new Types.ObjectId(), role: MerchantRole.TREASURER },
         merchant: activeMerchant({
           settlement_account: { ...settlement, verified: false },
         }),

@@ -2,10 +2,12 @@ import { Test } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
 import { Types } from 'mongoose';
 import { ValidationException } from '@common/exceptions/validation.exception';
+import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { PurposesService } from './purposes.service';
 import { MerchantsService } from './merchants.service';
 import { MerchantActivityService } from './merchant-activity.service';
 import { Purpose, PurposeStatus } from '../schemas/purpose.schema';
+import { MerchantRole } from '../schemas/merchant-user.schema';
 
 const merchantId = new Types.ObjectId();
 const generalId = new Types.ObjectId();
@@ -58,6 +60,7 @@ describe('PurposesService', () => {
     jest.clearAllMocks();
     merchantsService.getContext.mockResolvedValue({
       merchant: { _id: merchantId },
+      staff: { _id: new Types.ObjectId(), role: MerchantRole.OWNER },
     });
     purposeModel.find.mockReturnValue({
       sort: jest
@@ -96,6 +99,23 @@ describe('PurposesService', () => {
   });
 
   describe('create', () => {
+    it('is refused for a staff member who is only an approver', async () => {
+      merchantsService.getContext.mockResolvedValue({
+        merchant: { _id: merchantId },
+        staff: { _id: new Types.ObjectId(), role: MerchantRole.APPROVER },
+      });
+      await expect(
+        service.create('staff', {
+          name: 'Youth',
+          icon: 'users',
+          color: 'green',
+        }),
+      ).rejects.toMatchObject({
+        errorCode: ErrorCodes.INSUFFICIENT_PERMISSIONS,
+      });
+      expect(purposeModel.create).not.toHaveBeenCalled();
+    });
+
     it('refuses a duplicate name (case-insensitively)', async () => {
       purposeModel.exists.mockResolvedValue({ _id: buildingId });
       await expect(

@@ -64,6 +64,10 @@ export class RegistrationSession {
   @Prop({ required: true })
   email_otp_expires_at: Date;
 
+  /** Wrong guesses since the code was issued; the code is voided at the cap. */
+  @Prop({ default: 0 })
+  email_otp_attempts: number;
+
   // ─── Step tracking ──────────────────────────────────────────────────────────
 
   @Prop({

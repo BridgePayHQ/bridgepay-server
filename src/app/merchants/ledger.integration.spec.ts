@@ -121,7 +121,7 @@ describe('Merchant ledger (integration)', () => {
           useValue: {
             getContext: async () => ({
               merchant: await merchantModel.findById(merchant._id),
-              staff: { _id: new Types.ObjectId(STAFF_ID) },
+              staff: { _id: new Types.ObjectId(STAFF_ID), role: 'owner' },
             }),
             verifyPasscode: jest.fn().mockResolvedValue(undefined),
           },
@@ -434,6 +434,35 @@ describe('Merchant ledger (integration)', () => {
       expect(rejected[0].reason).toBeInstanceOf(BaseException);
       expect(await balanceOf(general._id)).toBe(60_000 - 42_500);
       expect(await withdrawalModel.countDocuments({})).toBe(1);
+    });
+
+    it("never returns another organisation's withdrawal for a colliding idempotency key", async () => {
+      await withdrawalModel.create({
+        merchant_id: new Types.ObjectId().toString(),
+        purpose_id: new Types.ObjectId().toString(),
+        initiated_by: new Types.ObjectId().toString(),
+        amount_kobo: 1_000,
+        fee_kobo: 0,
+        total_debit_kobo: 1_000,
+        status: WithdrawalStatus.COMPLETED,
+        reference: 'BPW-FOREIGN',
+        beneficiary: {
+          bank_name: 'X',
+          bank_code: '000',
+          account_number: '0000000000',
+          account_name: 'X',
+        },
+        idempotency_key: 'shared-key',
+      });
+      // Same key, our organisation: it must fall through to a real attempt (unknown quote → 404),
+      // not hand back the foreign record.
+      await expect(
+        withdrawals.create(
+          STAFF_ID,
+          { quote_id: new Types.ObjectId().toString(), pin: '1234' },
+          'shared-key',
+        ),
+      ).rejects.toThrow('Quote not found');
     });
 
     it('refuses a used or expired quote', async () => {

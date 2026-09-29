@@ -11,6 +11,7 @@ import {
 import { CreatePurposeDto } from '../dtos/purposes.dto';
 import { MerchantActivityService } from './merchant-activity.service';
 import { MerchantsService } from './merchants.service';
+import { assertRole, CAN_MANAGE_PURPOSES } from '../merchant-roles';
 
 const MAX_PURPOSES = 50;
 
@@ -39,7 +40,8 @@ export class PurposesService {
   }
 
   async create(staffId: string, dto: CreatePurposeDto) {
-    const { merchant } = await this.merchantsService.getContext(staffId);
+    const { merchant, staff } = await this.merchantsService.getContext(staffId);
+    assertRole(staff, CAN_MANAGE_PURPOSES, 'add a purpose');
     const merchantId = merchant._id.toString();
     const name = dto.name.trim();
 
@@ -80,7 +82,8 @@ export class PurposesService {
   }
 
   async rename(staffId: string, purposeId: string, name: string) {
-    const { merchant } = await this.merchantsService.getContext(staffId);
+    const { merchant, staff } = await this.merchantsService.getContext(staffId);
+    assertRole(staff, CAN_MANAGE_PURPOSES, 'rename a purpose');
     const purpose = await this.findActive(merchant._id.toString(), purposeId);
     purpose.name = name.trim();
     await purpose.save();
@@ -89,7 +92,8 @@ export class PurposesService {
 
   /** Soft-deletes; refused for General (DON-13) and while money is still in it. */
   async remove(staffId: string, purposeId: string): Promise<void> {
-    const { merchant } = await this.merchantsService.getContext(staffId);
+    const { merchant, staff } = await this.merchantsService.getContext(staffId);
+    assertRole(staff, CAN_MANAGE_PURPOSES, 'delete a purpose');
     const purpose = await this.findActive(merchant._id.toString(), purposeId);
     if (purpose.is_default) {
       throw new ValidationException(

@@ -47,6 +47,9 @@ import {
 import { CompleteMerchantRegistrationDto } from '../dtos/merchant-registration.dto';
 
 /** The record SafeHaven's sandbox returns, used when it is mocked in dev. */
+/** Wrong email-code guesses allowed before the code is voided. */
+const EMAIL_OTP_MAX_ATTEMPTS = 5;
+
 const MOCK_IDENTITY: VerifiedIdentity = {
   firstName: 'JOHN',
   middleName: '',
@@ -131,6 +134,7 @@ export class MerchantRegistrationService {
         email,
         email_otp: otp,
         email_otp_expires_at: this.otpService.expiresAt(),
+        email_otp_attempts: 0,
         step: RegistrationStep.EMAIL_OTP_PENDING,
         account_type: AccountType.BUSINESS,
         identity_type: undefined,
@@ -174,15 +178,36 @@ export class MerchantRegistrationService {
         ErrorCodes.TOKEN_EXPIRED,
       );
     }
-    if (session.email_otp !== otp) {
+    if (!session.email_otp) {
       throw new AuthException(
-        'That code didn’t match. Check your email and try again.',
-        ErrorCodes.INVALID_CREDENTIALS,
+        'Too many wrong attempts. Please request a new code.',
+        ErrorCodes.OTP_ATTEMPTS_EXCEEDED,
+      );
+    }
+    if (session.email_otp !== otp) {
+      // A 6-digit code must not be guessable: void it after a few misses so
+      // an attacker rotating IPs past the throttle still gets nowhere.
+      const attempts = (session.email_otp_attempts ?? 0) + 1;
+      const exhausted = attempts >= EMAIL_OTP_MAX_ATTEMPTS;
+      await this.sessionModel.updateOne(
+        { _id: session._id },
+        exhausted
+          ? { $set: { email_otp: '', email_otp_attempts: attempts } }
+          : { $set: { email_otp_attempts: attempts } },
+      );
+      throw new AuthException(
+        exhausted
+          ? 'Too many wrong attempts. Please request a new code.'
+          : 'That code didn’t match. Check your email and try again.',
+        exhausted
+          ? ErrorCodes.OTP_ATTEMPTS_EXCEEDED
+          : ErrorCodes.INVALID_CREDENTIALS,
       );
     }
 
     session.step = RegistrationStep.EMAIL_VERIFIED;
     session.email_otp = '';
+    session.email_otp_attempts = 0;
     await session.save();
 
     this.logger.log(`Merchant email verified for ${email}`);
