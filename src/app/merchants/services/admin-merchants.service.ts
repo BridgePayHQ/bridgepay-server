@@ -15,9 +15,24 @@ import {
   MerchantUser,
   MerchantUserDocument,
 } from '../schemas/merchant-user.schema';
+import { Donation, DonationDocument } from '../schemas/donation.schema';
+import {
+  Withdrawal,
+  WithdrawalDocument,
+  WithdrawalStatus,
+} from '../schemas/withdrawal.schema';
 import { AdminMerchantsQueryDto, ApproveMerchantDto } from '../dtos/ledger.dto';
 import { MerchantNotificationsService } from './merchant-notifications.service';
+import { MerchantActivityService } from './merchant-activity.service';
 import { MerchantNotificationType } from '../schemas/merchant-notification.schema';
+
+export interface MoneyTotals {
+  count: number;
+  amount_kobo: number;
+  fee_kobo: number;
+}
+
+const TOP_ORGANISATIONS = 5;
 
 /** BridgePay operations' view of organisations: review, approve, suspend (MER-03). */
 @Injectable()
@@ -29,10 +44,151 @@ export class AdminMerchantsService {
     private readonly merchantModel: PaginateModel<MerchantDocument>,
     @InjectModel(MerchantUser.name)
     private readonly merchantUserModel: PaginateModel<MerchantUserDocument>,
+    @InjectModel(Donation.name)
+    private readonly donationModel: PaginateModel<DonationDocument>,
+    @InjectModel(Withdrawal.name)
+    private readonly withdrawalModel: PaginateModel<WithdrawalDocument>,
     private readonly configService: ConfigService,
     private readonly safeHavenService: SafeHavenService,
     private readonly notifications: MerchantNotificationsService,
+    private readonly activity: MerchantActivityService,
   ) {}
+
+  /**
+   * The giving programme at a glance for the admin dashboard: organisations
+   * by status, one month of gifts and payouts, all-time totals, and the
+   * organisations that raised the most that month. Amounts are kobo.
+   */
+  async overview(month?: string) {
+    const range = this.activity.monthRange(month);
+    const inMonth = { created_at: { $gte: range.start, $lt: range.end } };
+
+    const [
+      statusRows,
+      monthGifts,
+      allTimeGifts,
+      monthPayouts,
+      pendingPayouts,
+      topRows,
+    ] = await Promise.all([
+      this.merchantModel.aggregate<{ _id: MerchantStatus; count: number }>([
+        { $group: { _id: '$status', count: { $sum: 1 } } },
+      ]),
+      this.sumDonations(inMonth),
+      this.sumDonations({}),
+      this.sumWithdrawals({ ...inMonth, status: WithdrawalStatus.COMPLETED }),
+      this.withdrawalModel.countDocuments({
+        status: WithdrawalStatus.PROCESSING,
+      }),
+      this.donationModel.aggregate<{
+        _id: string;
+        count: number;
+        net_kobo: number;
+      }>([
+        { $match: inMonth },
+        {
+          $group: {
+            _id: '$merchant_id',
+            count: { $sum: 1 },
+            net_kobo: { $sum: '$net_kobo' },
+          },
+        },
+        { $sort: { net_kobo: -1 } },
+        { $limit: TOP_ORGANISATIONS },
+      ]),
+    ]);
+
+    const byStatus = Object.fromEntries(
+      statusRows.map((r) => [r._id, r.count]),
+    );
+    const organisations = {
+      total: statusRows.reduce((s, r) => s + r.count, 0),
+      pending_approval: byStatus[MerchantStatus.PENDING_APPROVAL] ?? 0,
+      active: byStatus[MerchantStatus.ACTIVE] ?? 0,
+      suspended: byStatus[MerchantStatus.SUSPENDED] ?? 0,
+      deactivated: byStatus[MerchantStatus.DEACTIVATED] ?? 0,
+    };
+
+    const topIds = topRows
+      .map((r) => r._id)
+      .filter((id) => Types.ObjectId.isValid(id));
+    const names = new Map(
+      (
+        await this.merchantModel
+          .find({ _id: { $in: topIds.map((id) => new Types.ObjectId(id)) } })
+          .select('name type')
+          .lean()
+      ).map((m) => [String(m._id), { name: m.name, type: m.type }]),
+    );
+
+    return {
+      month: range.month,
+      organisations,
+      gifts_this_month: monthGifts,
+      gifts_all_time: allTimeGifts,
+      payouts_this_month: { ...monthPayouts, pending_count: pendingPayouts },
+      top_organisations: topRows.map((r) => ({
+        id: r._id,
+        name: names.get(r._id)?.name ?? 'Organisation',
+        type: names.get(r._id)?.type ?? null,
+        donation_count: r.count,
+        raised_kobo: r.net_kobo,
+      })),
+    };
+  }
+
+  private async sumDonations(
+    match: Record<string, unknown>,
+  ): Promise<MoneyTotals & { net_kobo: number }> {
+    const [row] = await this.donationModel.aggregate<{
+      count: number;
+      amount_kobo: number;
+      fee_kobo: number;
+      net_kobo: number;
+    }>([
+      { $match: match },
+      {
+        $group: {
+          _id: null,
+          count: { $sum: 1 },
+          amount_kobo: { $sum: '$amount_kobo' },
+          fee_kobo: { $sum: '$fee_kobo' },
+          net_kobo: { $sum: '$net_kobo' },
+        },
+      },
+    ]);
+    return {
+      count: row?.count ?? 0,
+      amount_kobo: row?.amount_kobo ?? 0,
+      fee_kobo: row?.fee_kobo ?? 0,
+      net_kobo: row?.net_kobo ?? 0,
+    };
+  }
+
+  private async sumWithdrawals(
+    match: Record<string, unknown>,
+  ): Promise<MoneyTotals> {
+    const [row] = await this.withdrawalModel.aggregate<{
+      count: number;
+      amount_kobo: number;
+      fee_kobo: number;
+    }>([
+      { $match: match },
+      {
+        $group: {
+          _id: null,
+          count: { $sum: 1 },
+          amount_kobo: { $sum: '$amount_kobo' },
+          fee_kobo: { $sum: '$fee_kobo' },
+        },
+      },
+    ]);
+    return {
+      count: row?.count ?? 0,
+      amount_kobo: row?.amount_kobo ?? 0,
+      fee_kobo: row?.fee_kobo ?? 0,
+    };
+  }
 
   async list(query: AdminMerchantsQueryDto) {
     const filter: Record<string, unknown> = {};

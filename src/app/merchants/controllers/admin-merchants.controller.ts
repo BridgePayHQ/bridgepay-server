@@ -20,6 +20,7 @@ import {
   ApproveMerchantDto,
   SuspendMerchantDto,
 } from '../dtos/ledger.dto';
+import { MonthQueryDto } from '../dtos/purposes.dto';
 
 /** Operations review of organisations (MER-03). */
 @ApiTags('Admin Merchants')
@@ -37,6 +38,17 @@ export class AdminMerchantsController {
   @ResponseMessage('Organisations retrieved')
   async list(@Query() query: AdminMerchantsQueryDto) {
     return this.adminMerchantsService.list(query);
+  }
+
+  // Declared before ':id' so "overview" is never read as an organisation id.
+  @Get('overview')
+  @ApiOperation({
+    summary:
+      'Giving at a glance: organisations by status, a month of gifts and payouts, top organisations',
+  })
+  @ResponseMessage('Giving overview retrieved')
+  async overview(@Query() query: MonthQueryDto) {
+    return this.adminMerchantsService.overview(query.month);
   }
 
   @Get(':id')

@@ -46,11 +46,16 @@ import {
   MerchantNotificationDocument,
   MerchantNotificationSchema,
 } from './schemas/merchant-notification.schema';
+import {
+  MerchantUser,
+  MerchantUserSchema,
+} from './schemas/merchant-user.schema';
 import { DonationsService } from './services/donations.service';
 import { WithdrawalsService } from './services/withdrawals.service';
 import { MerchantActivityService } from './services/merchant-activity.service';
 import { MerchantNotificationsService } from './services/merchant-notifications.service';
 import { MerchantsService } from './services/merchants.service';
+import { AdminMerchantsService } from './services/admin-merchants.service';
 
 jest.setTimeout(120_000);
 
@@ -65,6 +70,7 @@ describe('Merchant ledger (integration)', () => {
   let donations: DonationsService;
   let withdrawals: WithdrawalsService;
   let activity: MerchantActivityService;
+  let admin: AdminMerchantsService;
   let merchantModel: Model<MerchantDocument>;
   let purposeModel: Model<PurposeDocument>;
   let donationModel: Model<DonationDocument>;
@@ -100,6 +106,7 @@ describe('Merchant ledger (integration)', () => {
             name: MerchantNotification.name,
             schema: MerchantNotificationSchema,
           },
+          { name: MerchantUser.name, schema: MerchantUserSchema },
         ]),
       ],
       providers: [
@@ -107,6 +114,7 @@ describe('Merchant ledger (integration)', () => {
         WithdrawalsService,
         MerchantActivityService,
         MerchantNotificationsService,
+        AdminMerchantsService,
         { provide: ConfigService, useValue: { get: (k: string) => config[k] } },
         {
           provide: MerchantsService,
@@ -132,6 +140,7 @@ describe('Merchant ledger (integration)', () => {
     donations = moduleRef.get(DonationsService);
     withdrawals = moduleRef.get(WithdrawalsService);
     activity = moduleRef.get(MerchantActivityService);
+    admin = moduleRef.get(AdminMerchantsService);
     merchantModel = moduleRef.get(getModelToken(Merchant.name));
     purposeModel = moduleRef.get(getModelToken(Purpose.name));
     donationModel = moduleRef.get(getModelToken(Donation.name));
@@ -474,6 +483,101 @@ describe('Merchant ledger (integration)', () => {
   });
 
   // ─── Reporting ────────────────────────────────────────────────────────────
+
+  describe('admin overview', () => {
+    it('sums the month, counts organisations by status and ranks the top earners', async () => {
+      const merchantId = merchant._id.toString();
+      const other = await merchantModel.create({
+        name: 'Al-Noor Mosque',
+        type: OrganisationType.MOSQUE,
+        registration_number: 'BN765432',
+        address: {
+          state: 'Lagos',
+          lga: 'Surulere',
+          city: 'Surulere',
+          street: '1 Bode Thomas',
+        },
+        email: 'admin@alnoor.org',
+        phone: { phone_country_code: '+234', phone_number: '8000000000' },
+        status: MerchantStatus.PENDING_APPROVAL,
+        owner_id: new Types.ObjectId().toString(),
+      });
+      const otherGeneral = await purposeModel.create({
+        merchant_id: other._id.toString(),
+        name: 'General',
+        icon: 'chart',
+        color: 'purple',
+        is_default: true,
+      });
+
+      await donations.record({
+        merchantId,
+        amountKobo: 10_000,
+        source: DonationSource.APP,
+        donorName: 'Ada Okoro',
+      });
+      await donations.record({
+        merchantId,
+        amountKobo: 30_000,
+        source: DonationSource.APP,
+        donorName: 'Chidi Nwosu',
+      });
+      await donations.record({
+        merchantId: other._id.toString(),
+        purposeId: otherGeneral._id.toString(),
+        amountKobo: 100_000,
+        source: DonationSource.APP,
+        donorName: 'Musa Bello',
+      });
+      await purposeModel.updateOne(
+        { _id: general._id },
+        { $set: { balance_kobo: 100_000 } },
+      );
+      const quote = await withdrawals.quote(STAFF_ID, {
+        purpose_id: general._id.toString(),
+        amount_kobo: 20_000,
+      });
+      await withdrawals.create(
+        STAFF_ID,
+        { quote_id: quote.quote_id, pin: '1234' },
+        'idem-ov',
+      );
+
+      const overview = await admin.overview();
+
+      expect(overview.organisations).toEqual({
+        total: 2,
+        pending_approval: 1,
+        active: 1,
+        suspended: 0,
+        deactivated: 0,
+      });
+      // 1.5% fee on each gift: 150 + 450 + 1,500.
+      expect(overview.gifts_this_month).toEqual({
+        count: 3,
+        amount_kobo: 140_000,
+        fee_kobo: 2_100,
+        net_kobo: 137_900,
+      });
+      expect(overview.gifts_all_time.count).toBe(3);
+      expect(overview.payouts_this_month).toEqual({
+        count: 1,
+        amount_kobo: 20_000,
+        fee_kobo: PAYOUT_FEE_KOBO,
+        pending_count: 0,
+      });
+      expect(
+        overview.top_organisations.map((o) => [
+          o.name,
+          o.raised_kobo,
+          o.donation_count,
+        ]),
+      ).toEqual([
+        ['Al-Noor Mosque', 98_500, 1],
+        ['Grace Chapel Lagos', 39_400, 2],
+      ]);
+    });
+  });
 
   describe('monthly figures', () => {
     it('sums net giving per purpose for the month and merges recent activity', async () => {

@@ -1285,7 +1285,12 @@ Confirms a quote with the staff member's passcode (5 wrong attempts clear it), d
 
 ### Admin: Merchants
 
-- **URL**: `/admin/merchants?status=&search=&page=&limit=` (`GET`), `/admin/merchants/:id` (`GET`)
+- **URL**: `/admin/merchants?status=&search=&page=&limit=` (`GET`), `/admin/merchants/:id` (`GET`), `/admin/merchants/overview?month=YYYY-MM` (`GET`)
+- **Overview response** (admin dashboard "Giving" section; amounts in kobo, month defaults to the current Africa/Lagos month):
+  ```json
+  { "data": { "month": "2026-09", "organisations": { "total", "pending_approval", "active", "suspended", "deactivated" }, "gifts_this_month": { "count", "amount_kobo", "fee_kobo", "net_kobo" }, "gifts_all_time": { "count", "amount_kobo", "fee_kobo", "net_kobo" }, "payouts_this_month": { "count", "amount_kobo", "fee_kobo", "pending_count" }, "top_organisations": [ { "id", "name", "type", "donation_count", "raised_kobo" } ] } }
+  ```
+  `fee_kobo` on gifts is BridgePay's organisation-paid giving fee; `top_organisations` ranks by net raised, 5 at most.
 - **Auth Required**: Yes (SUPER_ADMIN / ADMIN)
 
 ### Admin: Approve Merchant
