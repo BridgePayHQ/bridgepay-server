@@ -4,7 +4,6 @@ import { Test } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import { UnauthorizedException } from '@nestjs/common';
 import { Types } from 'mongoose';
 import { AuthException } from '@common/exceptions/auth.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
@@ -220,9 +219,9 @@ describe('MerchantAuthService', () => {
       );
 
       merchantUserModel.findById.mockResolvedValue(null);
-      await expect(service.refreshToken('refresh_1')).rejects.toBeInstanceOf(
-        UnauthorizedException,
-      );
+      await expect(service.refreshToken('refresh_1')).rejects.toMatchObject({
+        errorCode: ErrorCodes.RESOURCE_NOT_FOUND,
+      });
     });
   });
 

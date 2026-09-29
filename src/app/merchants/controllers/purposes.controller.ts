@@ -46,6 +46,7 @@ export class PurposesController {
   }
 
   @Post()
+  @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Create a purpose' })
   @ResponseMessage('Purpose created')
   async create(

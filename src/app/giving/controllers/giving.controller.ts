@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   Body,
   Controller,
   Get,
@@ -19,6 +18,8 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { CurrentUser, ResponseMessage } from '@common/decorators';
+import { CustomException } from '@common/exceptions/custom.exception';
+import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { GivingService } from '../services/giving.service';
 import { GiveDto, OrganisationsQueryDto } from '../dtos/giving.dto';
@@ -70,8 +71,10 @@ export class GivingController {
       idempotencyKey.length < 8 ||
       idempotencyKey.length > 128
     ) {
-      throw new BadRequestException(
+      throw new CustomException(
         'X-Idempotency-Key header is required (8–128 characters)',
+        HttpStatus.BAD_REQUEST,
+        ErrorCodes.IDEMPOTENCY_KEY_MISSING,
       );
     }
     return this.givingService.give(userId, dto, idempotencyKey);

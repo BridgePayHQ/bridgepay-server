@@ -207,9 +207,13 @@ describe('Merchant ledger (integration)', () => {
 
   const balanceOf = async (id: Types.ObjectId) =>
     (await purposeModel.findById(id).lean())!.balance_kobo;
-  /** Notifications are written fire-and-forget; wait until at least one lands. */
+  /**
+   * Notifications are written fire-and-forget; wait until at least one lands.
+   * Generous (3 s) because the first test also pays for the in-memory Mongo's
+   * cold start, which once made a 1 s wait flake.
+   */
   const settle = async () => {
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 120; i++) {
       if ((await notificationModel.countDocuments({})) > 0) return;
       await new Promise((r) => setTimeout(r, 25));
     }

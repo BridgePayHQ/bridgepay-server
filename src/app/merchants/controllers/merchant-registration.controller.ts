@@ -12,7 +12,7 @@ import {
 import type { Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { HateoasLinks, ResponseMessage } from '@common/decorators';
+import { HateoasLinks, Public, ResponseMessage } from '@common/decorators';
 import { getUserIpAddress } from '@common/utils/request.util';
 import { MerchantRegistrationService } from '../services/merchant-registration.service';
 import {
@@ -43,10 +43,12 @@ import { MERCHANT_REFRESH_COOKIE } from './merchant-auth.controller';
  * │  5   │ POST merchant/register                    │ Password + organisation → account created  │
  * └──────┴───────────────────────────────────────────┴────────────────────────────────────────────┘
  *
- * Steps 3–5 require the `sessionToken` (from step 2) as a Bearer token.
+ * Steps 3–5 require the `sessionToken` (from step 2) as a Bearer token; the
+ * controller is otherwise public (no account exists yet).
  */
 @ApiTags('Merchant Registration')
 @Controller('merchant/register')
+@Public()
 export class MerchantRegistrationController {
   constructor(
     private readonly registrationService: MerchantRegistrationService,

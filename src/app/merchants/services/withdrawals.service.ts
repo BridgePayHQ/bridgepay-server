@@ -1,15 +1,10 @@
-import {
-  BadRequestException,
-  Injectable,
-  Logger,
-  NotFoundException,
-} from '@nestjs/common';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { ulid } from 'ulid';
 import { AuthException } from '@common/exceptions/auth.exception';
-import { BaseException } from '@common/exceptions/base.exception';
+import { CustomException } from '@common/exceptions/custom.exception';
 import { ProviderException } from '@common/exceptions/provider.exception';
 import { ValidationException } from '@common/exceptions/validation.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
@@ -138,7 +133,7 @@ export class WithdrawalsService {
     const feeKobo = this.payoutFee(dto.amount_kobo);
     const totalKobo = dto.amount_kobo + feeKobo;
     if (totalKobo > purpose.balance_kobo) {
-      throw new BaseException(
+      throw new CustomException(
         `${purpose.name} has ${(purpose.balance_kobo / 100).toLocaleString('en-NG')} naira available; this payout needs ${(totalKobo / 100).toLocaleString('en-NG')} including the fee.`,
         400,
         ErrorCodes.INSUFFICIENT_FUNDS,
@@ -241,11 +236,18 @@ export class WithdrawalsService {
       merchant_id: merchantId,
     });
     if (!quote) throw new NotFoundException('Quote not found');
-    if (quote.used)
-      throw new BadRequestException('This quote has already been used.');
+    if (quote.used) {
+      throw new CustomException(
+        'This quote has already been used.',
+        400,
+        ErrorCodes.TRANSFER_ALREADY_CONFIRMED,
+      );
+    }
     if (quote.expires_at < new Date()) {
-      throw new BadRequestException(
+      throw new CustomException(
         'This quote has expired. Start the withdrawal again.',
+        400,
+        ErrorCodes.TRANSFER_EXPIRED,
       );
     }
 
@@ -262,7 +264,7 @@ export class WithdrawalsService {
       { $inc: { balance_kobo: -quote.total_debit_kobo } },
     );
     if (debit.modifiedCount === 0) {
-      throw new BaseException(
+      throw new CustomException(
         `${purpose.name} no longer has enough to cover this payout.`,
         400,
         ErrorCodes.INSUFFICIENT_FUNDS,

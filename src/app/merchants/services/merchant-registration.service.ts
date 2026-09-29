@@ -670,11 +670,20 @@ export class MerchantRegistrationService {
 
     if (apiError) {
       if (apiError instanceof Error) throw apiError;
-      throw new Error(JSON.stringify(apiError));
+      throw new ProviderException(
+        'SafeHaven rejected the corporate sub-account request',
+        ErrorCodes.PROVIDER_ERROR,
+        'safehaven',
+        'accounts.createCorporateSubAccount',
+        { response: apiError },
+      );
     }
     if (!response?.accountNumber) {
-      throw new Error(
+      throw new ProviderException(
         'SafeHaven did not return an account number for the corporate sub-account',
+        ErrorCodes.PROVIDER_INVALID_RESPONSE,
+        'safehaven',
+        'accounts.createCorporateSubAccount',
       );
     }
     return {

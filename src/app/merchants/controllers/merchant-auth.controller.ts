@@ -11,7 +11,7 @@ import {
 import type { CookieOptions, Request, Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { ResponseMessage } from '@common/decorators';
+import { Public, ResponseMessage } from '@common/decorators';
 import { getUserIpAddress } from '@common/utils/request.util';
 import { MerchantAuthService } from '../services/merchant-auth.service';
 import {
@@ -29,8 +29,10 @@ export const MERCHANT_REFRESH_COOKIE: CookieOptions = {
   maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
 };
 
+/** Sign-in and recovery: reachable without a bearer token by design. */
 @ApiTags('Merchant Auth')
 @Controller('merchant/auth')
+@Public()
 export class MerchantAuthController {
   constructor(private readonly authService: MerchantAuthService) {}
 

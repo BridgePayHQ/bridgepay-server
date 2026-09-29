@@ -1,6 +1,6 @@
 import * as bcrypt from 'bcrypt';
 import { createHash, randomBytes } from 'crypto';
-import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { InjectModel } from '@nestjs/mongoose';
@@ -70,7 +70,10 @@ export class MerchantAuthService {
 
     const merchant = await this.merchantModel.findById(staff.merchant_id);
     if (!merchant) {
-      throw new UnauthorizedException('Organisation not found');
+      throw new AuthException(
+        'Organisation not found',
+        ErrorCodes.RESOURCE_NOT_FOUND,
+      );
     }
     if (
       merchant.status === MerchantStatus.SUSPENDED ||
@@ -151,7 +154,10 @@ export class MerchantAuthService {
 
     const staff = await this.merchantUserModel.findById(userId);
     if (!staff) {
-      throw new UnauthorizedException('Account not found');
+      throw new AuthException(
+        'Account not found',
+        ErrorCodes.RESOURCE_NOT_FOUND,
+      );
     }
     this.assertStaffCanSignIn(staff);
 
