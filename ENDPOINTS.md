@@ -1321,19 +1321,32 @@ book transfer from the donor's sub-account to the organisation's, recorded as a
 `BOOK_TRANSFER` DEBIT transaction for the donor and a donation for the organisation.
 The donor pays no fee (the platform fee is organisation-paid, SRD §11). Amounts are kobo.
 
+### Organisation Types
+
+The kinds of organisation BridgePay accepts, with display labels. One source for the merchant registration picker and the consumer app's search rows.
+
+- **URL**: `/organisation-types`
+- **Method**: `GET`
+- **Auth Required**: No
+- **Success Response**:
+  ```json
+  { "data": [ { "value": "church", "label": "Church" }, { "value": "mosque", "label": "Mosque" }, { "value": "ngo", "label": "NGO" }, { "value": "foundation", "label": "Foundation" }, { "value": "school", "label": "School" }, { "value": "other", "label": "Other" } ] }
+  ```
+  `value` is what `POST /merchant/register` accepts as `organisation.type`.
+
 ### Giving: Search Organisations
 
 - **URL**: `/giving/organisations?search=&page=&limit=`
 - **Method**: `GET`
 - **Auth Required**: Yes (user access token)
-- **Success Response**: paginated `{ docs: [ { "id", "name", "type", "logo_url", "location": "Ikeja, Lagos" } ], totalDocs, page, ... }` — only approved organisations with a collection account.
+- **Success Response**: paginated `{ docs: [ { "id", "name", "type": "church", "type_label": "Church", "logo_url", "location": "Ikeja, Lagos" } ], totalDocs, page, ... }` — only approved organisations with a collection account.
 
 ### Giving: Organisation Detail
 
 - **URL**: `/giving/organisations/:id`
 - **Method**: `GET`
 - **Auth Required**: Yes
-- **Success Response**: `{ "id", "name", "type", "logo_url", "location", "purposes": [ { "id", "name", "icon", "color", "is_default" } ] }`
+- **Success Response**: `{ "id", "name", "type", "type_label", "logo_url", "location", "purposes": [ { "id", "name", "icon", "color", "is_default" } ] }`
 
 ### Giving: Give
 

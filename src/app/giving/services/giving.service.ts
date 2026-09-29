@@ -30,6 +30,7 @@ import {
   Merchant,
   MerchantDocument,
   MerchantStatus,
+  ORGANISATION_TYPE_LABELS,
 } from '../../merchants/schemas/merchant.schema';
 import {
   Purpose,
@@ -378,6 +379,7 @@ export class GivingService {
       id: String(m._id),
       name: m.name,
       type: m.type,
+      type_label: ORGANISATION_TYPE_LABELS[m.type] ?? m.type,
       logo_url: m.logo_url,
       location: [m.address?.city, m.address?.state].filter(Boolean).join(', '),
     };

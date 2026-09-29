@@ -25,6 +25,28 @@ export enum OrganisationType {
   OTHER = 'other',
 }
 
+/** Display names — the single source both apps read (GET /organisation-types). */
+export const ORGANISATION_TYPE_LABELS: Record<OrganisationType, string> = {
+  [OrganisationType.CHURCH]: 'Church',
+  [OrganisationType.MOSQUE]: 'Mosque',
+  [OrganisationType.NGO]: 'NGO',
+  [OrganisationType.FOUNDATION]: 'Foundation',
+  [OrganisationType.SCHOOL]: 'School',
+  [OrganisationType.OTHER]: 'Other',
+};
+
+export interface OrganisationTypeOption {
+  value: OrganisationType;
+  label: string;
+}
+
+/** In the order the registration picker shows them. */
+export const ORGANISATION_TYPE_OPTIONS: OrganisationTypeOption[] =
+  Object.values(OrganisationType).map((value) => ({
+    value,
+    label: ORGANISATION_TYPE_LABELS[value],
+  }));
+
 export interface MerchantAddress {
   state: string;
   lga: string;

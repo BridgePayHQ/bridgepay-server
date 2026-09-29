@@ -43,6 +43,7 @@ import {
 } from './controllers/ledger.controller';
 import { AdminMerchantsController } from './controllers/admin-merchants.controller';
 import { MerchantNotificationsController } from './controllers/merchant-notifications.controller';
+import { OrganisationTypesController } from './controllers/organisation-types.controller';
 
 /**
  * Organisations (churches, mosques, NGOs…) that receive giving through
@@ -76,6 +77,7 @@ import { MerchantNotificationsController } from './controllers/merchant-notifica
     WithdrawalsController,
     AdminMerchantsController,
     MerchantNotificationsController,
+    OrganisationTypesController,
   ],
   providers: [
     MerchantRegistrationService,
