@@ -728,6 +728,54 @@ describe('Merchant ledger (integration)', () => {
     });
   });
 
+  describe('settling races', () => {
+    it('two callers settling the same withdrawal refund it exactly once', async () => {
+      await donations.record({
+        merchantId: merchant._id.toString(),
+        purposeId: general._id.toString(),
+        amountKobo: 101_523,
+        source: DonationSource.APP,
+        donorName: 'Seed Giver',
+      });
+      transfers.transfer.mockResolvedValueOnce({
+        status: 'Pending',
+        reference: 'SH-P',
+        sessionId: 'sess-r',
+      });
+      const quote = await withdrawals.quote(STAFF_ID, {
+        purpose_id: general._id.toString(),
+        amount_kobo: 20_000,
+      });
+      const pending = await withdrawals.create(
+        STAFF_ID,
+        { quote_id: quote.quote_id, pin: '1234' },
+        'race-settle',
+      );
+      expect(await balanceOf(general._id)).toBe(100_000 - 22_500);
+
+      // The webhook and the status-query job each hold their own copy.
+      const [copyA, copyB] = await Promise.all([
+        withdrawalModel.findById(pending.id),
+        withdrawalModel.findById(pending.id),
+      ]);
+      await Promise.all([
+        withdrawals.failAndRefund(copyA!, 'webhook: Failed'),
+        withdrawals.failAndRefund(copyB!, 'status query: Failed'),
+      ]);
+
+      expect(await balanceOf(general._id)).toBe(100_000);
+      const settled = await withdrawalModel.findById(pending.id);
+      expect(settled!.status).toBe(WithdrawalStatus.FAILED);
+
+      // And a late "completed" after a refund is ignored, not applied on top.
+      expect(await withdrawals.complete(copyA!)).toBe(false);
+      expect((await withdrawalModel.findById(pending.id))!.status).toBe(
+        WithdrawalStatus.FAILED,
+      );
+      expect(await balanceOf(general._id)).toBe(100_000);
+    });
+  });
+
   describe('legacy gifts', () => {
     it('gifts recorded before credited_at existed are stamped on boot and never parked', async () => {
       const merchantId = merchant._id.toString();

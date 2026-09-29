@@ -153,25 +153,37 @@ export class GivingRecoveryService {
     this.logger.log(`Gift ${tx.reference} recovered and recorded`);
   }
 
+  /** Atomic claim from PROCESSING so two runs can never both settle a gift. */
+  private async claim(
+    tx: TransactionDocument,
+    to: TransactionStatus,
+    set: Record<string, unknown>,
+  ): Promise<boolean> {
+    const result = await this.transactionModel.updateOne(
+      { _id: tx._id, status: TransactionStatus.PROCESSING },
+      { $set: { status: to, ...set } },
+    );
+    return result.modifiedCount === 1;
+  }
+
   private async completeTx(
     tx: TransactionDocument,
     donationReference: string,
   ): Promise<void> {
-    tx.status = TransactionStatus.COMPLETED;
-    tx.meta = {
-      ...tx.meta,
-      donation_reference: donationReference,
-      recovered: true,
-    };
-    await tx.save();
+    await this.claim(tx, TransactionStatus.COMPLETED, {
+      'meta.donation_reference': donationReference,
+      'meta.recovered': true,
+    });
   }
 
   private async refund(tx: TransactionDocument, reason: string): Promise<void> {
+    const won = await this.claim(tx, TransactionStatus.FAILED, {
+      transaction_status: reason.slice(0, 200),
+      'meta.refunded': true,
+      'meta.recovered': true,
+    });
+    if (!won) return; // another run already settled it
     await this.walletService.atomicCredit(tx.user_id, tx.amount);
-    tx.status = TransactionStatus.FAILED;
-    tx.transaction_status = reason.slice(0, 200);
-    tx.meta = { ...tx.meta, refunded: true, recovered: true };
-    await tx.save();
     this.logger.warn(`Gift ${tx.reference} refunded: ${reason}`);
     void this.notificationService.enqueueNotification({
       receiver_id: tx.user_id,

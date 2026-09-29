@@ -357,12 +357,45 @@ export class WithdrawalsService {
     );
   }
 
-  async complete(withdrawal: WithdrawalDocument): Promise<void> {
-    withdrawal.status = WithdrawalStatus.COMPLETED;
-    withdrawal.completed_at = new Date();
-    withdrawal.review_reason = null;
-    await withdrawal.save();
-    this.notifyPayout(withdrawal, true);
+  /** Statuses a settle may transition from. */
+  private static readonly SETTLEABLE = [
+    WithdrawalStatus.PENDING_DEBIT,
+    WithdrawalStatus.PROCESSING,
+    WithdrawalStatus.NEEDS_REVIEW,
+  ];
+
+  /**
+   * Every settle (complete / fail / park) is an atomic claim on the status,
+   * so when the webhook, the status-query job and operations race on the
+   * same withdrawal exactly one of them wins and the others do nothing.
+   * A refund can therefore never be paid twice.
+   */
+  private async claim(
+    withdrawal: WithdrawalDocument,
+    to: WithdrawalStatus,
+    set: Record<string, unknown>,
+  ): Promise<boolean> {
+    const result = await this.withdrawalModel.updateOne(
+      { _id: withdrawal._id, status: { $in: WithdrawalsService.SETTLEABLE } },
+      { $set: { status: to, ...set } },
+    );
+    if (result.modifiedCount === 0) {
+      this.logger.warn(
+        `Withdrawal ${withdrawal.reference} was already settled; ignoring ${to}`,
+      );
+      return false;
+    }
+    Object.assign(withdrawal, { status: to, ...set });
+    return true;
+  }
+
+  async complete(withdrawal: WithdrawalDocument): Promise<boolean> {
+    const won = await this.claim(withdrawal, WithdrawalStatus.COMPLETED, {
+      completed_at: new Date(),
+      review_reason: null,
+    });
+    if (won) this.notifyPayout(withdrawal, true);
+    return won;
   }
 
   /**
@@ -374,9 +407,11 @@ export class WithdrawalsService {
     withdrawal: WithdrawalDocument,
     reason: string,
   ): Promise<void> {
-    withdrawal.status = WithdrawalStatus.NEEDS_REVIEW;
-    withdrawal.review_reason = reason.slice(0, 500);
-    await withdrawal.save();
+    if (withdrawal.status === WithdrawalStatus.NEEDS_REVIEW) return;
+    const won = await this.claim(withdrawal, WithdrawalStatus.NEEDS_REVIEW, {
+      review_reason: reason.slice(0, 500),
+    });
+    if (!won) return;
     this.logger.error(
       `Withdrawal ${withdrawal.reference} needs review: ${reason}`,
     );
@@ -399,14 +434,12 @@ export class WithdrawalsService {
     enquiryRef: string | null,
   ): Promise<void> {
     if (this.isSafeHavenMocked()) {
-      withdrawal.status = WithdrawalStatus.COMPLETED;
-      withdrawal.completed_at = new Date();
       withdrawal.provider_reference = `MOCK-${withdrawal.reference}`;
       await withdrawal.save();
+      await this.complete(withdrawal);
       this.logger.log(
         `[MOCK] Withdrawal ${withdrawal.reference} marked completed`,
       );
-      this.notifyPayout(withdrawal, true);
       return;
     }
 
@@ -502,10 +535,11 @@ export class WithdrawalsService {
     const wasDebited =
       withdrawal.debited_at !== null ||
       withdrawal.status === WithdrawalStatus.PROCESSING;
-    withdrawal.status = WithdrawalStatus.FAILED;
-    withdrawal.failure_reason = reason.slice(0, 500);
-    withdrawal.review_reason = null;
-    await withdrawal.save();
+    const won = await this.claim(withdrawal, WithdrawalStatus.FAILED, {
+      failure_reason: reason.slice(0, 500),
+      review_reason: null,
+    });
+    if (!won) return; // settled by another caller: nothing to refund here
     if (!wasDebited) {
       this.logger.warn(
         `Withdrawal ${withdrawal.reference} failed before any debit: ${reason}`,

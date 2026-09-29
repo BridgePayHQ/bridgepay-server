@@ -53,6 +53,8 @@ describe('WithdrawalsService', () => {
     findOne: jest.fn(),
     create: jest.fn(),
     find: jest.fn(),
+    // Every settle is an atomic status claim; the unit stubs always win it.
+    updateOne: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
   };
   const quoteModel = { findOne: jest.fn(), create: jest.fn() };
   const purposeModel = {
@@ -332,11 +334,19 @@ describe('WithdrawalsService', () => {
 
       await service.applyTransferWebhook('BPW-1', 'Completed');
       expect(withdrawal.status).toBe(WithdrawalStatus.COMPLETED);
-      expect(withdrawal.save).toHaveBeenCalledTimes(1);
+      // Settled through one atomic status claim, not a document save.
+      expect(withdrawalModel.updateOne).toHaveBeenCalledTimes(1);
+      expect(withdrawalModel.updateOne).toHaveBeenCalledWith(
+        expect.objectContaining({ _id: withdrawal._id }),
+        expect.objectContaining({
+          $set: expect.objectContaining({ status: WithdrawalStatus.COMPLETED }),
+        }),
+      );
 
       await service.applyTransferWebhook('BPW-1', 'Failed');
       expect(withdrawal.status).toBe(WithdrawalStatus.COMPLETED);
-      expect(withdrawal.save).toHaveBeenCalledTimes(1);
+      expect(withdrawalModel.updateOne).toHaveBeenCalledTimes(1);
+      expect(purposeModel.updateOne).not.toHaveBeenCalled();
     });
 
     it('refunds the purpose when the payout fails downstream', async () => {
