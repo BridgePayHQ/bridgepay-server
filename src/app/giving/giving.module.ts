@@ -14,7 +14,9 @@ import {
 } from '../transactions/schemas/transaction.schema';
 import { Merchant, MerchantSchema } from '../merchants/schemas/merchant.schema';
 import { Purpose, PurposeSchema } from '../merchants/schemas/purpose.schema';
+import { Donation, DonationSchema } from '../merchants/schemas/donation.schema';
 import { GivingService } from './services/giving.service';
+import { GivingRecoveryService } from './services/giving-recovery.service';
 import { GivingController } from './controllers/giving.controller';
 
 /**
@@ -31,6 +33,7 @@ import { GivingController } from './controllers/giving.controller';
       { name: Transaction.name, schema: TransactionSchema },
       { name: Merchant.name, schema: MerchantSchema },
       { name: Purpose.name, schema: PurposeSchema },
+      { name: Donation.name, schema: DonationSchema },
     ]),
     WalletsModule,
     KYCModule,
@@ -40,6 +43,6 @@ import { GivingController } from './controllers/giving.controller';
     MerchantsModule,
   ],
   controllers: [GivingController],
-  providers: [GivingService],
+  providers: [GivingService, GivingRecoveryService],
 })
 export class GivingModule {}

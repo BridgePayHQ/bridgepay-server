@@ -264,21 +264,9 @@ export class WithdrawalsService {
     });
     if (!purpose) throw new NotFoundException('Purpose not found');
 
-    // Debit with a balance guard so two confirmations can't overdraw.
-    const debit = await this.purposeModel.updateOne(
-      { _id: purpose._id, balance_kobo: { $gte: quote.total_debit_kobo } },
-      { $inc: { balance_kobo: -quote.total_debit_kobo } },
-    );
-    if (debit.modifiedCount === 0) {
-      throw new CustomException(
-        `${purpose.name} no longer has enough to cover this payout.`,
-        400,
-        ErrorCodes.INSUFFICIENT_FUNDS,
-      );
-    }
-    quote.used = true;
-    await quote.save();
-
+    // Record first, debit second: money never leaves a purpose without a
+    // document that says where it went. A crash between the two leaves a
+    // PENDING_DEBIT record the recovery job puts under review.
     const withdrawal = await this.withdrawalModel.create({
       merchant_id: merchantId,
       purpose_id: purpose._id.toString(),
@@ -286,11 +274,32 @@ export class WithdrawalsService {
       amount_kobo: quote.amount_kobo,
       fee_kobo: quote.fee_kobo,
       total_debit_kobo: quote.total_debit_kobo,
-      status: WithdrawalStatus.PROCESSING,
+      status: WithdrawalStatus.PENDING_DEBIT,
       reference: `BPW-${ulid()}`,
       beneficiary: quote.beneficiary,
       idempotency_key: idempotencyKey,
     });
+
+    // Debit with a balance guard so two confirmations can't overdraw.
+    const debit = await this.purposeModel.updateOne(
+      { _id: purpose._id, balance_kobo: { $gte: quote.total_debit_kobo } },
+      { $inc: { balance_kobo: -quote.total_debit_kobo } },
+    );
+    if (debit.modifiedCount === 0) {
+      withdrawal.status = WithdrawalStatus.FAILED;
+      withdrawal.failure_reason = 'Insufficient balance at confirmation';
+      await withdrawal.save();
+      throw new CustomException(
+        `${purpose.name} no longer has enough to cover this payout.`,
+        400,
+        ErrorCodes.INSUFFICIENT_FUNDS,
+      );
+    }
+    withdrawal.debited_at = new Date();
+    withdrawal.status = WithdrawalStatus.PROCESSING;
+    await withdrawal.save();
+    quote.used = true;
+    await quote.save();
 
     await this.sendTransfer(
       withdrawal,
@@ -311,18 +320,74 @@ export class WithdrawalsService {
       this.logger.warn(`Transfer webhook for unknown withdrawal ${reference}`);
       return;
     }
-    if (withdrawal.status !== WithdrawalStatus.PROCESSING) return; // already final
+    // A definitive answer also settles one that timed out into review.
+    if (!this.isOpen(withdrawal)) return; // already final
+    await this.applyProviderStatus(withdrawal, status, 'webhook');
+  }
 
+  /** Completes or fails-and-refunds from a SafeHaven status, once. */
+  async applyProviderStatus(
+    withdrawal: WithdrawalDocument,
+    status: string,
+    source: 'webhook' | 'status query' | 'operations',
+  ): Promise<'completed' | 'failed' | 'pending'> {
     const s = status.toLowerCase();
     if (s === 'completed') {
-      withdrawal.status = WithdrawalStatus.COMPLETED;
-      withdrawal.completed_at = new Date();
-      await withdrawal.save();
-      this.logger.log(`Withdrawal ${reference} completed via webhook`);
-      this.notifyPayout(withdrawal, true);
-    } else if (['failed', 'reversed', 'canceled', 'cancelled'].includes(s)) {
-      await this.failAndRefund(withdrawal, `SafeHaven reported ${status}`);
+      await this.complete(withdrawal);
+      this.logger.log(
+        `Withdrawal ${withdrawal.reference} completed via ${source}`,
+      );
+      return 'completed';
     }
+    if (['failed', 'reversed', 'canceled', 'cancelled'].includes(s)) {
+      await this.failAndRefund(
+        withdrawal,
+        `SafeHaven reported ${status} (${source})`,
+      );
+      return 'failed';
+    }
+    return 'pending';
+  }
+
+  /** PROCESSING or NEEDS_REVIEW: money has left the purpose and the outcome is not yet known. */
+  isOpen(withdrawal: Pick<Withdrawal, 'status'>): boolean {
+    return (
+      withdrawal.status === WithdrawalStatus.PROCESSING ||
+      withdrawal.status === WithdrawalStatus.NEEDS_REVIEW
+    );
+  }
+
+  async complete(withdrawal: WithdrawalDocument): Promise<void> {
+    withdrawal.status = WithdrawalStatus.COMPLETED;
+    withdrawal.completed_at = new Date();
+    withdrawal.review_reason = null;
+    await withdrawal.save();
+    this.notifyPayout(withdrawal, true);
+  }
+
+  /**
+   * Parks a withdrawal for a person to resolve. The purpose stays debited:
+   * per policy an unknown outcome is never refunded automatically, because a
+   * late success would then have been paid twice.
+   */
+  async markNeedsReview(
+    withdrawal: WithdrawalDocument,
+    reason: string,
+  ): Promise<void> {
+    withdrawal.status = WithdrawalStatus.NEEDS_REVIEW;
+    withdrawal.review_reason = reason.slice(0, 500);
+    await withdrawal.save();
+    this.logger.error(
+      `Withdrawal ${withdrawal.reference} needs review: ${reason}`,
+    );
+    this.notifications.notify({
+      merchantId: withdrawal.merchant_id,
+      type: MerchantNotificationType.WITHDRAWAL,
+      title: 'Withdrawal being looked at',
+      message: `We haven’t had a final answer from the bank on your ₦${(withdrawal.amount_kobo / 100).toLocaleString('en-NG')} withdrawal. BridgePay is checking it; the money stays reserved until it’s resolved.`,
+      referenceType: 'withdrawal',
+      referenceId: withdrawal._id.toString(),
+    });
   }
 
   // ─── Helpers ──────────────────────────────────────────────────────────────
@@ -376,11 +441,9 @@ export class WithdrawalsService {
       outcome = response.status === 'Failed' ? 'failed' : 'success';
 
       withdrawal.provider_reference = response.reference ?? null;
+      withdrawal.provider_session_id = response.sessionId ?? null;
       if (response.status === 'Completed') {
-        withdrawal.status = WithdrawalStatus.COMPLETED;
-        withdrawal.completed_at = new Date();
-        await withdrawal.save();
-        this.notifyPayout(withdrawal, true);
+        await this.complete(withdrawal);
       } else if (response.status === 'Failed') {
         await this.failAndRefund(
           withdrawal,
@@ -427,13 +490,28 @@ export class WithdrawalsService {
     }
   }
 
-  private async failAndRefund(
+  /**
+   * Fails the withdrawal and returns amount + fee to the purpose. Only when
+   * the purpose was actually debited: a record that never got past
+   * PENDING_DEBIT has nothing to give back.
+   */
+  async failAndRefund(
     withdrawal: WithdrawalDocument,
     reason: string,
   ): Promise<void> {
+    const wasDebited =
+      withdrawal.debited_at !== null ||
+      withdrawal.status === WithdrawalStatus.PROCESSING;
     withdrawal.status = WithdrawalStatus.FAILED;
     withdrawal.failure_reason = reason.slice(0, 500);
+    withdrawal.review_reason = null;
     await withdrawal.save();
+    if (!wasDebited) {
+      this.logger.warn(
+        `Withdrawal ${withdrawal.reference} failed before any debit: ${reason}`,
+      );
+      return;
+    }
     await this.purposeModel.updateOne(
       { _id: withdrawal.purpose_id },
       { $inc: { balance_kobo: withdrawal.total_debit_kobo } },

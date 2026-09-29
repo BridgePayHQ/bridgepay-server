@@ -1292,7 +1292,16 @@ Confirms a quote with the staff member's passcode (5 wrong attempts clear it), d
   ```json
   { "data": { "month": "2026-09", "organisations": { "total", "pending_approval", "active", "suspended", "deactivated" }, "gifts_this_month": { "count", "amount_kobo", "fee_kobo", "net_kobo" }, "gifts_all_time": { "count", "amount_kobo", "fee_kobo", "net_kobo" }, "payouts_this_month": { "count", "amount_kobo", "fee_kobo", "pending_count" }, "top_organisations": [ { "id", "name", "type", "donation_count", "raised_kobo" } ] } }
   ```
-  `fee_kobo` on gifts is BridgePay's organisation-paid giving fee; `top_organisations` ranks by net raised, 5 at most.
+  `fee_kobo` on gifts is BridgePay's organisation-paid giving fee; `top_organisations` ranks by net raised, 5 at most. `needs_review: { withdrawals, donations }` counts money-movement records a person must settle.
+
+### Admin Merchants: Ledger & Review
+
+Refund policy: refund only on a confirmed failure from the bank, never on "unknown"; pending payouts are status-queried at 1, 5, 15 then every 60 minutes for 24 hours, then parked as `NEEDS_REVIEW` with the money still reserved.
+
+- **URL**: `/admin/merchants/:id/ledger` (`GET`) — `{ "reconciliation": { "ok", "purposes": [ { "purpose_id", "name", "balance_kobo", "expected_kobo", "diff_kobo" } ] }, "withdrawals_in_review": [ { "id", "reference", "purpose_name", "amount_kobo", "fee_kobo", "total_debit_kobo", "debited", "beneficiary": { "bank_name", "account_last4" }, "review_reason", "created_at" } ], "donations_in_review": [ { "id", "reference", "purpose_name", "amount_kobo", "net_kobo", "review_reason", "created_at" } ] }`. `expected_kobo` = Σ credited net gifts − Σ debits that left the purpose.
+- **URL**: `/admin/merchants/:id/ledger/repair` (`POST`) — body `{ "reason" }`; sets each purpose balance to `expected_kobo`, clears reviewed gifts, notifies the organisation. Audited in the server log with the admin id.
+- **URL**: `/admin/merchants/withdrawals/:withdrawalId/resolve` (`PATCH`) — body `{ "action": "refund" | "complete", "reason" }`. Only for `NEEDS_REVIEW`/`PROCESSING`. `refund` returns amount + fee to the purpose when the debit had landed (`refunded_kobo` says how much); `complete` marks it paid.
+- **Withdrawal statuses** now include `pending_debit` (record written, debit not yet applied — milliseconds unless the process died) and `needs_review`.
 - **Auth Required**: Yes (SUPER_ADMIN / ADMIN)
 
 ### Admin: Approve Merchant

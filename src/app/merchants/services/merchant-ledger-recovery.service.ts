@@ -1,0 +1,341 @@
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Cron, CronExpression } from '@nestjs/schedule';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model, Types } from 'mongoose';
+import { CustomException } from '@common/exceptions/custom.exception';
+import { ErrorCodes } from '@common/exceptions/error-codes.enum';
+import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
+import { Donation, DonationDocument } from '../schemas/donation.schema';
+import { Purpose, PurposeDocument } from '../schemas/purpose.schema';
+import {
+  Withdrawal,
+  WithdrawalDocument,
+  WithdrawalStatus,
+} from '../schemas/withdrawal.schema';
+import { MerchantNotificationType } from '../schemas/merchant-notification.schema';
+import { WithdrawalsService } from './withdrawals.service';
+import { MerchantNotificationsService } from './merchant-notifications.service';
+
+/**
+ * Refund policy (agreed 29 Sep 2026):
+ *  - refund only on a definitive failure from the provider, never on "unknown";
+ *  - query status on an escalating schedule for up to 24 hours;
+ *  - after that, park it for a person (NEEDS_REVIEW), notify, and keep the
+ *    money reserved — a late success is likelier than a silent loss.
+ */
+export const STATUS_CHECK_BACKOFF_MINUTES = [1, 5, 15, 60] as const;
+export const REVIEW_AFTER_MS = 24 * 60 * 60 * 1_000;
+/** A write-ordering crash window is milliseconds; anything older is a real interruption. */
+export const STALE_STATE_MS = 2 * 60 * 1_000;
+
+/** When the next status query is due, given how many have run. */
+export function nextStatusCheckAt(
+  checks: number,
+  lastCheckAt: Date | null,
+  createdAt: Date,
+): Date {
+  const base = lastCheckAt ?? createdAt;
+  const idx = Math.min(checks, STATUS_CHECK_BACKOFF_MINUTES.length - 1);
+  return new Date(base.getTime() + STATUS_CHECK_BACKOFF_MINUTES[idx] * 60_000);
+}
+
+export type ReviewAction = 'refund' | 'complete';
+
+export interface PurposeReconciliation {
+  purpose_id: string;
+  name: string;
+  balance_kobo: number;
+  expected_kobo: number;
+  diff_kobo: number;
+}
+
+/**
+ * Keeps the merchant ledger honest after the things unit tests can't cover:
+ * process crashes between two writes and a bank that never answers.
+ */
+@Injectable()
+export class MerchantLedgerRecoveryService {
+  private readonly logger = new Logger(MerchantLedgerRecoveryService.name);
+
+  constructor(
+    @InjectModel(Withdrawal.name)
+    private readonly withdrawalModel: Model<WithdrawalDocument>,
+    @InjectModel(Donation.name)
+    private readonly donationModel: Model<DonationDocument>,
+    @InjectModel(Purpose.name)
+    private readonly purposeModel: Model<PurposeDocument>,
+    private readonly configService: ConfigService,
+    private readonly safeHavenService: SafeHavenService,
+    private readonly withdrawals: WithdrawalsService,
+    private readonly notifications: MerchantNotificationsService,
+  ) {}
+
+  // ─── Scheduled ────────────────────────────────────────────────────────────
+
+  /** Chases every payout SafeHaven hasn't given a final answer on. */
+  @Cron(CronExpression.EVERY_MINUTE)
+  async pollProcessingWithdrawals(): Promise<void> {
+    if (this.isSafeHavenMocked()) return;
+    const now = new Date();
+    const open = await this.withdrawalModel.find({
+      status: WithdrawalStatus.PROCESSING,
+    });
+    for (const w of open) {
+      if (now.getTime() - w.created_at.getTime() > REVIEW_AFTER_MS) {
+        await this.withdrawals.markNeedsReview(
+          w,
+          'No final status from SafeHaven within 24 hours',
+        );
+        continue;
+      }
+      if (!w.provider_session_id) continue; // never acknowledged; the 24h rule above catches it
+      if (
+        nextStatusCheckAt(
+          w.status_checks,
+          w.last_status_check_at,
+          w.created_at,
+        ) > now
+      )
+        continue;
+      await this.queryOne(w);
+    }
+  }
+
+  /** Records that stalled between two writes: park them rather than guess. */
+  @Cron(CronExpression.EVERY_5_MINUTES)
+  async flagStaleStates(): Promise<void> {
+    const cutoff = new Date(Date.now() - STALE_STATE_MS);
+
+    const stalled = await this.withdrawalModel.find({
+      status: WithdrawalStatus.PENDING_DEBIT,
+      created_at: { $lt: cutoff },
+    });
+    for (const w of stalled) {
+      await this.withdrawals.markNeedsReview(
+        w,
+        'Confirmation was interrupted before the debit was recorded; reconcile the purpose before resolving',
+      );
+    }
+
+    const uncredited = await this.donationModel.updateMany(
+      { credited_at: null, review_reason: null, created_at: { $lt: cutoff } },
+      {
+        $set: {
+          review_reason:
+            'Credit to the purpose was not confirmed; reconcile the purpose',
+        },
+      },
+    );
+    if (uncredited.modifiedCount > 0) {
+      this.logger.error(
+        `${uncredited.modifiedCount} donation(s) have no confirmed credit and need review`,
+      );
+    }
+  }
+
+  private async queryOne(w: WithdrawalDocument): Promise<void> {
+    w.status_checks += 1;
+    w.last_status_check_at = new Date();
+    try {
+      const result = await this.safeHavenService
+        .transfers()
+        .getStatus(w.provider_session_id!);
+      const outcome = await this.withdrawals.applyProviderStatus(
+        w,
+        result.status,
+        'status query',
+      );
+      if (outcome === 'pending') await w.save();
+    } catch (err) {
+      await w.save();
+      this.logger.warn(
+        `Status query failed for withdrawal ${w.reference} (attempt ${w.status_checks})`,
+        err,
+      );
+    }
+  }
+
+  // ─── Operations ───────────────────────────────────────────────────────────
+
+  /** Everything operations needs to settle an organisation's ledger. */
+  async ledger(merchantId: string) {
+    const [purposes, reconciliation, withdrawalsInReview, donationsInReview] =
+      await Promise.all([
+        this.purposeModel.find({ merchant_id: merchantId }).lean(),
+        this.reconcile(merchantId),
+        this.withdrawalModel
+          .find({
+            merchant_id: merchantId,
+            status: WithdrawalStatus.NEEDS_REVIEW,
+          })
+          .sort({ created_at: 1 })
+          .lean(),
+        this.donationModel
+          .find({ merchant_id: merchantId, review_reason: { $ne: null } })
+          .sort({ created_at: 1 })
+          .lean(),
+      ]);
+    const names = new Map(purposes.map((p) => [String(p._id), p.name]));
+    return {
+      reconciliation,
+      withdrawals_in_review: withdrawalsInReview.map((w) => ({
+        id: String(w._id),
+        reference: w.reference,
+        purpose_name: names.get(w.purpose_id) ?? 'Purpose',
+        amount_kobo: w.amount_kobo,
+        fee_kobo: w.fee_kobo,
+        total_debit_kobo: w.total_debit_kobo,
+        debited: w.debited_at !== null,
+        beneficiary: {
+          bank_name: w.beneficiary.bank_name,
+          account_last4: w.beneficiary.account_number.slice(-4),
+        },
+        review_reason: w.review_reason,
+        created_at: w.created_at.toISOString(),
+      })),
+      donations_in_review: donationsInReview.map((d) => ({
+        id: String(d._id),
+        reference: d.reference,
+        purpose_name: names.get(d.purpose_id) ?? 'Purpose',
+        amount_kobo: d.amount_kobo,
+        net_kobo: d.net_kobo,
+        review_reason: d.review_reason,
+        created_at: d.created_at.toISOString(),
+      })),
+    };
+  }
+
+  /**
+   * The invariant: purpose balance = Σ credited net gifts − Σ debits of
+   * withdrawals that actually left the purpose. Any difference is money the
+   * cached balance has lost or gained through an interrupted write.
+   */
+  async reconcile(merchantId: string): Promise<{
+    ok: boolean;
+    purposes: PurposeReconciliation[];
+  }> {
+    const [purposes, credits, debits] = await Promise.all([
+      this.purposeModel.find({ merchant_id: merchantId }).lean(),
+      this.donationModel.aggregate<{ _id: string; net_kobo: number }>([
+        { $match: { merchant_id: merchantId, credited_at: { $ne: null } } },
+        { $group: { _id: '$purpose_id', net_kobo: { $sum: '$net_kobo' } } },
+      ]),
+      this.withdrawalModel.aggregate<{ _id: string; total_kobo: number }>([
+        {
+          $match: {
+            merchant_id: merchantId,
+            $or: [
+              { debited_at: { $ne: null } },
+              // Records from before debited_at existed were always debited.
+              {
+                debited_at: null,
+                status: {
+                  $in: [
+                    WithdrawalStatus.PROCESSING,
+                    WithdrawalStatus.COMPLETED,
+                  ],
+                },
+              },
+            ],
+            status: {
+              $nin: [WithdrawalStatus.FAILED, WithdrawalStatus.REVERSED],
+            },
+          },
+        },
+        {
+          $group: {
+            _id: '$purpose_id',
+            total_kobo: { $sum: '$total_debit_kobo' },
+          },
+        },
+      ]),
+    ]);
+    const credit = new Map(credits.map((c) => [c._id, c.net_kobo]));
+    const debit = new Map(debits.map((d) => [d._id, d.total_kobo]));
+    const rows = purposes.map((p) => {
+      const id = String(p._id);
+      const expected = (credit.get(id) ?? 0) - (debit.get(id) ?? 0);
+      return {
+        purpose_id: id,
+        name: p.name,
+        balance_kobo: p.balance_kobo,
+        expected_kobo: expected,
+        diff_kobo: p.balance_kobo - expected,
+      };
+    });
+    return { ok: rows.every((r) => r.diff_kobo === 0), purposes: rows };
+  }
+
+  /** Sets each purpose balance to what the ledger says it should be. Audited. */
+  async repairBalances(merchantId: string, adminId: string, reason: string) {
+    // Reviewed gifts are settled by the repair: from here on the balance is
+    // expected to include them, so they count as credited first.
+    await this.donationModel.updateMany(
+      { merchant_id: merchantId, review_reason: { $ne: null } },
+      { $set: { review_reason: null, credited_at: new Date() } },
+    );
+    const before = await this.reconcile(merchantId);
+    const repaired: PurposeReconciliation[] = [];
+    for (const row of before.purposes) {
+      if (row.diff_kobo === 0) continue;
+      await this.purposeModel.updateOne(
+        { _id: row.purpose_id },
+        { $set: { balance_kobo: row.expected_kobo } },
+      );
+      repaired.push(row);
+      this.logger.warn(
+        `Ledger repair by admin ${adminId} on purpose ${row.purpose_id} (${row.name}): ${row.balance_kobo} → ${row.expected_kobo} kobo. Reason: ${reason}`,
+      );
+    }
+    if (repaired.length > 0) {
+      this.notifications.notify({
+        merchantId,
+        type: MerchantNotificationType.ACCOUNT,
+        title: 'Balances corrected',
+        message: `BridgePay operations corrected ${repaired.length} purpose balance${repaired.length === 1 ? '' : 's'} to match your gifts and withdrawals.`,
+      });
+    }
+    return { repaired, after: await this.reconcile(merchantId) };
+  }
+
+  /** Operations settle a withdrawal that the bank never answered on. */
+  async resolveWithdrawal(
+    withdrawalId: string,
+    adminId: string,
+    action: ReviewAction,
+    reason: string,
+  ) {
+    if (!Types.ObjectId.isValid(withdrawalId))
+      throw new NotFoundException('Withdrawal not found');
+    const withdrawal = await this.withdrawalModel.findById(withdrawalId);
+    if (!withdrawal) throw new NotFoundException('Withdrawal not found');
+    if (!this.withdrawals.isOpen(withdrawal)) {
+      throw new CustomException(
+        `This withdrawal is already ${withdrawal.status.toLowerCase()}.`,
+        400,
+        ErrorCodes.TRANSFER_ALREADY_CONFIRMED,
+      );
+    }
+    const note = `${action} by operations (${adminId}): ${reason}`;
+    if (action === 'complete') {
+      await this.withdrawals.complete(withdrawal);
+    } else {
+      await this.withdrawals.failAndRefund(withdrawal, note);
+    }
+    this.logger.warn(`Withdrawal ${withdrawal.reference} resolved — ${note}`);
+    return {
+      id: withdrawal._id.toString(),
+      reference: withdrawal.reference,
+      status: withdrawal.status.toLowerCase(),
+      refunded_kobo:
+        action === 'refund' && withdrawal.debited_at !== null
+          ? withdrawal.total_debit_kobo
+          : 0,
+    };
+  }
+
+  private isSafeHavenMocked(): boolean {
+    return this.configService.get<string>('SAFEHAVEN_MOCK_ENABLED') === 'true';
+  }
+}

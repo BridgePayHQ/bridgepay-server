@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   IsEnum,
+  IsIn,
   IsInt,
   IsMongoId,
   IsOptional,
@@ -131,6 +132,35 @@ export class ApproveMerchantDto {
   @IsString()
   @MaxLength(120)
   account_name?: string;
+}
+
+export class RepairLedgerDto {
+  @ApiProperty({
+    example:
+      'Withdrawal BPW-… interrupted mid-confirmation; ledger confirms the debit never landed.',
+  })
+  @IsString()
+  @MinLength(10)
+  @MaxLength(500)
+  reason: string;
+}
+
+export class ResolveWithdrawalDto {
+  @ApiProperty({
+    enum: ['refund', 'complete'],
+    description:
+      'refund: the bank confirmed nothing was paid — return amount + fee to the purpose. complete: the bank confirmed it was paid.',
+  })
+  @IsIn(['refund', 'complete'])
+  action: 'refund' | 'complete';
+
+  @ApiProperty({
+    example: 'SafeHaven support confirmed session 0001… settled on 30 Sep.',
+  })
+  @IsString()
+  @MinLength(10)
+  @MaxLength(500)
+  reason: string;
 }
 
 export class SuspendMerchantDto {

@@ -11,7 +11,10 @@ export interface RawBank {
   nubanCode: string | null;
 }
 
-export type Bank = Omit<RawBank, 'alias' | 'routingKey' | 'logoImage' | 'categoryId' | 'nubanCode'> & {
+export type Bank = Omit<
+  RawBank,
+  'alias' | 'routingKey' | 'logoImage' | 'categoryId' | 'nubanCode'
+> & {
   code: string;
 };
 
@@ -46,6 +49,8 @@ export interface TransferResponse {
   message: string;
   reference: string;
   status: 'Pending' | 'Completed' | 'Failed';
+  /** Present on transfer responses; the key for `getStatus` (TQS). */
+  sessionId?: string;
 }
 
 export class TransfersResource extends SafeHavenResourceAbstract {
@@ -55,13 +60,13 @@ export class TransfersResource extends SafeHavenResourceAbstract {
   async getBanks(): Promise<Bank[]> {
     const response = await this.client.get<RawBank[]>('/transfers/banks');
     const data = this.processResponse<RawBank[]>(response);
-    
+
     // Map raw data to clean format (omit bulky fields)
-    return data.map(bank => ({
+    return data.map((bank) => ({
       _id: bank._id,
       name: bank.name,
       bankCode: bank.bankCode, // Keeping both for compatibility if needed
-      code: bank.bankCode
+      code: bank.bankCode,
     }));
   }
 
@@ -69,7 +74,10 @@ export class TransfersResource extends SafeHavenResourceAbstract {
    * Perform name enquiry to resolve account details
    */
   async nameEnquiry(payload: NameEnquiryRequest): Promise<NameEnquiryResponse> {
-    const response = await this.client.post<NameEnquiryResponse>('/transfers/name-enquiry', payload);
+    const response = await this.client.post<NameEnquiryResponse>(
+      '/transfers/name-enquiry',
+      payload,
+    );
     return this.processResponse<NameEnquiryResponse>(response);
   }
 
@@ -77,7 +85,10 @@ export class TransfersResource extends SafeHavenResourceAbstract {
    * Execute a transfer (NIP or Intra-bank)
    */
   async transfer(payload: TransferRequest): Promise<TransferResponse> {
-    const response = await this.client.post<TransferResponse>('/transfers', payload);
+    const response = await this.client.post<TransferResponse>(
+      '/transfers',
+      payload,
+    );
     return this.processResponse<TransferResponse>(response);
   }
 
@@ -85,7 +96,10 @@ export class TransfersResource extends SafeHavenResourceAbstract {
    * Query transaction status (TQS)
    */
   async getStatus(sessionId: string): Promise<TransferResponse> {
-    const response = await this.client.post<TransferResponse>('/transfers/tqs', { sessionId });
+    const response = await this.client.post<TransferResponse>(
+      '/transfers/tqs',
+      { sessionId },
+    );
     return this.processResponse<TransferResponse>(response);
   }
 }

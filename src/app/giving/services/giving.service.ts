@@ -9,6 +9,7 @@ import { AuthException } from '@common/exceptions/auth.exception';
 import { CustomException } from '@common/exceptions/custom.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
+import type { TransferResponse } from '@common/http/safehaven/resources/transfers/transfers.resource';
 import {
   SafeHavenAuditLogService,
   SafeHavenOperationType,
@@ -238,7 +239,7 @@ export class GivingService {
     const previousBalance = wallet.balance + dto.amount_kobo;
 
     try {
-      await this.bookTransfer(
+      const transfer = await this.bookTransfer(
         userId,
         senderAccount.account_number,
         merchant,
@@ -246,6 +247,21 @@ export class GivingService {
         description,
         reference,
       );
+      // Persisted before the ledger write so the recovery job can ask the
+      // bank what happened if that write is interrupted.
+      if (transfer) {
+        await this.transactionModel.updateOne(
+          { _id: tx._id },
+          {
+            $set: {
+              'meta.provider_reference': transfer.reference ?? null,
+              'meta.provider_session_id': transfer.sessionId ?? null,
+              'meta.share_email': Boolean(dto.share_email),
+              'meta.message': dto.message ?? null,
+            },
+          },
+        );
+      }
     } catch (err) {
       await this.walletService.atomicCredit(userId, dto.amount_kobo);
       await this.transactionModel.updateOne(
@@ -316,10 +332,10 @@ export class GivingService {
     amountKobo: number,
     narration: string,
     reference: string,
-  ): Promise<void> {
+  ): Promise<TransferResponse | null> {
     if (this.configService.get<string>('SAFEHAVEN_MOCK_ENABLED') === 'true') {
       this.logger.log(`[MOCK] Gift transfer ${reference} treated as completed`);
-      return;
+      return null;
     }
     const bankCode =
       this.configService.get<string>('SAFEHAVEN_BANK_CODE') ?? '999240';
@@ -354,6 +370,7 @@ export class GivingService {
         ErrorCodes.PROVIDER_ERROR,
       );
     }
+    return response;
   }
 
   private async findActiveMerchant(id: string): Promise<MerchantDocument> {

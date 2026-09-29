@@ -33,6 +33,7 @@ import { DonationsService } from './services/donations.service';
 import { WithdrawalsService } from './services/withdrawals.service';
 import { AdminMerchantsService } from './services/admin-merchants.service';
 import { MerchantNotificationsService } from './services/merchant-notifications.service';
+import { MerchantLedgerRecoveryService } from './services/merchant-ledger-recovery.service';
 import { MerchantRegistrationController } from './controllers/merchant-registration.controller';
 import { MerchantAuthController } from './controllers/merchant-auth.controller';
 import { MerchantsController } from './controllers/merchants.controller';
@@ -89,6 +90,7 @@ import { OrganisationTypesController } from './controllers/organisation-types.co
     WithdrawalsService,
     AdminMerchantsService,
     MerchantNotificationsService,
+    MerchantLedgerRecoveryService,
     // Stateless fee schedule shared with consumer transfers.
     FeeService,
   ],

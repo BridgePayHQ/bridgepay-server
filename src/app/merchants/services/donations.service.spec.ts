@@ -41,6 +41,7 @@ describe('DonationsService', () => {
   const donationModel = {
     findOne: jest.fn(),
     create: jest.fn(),
+    updateOne: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
     find: findChain([]),
     aggregate: jest.fn(),
   };

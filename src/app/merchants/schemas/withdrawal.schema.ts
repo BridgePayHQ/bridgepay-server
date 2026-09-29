@@ -8,10 +8,14 @@ export type WithdrawalQuoteDocument = HydratedDocument<WithdrawalQuote>;
 /** LDG-11 — the same vocabulary the merchant app renders. */
 export enum WithdrawalStatus {
   PENDING_APPROVAL = 'PENDING_APPROVAL',
+  /** Record written, purpose not yet debited. Lives for milliseconds unless the process dies. */
+  PENDING_DEBIT = 'PENDING_DEBIT',
   PROCESSING = 'PROCESSING',
   COMPLETED = 'COMPLETED',
   FAILED = 'FAILED',
   REVERSED = 'REVERSED',
+  /** No definitive outcome within the policy window; a person resolves it (see `review_reason`). */
+  NEEDS_REVIEW = 'NEEDS_REVIEW',
 }
 
 /** Snapshot of where the money went, so history survives settlement changes. */
@@ -64,9 +68,28 @@ export class Withdrawal {
   @Prop({ required: true, unique: true, index: true })
   reference: string;
 
-  /** SafeHaven transfer reference / session, once the transfer is accepted. */
+  /** SafeHaven transfer reference, once the transfer is accepted. */
   @Prop({ type: String, required: false, nullable: true, default: null })
   provider_reference: string | null;
+
+  /** SafeHaven sessionId — what the transaction status query (TQS) is keyed by. */
+  @Prop({ type: String, required: false, nullable: true, default: null })
+  provider_session_id: string | null;
+
+  /** When the purpose was actually debited; null on a record that never got that far. */
+  @Prop({ type: Date, required: false, nullable: true, default: null })
+  debited_at: Date | null;
+
+  /** Recovery bookkeeping: how many status queries have run, and when the last did. */
+  @Prop({ default: 0 })
+  status_checks: number;
+
+  @Prop({ type: Date, required: false, nullable: true, default: null })
+  last_status_check_at: Date | null;
+
+  /** Why this withdrawal is NEEDS_REVIEW, for the operations screen. */
+  @Prop({ type: String, required: false, nullable: true, default: null })
+  review_reason: string | null;
 
   @Prop({ type: Object, required: true })
   beneficiary: WithdrawalBeneficiary;

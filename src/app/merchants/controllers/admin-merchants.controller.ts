@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Param,
   Patch,
+  Post,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -15,9 +16,12 @@ import { UserRole } from '@common/enums/roles.enum';
 import { JwtAuthGuard } from '@app/auth/guards/jwt-auth.guard';
 import { RolesGuard } from '@app/auth/guards/roles.guard';
 import { AdminMerchantsService } from '../services/admin-merchants.service';
+import { MerchantLedgerRecoveryService } from '../services/merchant-ledger-recovery.service';
 import {
   AdminMerchantsQueryDto,
   ApproveMerchantDto,
+  RepairLedgerDto,
+  ResolveWithdrawalDto,
   SuspendMerchantDto,
 } from '../dtos/ledger.dto';
 import { MonthQueryDto } from '../dtos/purposes.dto';
@@ -29,7 +33,31 @@ import { MonthQueryDto } from '../dtos/purposes.dto';
 @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)
 @ApiBearerAuth()
 export class AdminMerchantsController {
-  constructor(private readonly adminMerchantsService: AdminMerchantsService) {}
+  constructor(
+    private readonly adminMerchantsService: AdminMerchantsService,
+    private readonly ledgerRecovery: MerchantLedgerRecoveryService,
+  ) {}
+
+  @Patch('withdrawals/:withdrawalId/resolve')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Settle a withdrawal the bank never gave a final answer on',
+    description:
+      'Only for withdrawals in NEEDS_REVIEW (or still PROCESSING). "refund" returns amount + fee to the purpose when the debit had landed; "complete" marks it paid. Audited with the admin id and reason.',
+  })
+  @ResponseMessage('Withdrawal resolved')
+  async resolveWithdrawal(
+    @CurrentUser('id') adminId: string,
+    @Param('withdrawalId') withdrawalId: string,
+    @Body() dto: ResolveWithdrawalDto,
+  ) {
+    return this.ledgerRecovery.resolveWithdrawal(
+      withdrawalId,
+      adminId,
+      dto.action,
+      dto.reason,
+    );
+  }
 
   @Get()
   @ApiOperation({
@@ -56,6 +84,33 @@ export class AdminMerchantsController {
   @ResponseMessage('Organisation retrieved')
   async get(@Param('id') id: string) {
     return this.adminMerchantsService.get(id);
+  }
+
+  @Get(':id/ledger')
+  @ApiOperation({
+    summary:
+      'Reconciliation per purpose plus the withdrawals and gifts awaiting review',
+  })
+  @ResponseMessage('Ledger retrieved')
+  async ledger(@Param('id') id: string) {
+    await this.adminMerchantsService.get(id); // 404 for an unknown organisation
+    return this.ledgerRecovery.ledger(id);
+  }
+
+  @Post(':id/ledger/repair')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Set each purpose balance to what the ledger proves it should be; clears reviewed gifts',
+  })
+  @ResponseMessage('Ledger repaired')
+  async repairLedger(
+    @CurrentUser('id') adminId: string,
+    @Param('id') id: string,
+    @Body() dto: RepairLedgerDto,
+  ) {
+    await this.adminMerchantsService.get(id);
+    return this.ledgerRecovery.repairBalances(id, adminId, dto.reason);
   }
 
   @Patch(':id/approve')

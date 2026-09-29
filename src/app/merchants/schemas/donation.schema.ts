@@ -65,6 +65,18 @@ export class Donation {
   @Prop({ type: String, required: false, nullable: true, default: null })
   narration: string | null;
 
+  /**
+   * When net_kobo was added to the purpose balance. Null for the moment
+   * between the record being written and the credit landing; a null older
+   * than a couple of minutes means that moment was interrupted.
+   */
+  @Prop({ type: Date, required: false, nullable: true, default: null })
+  credited_at: Date | null;
+
+  /** Set by the recovery job when the credit cannot be confirmed; cleared on repair. */
+  @Prop({ type: String, required: false, nullable: true, default: null })
+  review_reason: string | null;
+
   created_at: Date;
   updated_at: Date;
 }

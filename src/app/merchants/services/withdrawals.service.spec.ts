@@ -250,7 +250,7 @@ describe('WithdrawalsService', () => {
       );
     });
 
-    it('never overdraws: a lost balance guard fails before anything is created', async () => {
+    it('never overdraws: a lost balance guard fails the record and sends nothing', async () => {
       quoteModel.findOne.mockResolvedValue(freshQuote());
       purposeModel.updateOne.mockResolvedValue({ modifiedCount: 0 });
       await expect(
@@ -258,7 +258,17 @@ describe('WithdrawalsService', () => {
       ).rejects.toMatchObject({
         errorCode: ErrorCodes.INSUFFICIENT_FUNDS,
       });
-      expect(withdrawalModel.create).not.toHaveBeenCalled();
+      // The record is written first (so a crash can never lose money), then
+      // marked failed when the debit is refused; no transfer is attempted.
+      const created = (await withdrawalModel.create.mock.results[0].value) as {
+        status: string;
+        failure_reason: string | null;
+        debited_at: Date | null;
+      };
+      expect(created.status).toBe(WithdrawalStatus.FAILED);
+      expect(created.failure_reason).toMatch(/Insufficient balance/);
+      expect(created.debited_at ?? null).toBeNull();
+      expect(transfers.transfer).not.toHaveBeenCalled();
     });
 
     it('debits amount + fee, marks the quote used and completes in mock mode', async () => {

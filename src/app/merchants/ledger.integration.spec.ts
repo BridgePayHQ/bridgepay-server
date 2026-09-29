@@ -56,6 +56,7 @@ import { MerchantActivityService } from './services/merchant-activity.service';
 import { MerchantNotificationsService } from './services/merchant-notifications.service';
 import { MerchantsService } from './services/merchants.service';
 import { AdminMerchantsService } from './services/admin-merchants.service';
+import { MerchantLedgerRecoveryService } from './services/merchant-ledger-recovery.service';
 
 jest.setTimeout(120_000);
 
@@ -71,6 +72,7 @@ describe('Merchant ledger (integration)', () => {
   let withdrawals: WithdrawalsService;
   let activity: MerchantActivityService;
   let admin: AdminMerchantsService;
+  let recovery: MerchantLedgerRecoveryService;
   let merchantModel: Model<MerchantDocument>;
   let purposeModel: Model<PurposeDocument>;
   let donationModel: Model<DonationDocument>;
@@ -84,6 +86,7 @@ describe('Merchant ledger (integration)', () => {
   const transfers = {
     nameEnquiry: jest.fn(),
     transfer: jest.fn(),
+    getStatus: jest.fn(),
   };
   const config: Record<string, string> = {
     SAFEHAVEN_MOCK_ENABLED: 'false',
@@ -115,6 +118,7 @@ describe('Merchant ledger (integration)', () => {
         MerchantActivityService,
         MerchantNotificationsService,
         AdminMerchantsService,
+        MerchantLedgerRecoveryService,
         { provide: ConfigService, useValue: { get: (k: string) => config[k] } },
         {
           provide: MerchantsService,
@@ -141,6 +145,7 @@ describe('Merchant ledger (integration)', () => {
     withdrawals = moduleRef.get(WithdrawalsService);
     activity = moduleRef.get(MerchantActivityService);
     admin = moduleRef.get(AdminMerchantsService);
+    recovery = moduleRef.get(MerchantLedgerRecoveryService);
     merchantModel = moduleRef.get(getModelToken(Merchant.name));
     purposeModel = moduleRef.get(getModelToken(Purpose.name));
     donationModel = moduleRef.get(getModelToken(Donation.name));
@@ -433,7 +438,17 @@ describe('Merchant ledger (integration)', () => {
       expect(rejected).toHaveLength(1);
       expect(rejected[0].reason).toBeInstanceOf(BaseException);
       expect(await balanceOf(general._id)).toBe(60_000 - 42_500);
-      expect(await withdrawalModel.countDocuments({})).toBe(1);
+      // Both attempts leave a record; only one ever debited.
+      expect(
+        await withdrawalModel.countDocuments({
+          status: WithdrawalStatus.COMPLETED,
+        }),
+      ).toBe(1);
+      const loser = await withdrawalModel.findOne({
+        status: WithdrawalStatus.FAILED,
+      });
+      expect(loser?.debited_at).toBeNull();
+      expect(loser?.failure_reason).toMatch(/Insufficient balance/);
     });
 
     it("never returns another organisation's withdrawal for a colliding idempotency key", async () => {
@@ -512,6 +527,206 @@ describe('Merchant ledger (integration)', () => {
   });
 
   // ─── Reporting ────────────────────────────────────────────────────────────
+
+  describe('crash windows and recovery', () => {
+    // Fund through the ledger, not a raw $set, so reconciliation stays meaningful:
+    // a ₦1,015.23 gift nets exactly ₦1,000 after the 1.5% fee.
+    const fund = async (netKobo: number) => {
+      if (netKobo !== 100_000)
+        throw new Error('fund() is calibrated for 100_000');
+      await donations.record({
+        merchantId: merchant._id.toString(),
+        purposeId: general._id.toString(),
+        amountKobo: 101_523,
+        source: DonationSource.APP,
+        donorName: 'Seed Giver',
+      });
+    };
+    const quoteGeneral = (amountKobo: number) =>
+      withdrawals.quote(STAFF_ID, {
+        purpose_id: general._id.toString(),
+        amount_kobo: amountKobo,
+      });
+    // Mongoose makes created_at immutable, so age records through the driver.
+    const ageBy = (id: Types.ObjectId, ms: number) =>
+      withdrawalModel.collection.updateOne(
+        { _id: id },
+        { $set: { created_at: new Date(Date.now() - ms) } },
+      );
+
+    it('writes the withdrawal before debiting, so a crash at the debit leaves a record and an intact balance', async () => {
+      await fund(100_000);
+      const quote = await quoteGeneral(50_000);
+      const boom = jest
+        .spyOn(purposeModel, 'updateOne')
+        .mockImplementationOnce(() => {
+          throw new Error('process died');
+        });
+
+      await expect(
+        withdrawals.create(
+          STAFF_ID,
+          { quote_id: quote.quote_id, pin: '1234' },
+          'crash-1',
+        ),
+      ).rejects.toThrow('process died');
+      boom.mockRestore();
+
+      const [w] = await withdrawalModel.find({ idempotency_key: 'crash-1' });
+      expect(w.status).toBe(WithdrawalStatus.PENDING_DEBIT);
+      expect(w.debited_at).toBeNull();
+      expect(await balanceOf(general._id)).toBe(100_000);
+
+      // The recovery job parks it for a person instead of guessing.
+      await ageBy(w._id, 3 * 60_000);
+      await recovery.flagStaleStates();
+      const flagged = await withdrawalModel.findById(w._id);
+      expect(flagged!.status).toBe(WithdrawalStatus.NEEDS_REVIEW);
+
+      // Resolving it as a refund does not credit the purpose: nothing left it.
+      const resolved = await recovery.resolveWithdrawal(
+        w._id.toString(),
+        'admin',
+        'refund',
+        'Ledger shows the debit never landed',
+      );
+      expect(resolved.refunded_kobo).toBe(0);
+      expect(await balanceOf(general._id)).toBe(100_000);
+      expect((await recovery.reconcile(merchant._id.toString())).ok).toBe(true);
+    });
+
+    it('a pending payout is chased by status query and completed when the bank confirms', async () => {
+      await fund(100_000);
+      transfers.transfer.mockResolvedValueOnce({
+        status: 'Pending',
+        reference: 'SH-P',
+        sessionId: 'sess-p',
+      });
+      const quote = await quoteGeneral(50_000);
+      const pending = await withdrawals.create(
+        STAFF_ID,
+        { quote_id: quote.quote_id, pin: '1234' },
+        'poll-1',
+      );
+      expect(pending.status).toBe('processing');
+
+      transfers.getStatus.mockResolvedValueOnce({
+        status: 'Pending',
+        reference: 'SH-P',
+      });
+      await ageBy(new Types.ObjectId(pending.id), 2 * 60_000); // past the first 1-minute wait
+      await recovery.pollProcessingWithdrawals();
+      let w = await withdrawalModel.findById(pending.id);
+      expect(w!.status).toBe(WithdrawalStatus.PROCESSING);
+      expect(w!.status_checks).toBe(1);
+
+      transfers.getStatus.mockResolvedValueOnce({
+        status: 'Completed',
+        reference: 'SH-P',
+      });
+      await withdrawalModel.updateOne(
+        { _id: pending.id },
+        { $set: { last_status_check_at: new Date(Date.now() - 10 * 60_000) } },
+      );
+      await recovery.pollProcessingWithdrawals();
+      w = await withdrawalModel.findById(pending.id);
+      expect(w!.status).toBe(WithdrawalStatus.COMPLETED);
+      expect(await balanceOf(general._id)).toBe(47_500);
+      expect(transfers.getStatus).toHaveBeenCalledWith('sess-p');
+    });
+
+    it('refunds when the bank confirms failure, and parks after 24 hours without an answer', async () => {
+      await fund(100_000);
+      transfers.transfer.mockResolvedValue({
+        status: 'Pending',
+        reference: 'SH-P',
+        sessionId: 'sess-f',
+      });
+      const q1 = await quoteGeneral(20_000);
+      const failing = await withdrawals.create(
+        STAFF_ID,
+        { quote_id: q1.quote_id, pin: '1234' },
+        'poll-2',
+      );
+      const q2 = await quoteGeneral(20_000);
+      const silent = await withdrawals.create(
+        STAFF_ID,
+        { quote_id: q2.quote_id, pin: '1234' },
+        'poll-3',
+      );
+      expect(await balanceOf(general._id)).toBe(100_000 - 2 * 22_500);
+
+      await ageBy(new Types.ObjectId(failing.id), 2 * 60_000);
+      await ageBy(new Types.ObjectId(silent.id), 25 * 60 * 60_000);
+      transfers.getStatus.mockResolvedValueOnce({
+        status: 'Failed',
+        reference: 'SH-P',
+      });
+      await recovery.pollProcessingWithdrawals();
+
+      const f = await withdrawalModel.findById(failing.id);
+      const s = await withdrawalModel.findById(silent.id);
+      expect(f!.status).toBe(WithdrawalStatus.FAILED);
+      expect(s!.status).toBe(WithdrawalStatus.NEEDS_REVIEW);
+      // Only the confirmed failure was refunded; the unknown one stays reserved.
+      expect(await balanceOf(general._id)).toBe(100_000 - 22_500);
+
+      // Operations later learn it was paid.
+      const done = await recovery.resolveWithdrawal(
+        silent.id,
+        'admin',
+        'complete',
+        'SafeHaven support confirmed settlement',
+      );
+      expect(done.status).toBe('completed');
+      expect(await balanceOf(general._id)).toBe(100_000 - 22_500);
+      expect((await recovery.reconcile(merchant._id.toString())).ok).toBe(true);
+    });
+
+    it('reconciliation spots a balance the ledger cannot explain, and repair fixes it', async () => {
+      const merchantId = merchant._id.toString();
+      await donations.record({
+        merchantId,
+        amountKobo: 10_000,
+        source: DonationSource.APP,
+        donorName: 'Ada Okoro',
+      });
+      expect((await recovery.reconcile(merchantId)).ok).toBe(true);
+
+      // Simulate a donation whose credit was interrupted: recorded, never credited.
+      await donationModel.updateOne(
+        { merchant_id: merchantId },
+        { $set: { credited_at: null } },
+      );
+      await purposeModel.updateOne(
+        { _id: general._id },
+        { $set: { balance_kobo: 0 } },
+      );
+      await donationModel.updateOne(
+        { merchant_id: merchantId },
+        { $set: { created_at: new Date(Date.now() - 3 * 60_000) } },
+      );
+      await donationModel.collection.updateMany(
+        { merchant_id: merchantId },
+        { $set: { created_at: new Date(Date.now() - 3 * 60_000) } },
+      );
+      await recovery.flagStaleStates();
+      const ledger = await recovery.ledger(merchantId);
+      expect(ledger.donations_in_review).toHaveLength(1);
+      expect(ledger.reconciliation.ok).toBe(true); // uncredited gifts aren't expected in the balance yet
+
+      const repaired = await recovery.repairBalances(
+        merchantId,
+        'admin',
+        'Interrupted credit confirmed against SafeHaven statement',
+      );
+      expect(await balanceOf(general._id)).toBe(9_850);
+      expect(repaired.after.ok).toBe(true);
+      expect(
+        (await recovery.ledger(merchantId)).donations_in_review,
+      ).toHaveLength(0);
+    });
+  });
 
   describe('admin overview', () => {
     it('sums the month, counts organisations by status and ranks the top earners', async () => {

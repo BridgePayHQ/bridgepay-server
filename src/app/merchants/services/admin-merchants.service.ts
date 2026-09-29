@@ -70,6 +70,8 @@ export class AdminMerchantsService {
       monthPayouts,
       pendingPayouts,
       topRows,
+      withdrawalsInReview,
+      donationsInReview,
     ] = await Promise.all([
       this.merchantModel.aggregate<{ _id: MerchantStatus; count: number }>([
         { $group: { _id: '$status', count: { $sum: 1 } } },
@@ -96,6 +98,10 @@ export class AdminMerchantsService {
         { $sort: { net_kobo: -1 } },
         { $limit: TOP_ORGANISATIONS },
       ]),
+      this.withdrawalModel.countDocuments({
+        status: WithdrawalStatus.NEEDS_REVIEW,
+      }),
+      this.donationModel.countDocuments({ review_reason: { $ne: null } }),
     ]);
 
     const byStatus = Object.fromEntries(
@@ -127,6 +133,11 @@ export class AdminMerchantsService {
       gifts_this_month: monthGifts,
       gifts_all_time: allTimeGifts,
       payouts_this_month: { ...monthPayouts, pending_count: pendingPayouts },
+      /** Money-movement records a person must settle (see GET :id/ledger). */
+      needs_review: {
+        withdrawals: withdrawalsInReview,
+        donations: donationsInReview,
+      },
       top_organisations: topRows.map((r) => ({
         id: r._id,
         name: names.get(r._id)?.name ?? 'Organisation',

@@ -123,6 +123,13 @@ export class DonationsService {
       { _id: purpose._id },
       { $inc: { balance_kobo: netKobo } },
     );
+    // Stamped after the credit; a donation left unstamped is what the
+    // recovery job looks for.
+    donation.credited_at = new Date();
+    await this.donationModel.updateOne(
+      { _id: donation._id },
+      { $set: { credited_at: donation.credited_at } },
+    );
 
     this.logger.log(
       `Donation ${donation.reference}: ${input.amountKobo} kobo to purpose ${purpose.name} (merchant ${input.merchantId})`,
