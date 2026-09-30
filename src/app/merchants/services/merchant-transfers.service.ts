@@ -30,6 +30,7 @@ import {
   ResolveTransferRecipientDto,
 } from '../dtos/transfers.dto';
 import { MOCK_BANKS } from '../mock-banks';
+import { priceTransfer } from '../transfer-pricing';
 import { assertRole, CAN_MOVE_MONEY } from '../merchant-roles';
 import { MerchantsService } from './merchants.service';
 import { MerchantTransferLimitsService } from './merchant-transfer-limits.service';
@@ -125,7 +126,14 @@ export class MerchantTransfersService {
     }
     await this.limits.assertWithin(merchantId, dto.amount_kobo);
 
-    const feeKobo = this.withdrawalsService.payoutFee(dto.amount_kobo);
+    // BridgePay's pricing sheet: book-to-book inside BridgePay, or interbank
+    // by this week's tier.
+    const internal = dto.bank_code === this.bridgepayBankCode();
+    const feeBreakdown = priceTransfer(dto.amount_kobo, {
+      internal,
+      sentThisWeek: internal ? 0 : await this.limits.sentThisWeek(merchantId),
+    });
+    const feeKobo = feeBreakdown.total_kobo;
     const totalKobo = dto.amount_kobo + feeKobo;
     if (totalKobo > purpose.balance_kobo) {
       throw new CustomException(
@@ -152,6 +160,7 @@ export class MerchantTransfersService {
       total_debit_kobo: totalKobo,
       beneficiary,
       narration,
+      fee_breakdown: feeBreakdown,
       name_enquiry_reference: enquiryRef,
       expires_at: expiresAt,
     });
@@ -167,6 +176,7 @@ export class MerchantTransfersService {
       },
       amount_kobo: dto.amount_kobo,
       fee_kobo: feeKobo,
+      fee_breakdown: feeBreakdown,
       total_debit_kobo: totalKobo,
       beneficiary: {
         bank_name: beneficiary.bank_name,
@@ -280,6 +290,11 @@ export class MerchantTransfersService {
     };
   }
 
+  /** SafeHaven's bank code: an account there is a BridgePay account. */
+  private bridgepayBankCode(): string {
+    return this.configService.get<string>('SAFEHAVEN_BANK_CODE') ?? '';
+  }
+
   private async loadBanks(): Promise<TransferBank[]> {
     if (this.bankCache && Date.now() - this.bankCache.at < BANKS_CACHE_MS) {
       return this.bankCache.banks;
@@ -305,8 +320,7 @@ export class MerchantTransfersService {
       }
     }
 
-    const bridgepayCode =
-      this.configService.get<string>('SAFEHAVEN_BANK_CODE') ?? '';
+    const bridgepayCode = this.bridgepayBankCode();
     const seen = new Set<string>();
     const banks: TransferBank[] = [];
     for (const bank of raw) {

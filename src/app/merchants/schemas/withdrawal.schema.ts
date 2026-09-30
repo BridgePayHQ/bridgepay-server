@@ -1,6 +1,7 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument } from 'mongoose';
 import mongoosePaginate from 'mongoose-paginate-v2';
+import type { TransferFeeBreakdown } from '../transfer-pricing';
 
 export type WithdrawalDocument = HydratedDocument<Withdrawal>;
 export type WithdrawalQuoteDocument = HydratedDocument<WithdrawalQuote>;
@@ -118,6 +119,10 @@ export class Withdrawal {
   @Prop({ type: String, required: false, nullable: true, default: null })
   narration: string | null;
 
+  /** How fee_kobo was made up (transfer-pricing.ts); absent on older records. */
+  @Prop({ type: Object, required: false, default: null })
+  fee_breakdown?: TransferFeeBreakdown | null;
+
   /** The client's X-Idempotency-Key: the same key never pays out twice (BKD-03). */
   @Prop({ required: true, unique: true, index: true })
   idempotency_key: string;
@@ -176,6 +181,10 @@ export class WithdrawalQuote {
 
   @Prop({ type: String, required: false, nullable: true, default: null })
   narration: string | null;
+
+  /** How fee_kobo was made up (transfer-pricing.ts); absent on older records. */
+  @Prop({ type: Object, required: false, default: null })
+  fee_breakdown?: TransferFeeBreakdown | null;
 
   /** SafeHaven name-enquiry session confirming the beneficiary (MER-19). */
   @Prop({ type: String, required: false, nullable: true, default: null })

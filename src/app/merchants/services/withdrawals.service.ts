@@ -42,6 +42,7 @@ import { MerchantTransferLimitsService } from './merchant-transfer-limits.servic
 import { MerchantNotificationType } from '../schemas/merchant-notification.schema';
 import { assertRole, CAN_MOVE_MONEY } from '../merchant-roles';
 import { classifyProviderFailure } from '../provider-outcome';
+import type { TransferFeeBreakdown } from '../transfer-pricing';
 
 export const QUOTE_TTL_MS = 10 * 60 * 1_000;
 /** ₦100 — below this SafeHaven's fee would dominate the payout. */
@@ -310,6 +311,7 @@ export class WithdrawalsService {
       reference: `BPW-${ulid()}`,
       beneficiary: quote.beneficiary,
       narration: quote.narration ?? null,
+      fee_breakdown: quote.fee_breakdown ?? null,
       idempotency_key: idempotencyKey,
     });
 
@@ -742,6 +744,7 @@ export class WithdrawalsService {
     > & {
       _id: unknown;
       kind?: WithdrawalKind;
+      fee_breakdown?: TransferFeeBreakdown | null;
     },
     purpose?: Pick<Purpose, 'name' | 'icon' | 'color'> | null,
   ) {
@@ -761,6 +764,7 @@ export class WithdrawalsService {
       },
       amount_kobo: w.amount_kobo,
       fee_kobo: w.fee_kobo,
+      fee_breakdown: w.fee_breakdown ?? null,
       status: w.status.toLowerCase(),
       reference: w.reference,
       created_at: w.created_at.toISOString(),

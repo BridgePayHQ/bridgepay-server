@@ -34,6 +34,14 @@ export function startOfLagosDay(now: Date = new Date()): Date {
   return new Date(lagos.getTime() - LAGOS_OFFSET_MS);
 }
 
+/** Monday 00:00 in Lagos: the start of the week the pricing tiers count. */
+export function startOfLagosWeek(now: Date = new Date()): Date {
+  const day = startOfLagosDay(now);
+  const lagosWeekday = new Date(day.getTime() + LAGOS_OFFSET_MS).getUTCDay();
+  const daysSinceMonday = (lagosWeekday + 6) % 7;
+  return new Date(day.getTime() - daysSinceMonday * 24 * 60 * 60 * 1_000);
+}
+
 const naira = (kobo: number) => `₦${(kobo / 100).toLocaleString('en-NG')}`;
 
 /**
@@ -86,6 +94,19 @@ export class MerchantTransferLimitsService {
       used_today_kobo: used,
       daily_remaining_kobo: daily === null ? null : Math.max(0, daily - used),
     };
+  }
+
+  /**
+   * Transfers this organisation has sent since Monday (Lagos), for the
+   * pricing tier. Refunded ones are left out, as they are for the limits.
+   */
+  async sentThisWeek(merchantId: string, now: Date = new Date()) {
+    return this.withdrawalModel.countDocuments({
+      merchant_id: merchantId,
+      kind: WithdrawalKind.TRANSFER,
+      status: { $in: COUNTED_STATUSES },
+      created_at: { $gte: startOfLagosWeek(now) },
+    });
   }
 
   /**

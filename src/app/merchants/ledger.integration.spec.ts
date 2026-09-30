@@ -81,6 +81,8 @@ const STAFF_ID = new Types.ObjectId().toString();
 const ACCOUNT_NUMBER = '9978777577';
 /** Mocked business-tier payout fee: ₦25 → 2,500 kobo. */
 const PAYOUT_FEE_KOBO = 2_500;
+/** Interbank, Tier 1 on the pricing sheet: ₦10 bank fee + ₦0.75 VAT + ₦5. */
+const TRANSFER_FEE_KOBO = 1_575;
 
 describe('Merchant ledger (integration)', () => {
   let mongod: MongoMemoryServer;
@@ -1088,7 +1090,9 @@ describe('Merchant ledger (integration)', () => {
         kind: 'transfer',
         status: 'completed',
       });
-      expect(await balanceOf(general._id)).toBe(100_000 - 52_500);
+      expect(await balanceOf(general._id)).toBe(
+        100_000 - 50_000 - TRANSFER_FEE_KOBO,
+      );
     });
 
     it('answers 403, not 401, when the organisation may not transfer', async () => {
@@ -1127,7 +1131,7 @@ describe('Merchant ledger (integration)', () => {
       });
 
       const quote = await quoteFor(50_000, { narration: 'Invoice 204' });
-      expect(quote.total_debit_kobo).toBe(50_000 + PAYOUT_FEE_KOBO);
+      expect(quote.total_debit_kobo).toBe(50_000 + TRANSFER_FEE_KOBO);
       expect(quote.beneficiary).toEqual({
         bank_name: 'Zenith Bank',
         account_name: 'ADA OBI VENTURES',
@@ -1146,7 +1150,9 @@ describe('Merchant ledger (integration)', () => {
           account_last4: '0001',
         },
       });
-      expect(await balanceOf(general._id)).toBe(100_000 - 52_500);
+      expect(await balanceOf(general._id)).toBe(
+        100_000 - 50_000 - TRANSFER_FEE_KOBO,
+      );
       expect(transfers.transfer).toHaveBeenCalledWith(
         expect.objectContaining({
           amount: 500,
@@ -1226,8 +1232,45 @@ describe('Merchant ledger (integration)', () => {
       const again = await send(quote.quote_id, 'transfer-3');
 
       expect(again.id).toBe(first.id);
-      expect(await balanceOf(general._id)).toBe(100_000 - 52_500);
+      expect(await balanceOf(general._id)).toBe(
+        100_000 - 50_000 - TRANSFER_FEE_KOBO,
+      );
       expect(transfers.transfer).toHaveBeenCalledTimes(1);
+    });
+
+    it('prices from the sheet: interbank by tier, BridgePay to BridgePay free up to ₦1,000', async () => {
+      await fund(general._id, 1_000_000);
+
+      const interbank = await quoteFor(50_000);
+      expect(interbank.fee_kobo).toBe(TRANSFER_FEE_KOBO);
+      expect(interbank.fee_breakdown).toEqual({
+        tier: 'tier_1',
+        internal: false,
+        bank_fee_kobo: 1_000,
+        vat_kobo: 75,
+        bridgepay_fee_kobo: 500,
+        total_kobo: TRANSFER_FEE_KOBO,
+      });
+
+      const toBridgePay = {
+        bank_code: BRIDGEPAY_BANK_CODE,
+        account_number: '2000000009',
+      };
+      const small = await quoteFor(100_000, toBridgePay);
+      expect(small.fee_kobo).toBe(0);
+      expect(small.total_debit_kobo).toBe(100_000);
+
+      const large = await quoteFor(100_001, toBridgePay);
+      expect(large.fee_kobo).toBe(500);
+      expect(large.fee_breakdown).toMatchObject({
+        internal: true,
+        tier: null,
+        vat_kobo: 0,
+      });
+
+      // The breakdown travels with the transfer it priced.
+      const sent = await send(interbank.quote_id, 'priced-1');
+      expect(sent.fee_breakdown).toEqual(interbank.fee_breakdown);
     });
 
     it('refuses the organisation’s own BridgePay account and unknown banks', async () => {
