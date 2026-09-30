@@ -16,28 +16,35 @@ export enum MerchantStatus {
   DEACTIVATED = 'DEACTIVATED',
 }
 
+/**
+ * The two kinds of organisation. What it actually is ("Church", "Retail
+ * shop") is the organisation's own wording, kept in `type_detail`.
+ */
 export enum OrganisationType {
-  CHURCH = 'church',
-  MOSQUE = 'mosque',
-  NGO = 'ngo',
-  FOUNDATION = 'foundation',
-  SCHOOL = 'school',
-  OTHER = 'other',
+  BUSINESS = 'business',
+  NON_PROFIT = 'non_profit',
 }
 
 /** Display names — the single source both apps read (GET /organisation-types). */
 export const ORGANISATION_TYPE_LABELS: Record<OrganisationType, string> = {
-  [OrganisationType.CHURCH]: 'Church',
-  [OrganisationType.MOSQUE]: 'Mosque',
-  [OrganisationType.NGO]: 'NGO',
-  [OrganisationType.FOUNDATION]: 'Foundation',
-  [OrganisationType.SCHOOL]: 'School',
-  [OrganisationType.OTHER]: 'Other',
+  [OrganisationType.BUSINESS]: 'Profit / Business',
+  [OrganisationType.NON_PROFIT]: 'Non-profit / Religious organisation',
 };
+
+/** Examples shown in the "specify" field once a type is picked. */
+const ORGANISATION_TYPE_DETAIL_PLACEHOLDERS: Record<OrganisationType, string> =
+  {
+    [OrganisationType.BUSINESS]: 'e.g. Retail shop, Restaurant, Logistics',
+    [OrganisationType.NON_PROFIT]: 'e.g. Church, Mosque, NGO, Foundation',
+  };
+
+export const TYPE_DETAIL_MIN_LENGTH = 2;
+export const TYPE_DETAIL_MAX_LENGTH = 60;
 
 export interface OrganisationTypeOption {
   value: OrganisationType;
   label: string;
+  detail_placeholder: string;
 }
 
 /** In the order the registration picker shows them. */
@@ -45,7 +52,22 @@ export const ORGANISATION_TYPE_OPTIONS: OrganisationTypeOption[] =
   Object.values(OrganisationType).map((value) => ({
     value,
     label: ORGANISATION_TYPE_LABELS[value],
+    detail_placeholder: ORGANISATION_TYPE_DETAIL_PLACEHOLDERS[value],
   }));
+
+/**
+ * The six types used before 30 Sep 2026, mapped to the wording that becomes
+ * their `type_detail`. All of them were giving organisations, so they move to
+ * NON_PROFIT (see organisation-type.migration.ts).
+ */
+export const LEGACY_ORGANISATION_TYPE_DETAILS: Record<string, string> = {
+  church: 'Church',
+  mosque: 'Mosque',
+  ngo: 'NGO',
+  foundation: 'Foundation',
+  school: 'School',
+  other: 'Other',
+};
 
 export interface MerchantAddress {
   state: string;
@@ -81,6 +103,17 @@ export class Merchant {
 
   @Prop({ type: String, enum: Object.values(OrganisationType), required: true })
   type: OrganisationType;
+
+  /** What the organisation is, in its own words: "Church", "Retail shop". */
+  @Prop({
+    type: String,
+    required: false,
+    nullable: true,
+    default: null,
+    trim: true,
+    maxlength: TYPE_DETAIL_MAX_LENGTH,
+  })
+  type_detail: string | null;
 
   /** CAC RC/BN number — SafeHaven's `companyRegistrationNumber`. */
   @Prop({

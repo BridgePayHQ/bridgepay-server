@@ -122,9 +122,12 @@ export class AdminMerchantsService {
       (
         await this.merchantModel
           .find({ _id: { $in: topIds.map((id) => new Types.ObjectId(id)) } })
-          .select('name type')
+          .select('name type type_detail')
           .lean()
-      ).map((m) => [String(m._id), { name: m.name, type: m.type }]),
+      ).map((m) => [
+        String(m._id),
+        { name: m.name, type: m.type, type_detail: m.type_detail ?? null },
+      ]),
     );
 
     return {
@@ -142,6 +145,7 @@ export class AdminMerchantsService {
         id: r._id,
         name: names.get(r._id)?.name ?? 'Organisation',
         type: names.get(r._id)?.type ?? null,
+        type_detail: names.get(r._id)?.type_detail ?? null,
         donation_count: r.count,
         raised_kobo: r.net_kobo,
       })),

@@ -87,7 +87,7 @@ export class GivingService {
       page: query.page,
       limit: query.limit,
       sort: { name: 1 },
-      select: 'name type logo_url address',
+      select: 'name type type_detail logo_url address',
     });
     return {
       ...page,
@@ -388,7 +388,10 @@ export class GivingService {
   }
 
   private toOrganisationView(
-    m: Pick<Merchant, 'name' | 'type' | 'logo_url' | 'address'> & {
+    m: Pick<
+      Merchant,
+      'name' | 'type' | 'type_detail' | 'logo_url' | 'address'
+    > & {
       _id: unknown;
     },
   ) {
@@ -396,7 +399,8 @@ export class GivingService {
       id: String(m._id),
       name: m.name,
       type: m.type,
-      type_label: ORGANISATION_TYPE_LABELS[m.type] ?? m.type,
+      // Donors see the organisation's own wording ("Church"), not the category.
+      type_label: m.type_detail || ORGANISATION_TYPE_LABELS[m.type] || m.type,
       logo_url: m.logo_url,
       location: [m.address?.city, m.address?.state].filter(Boolean).join(', '),
     };

@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsEmail,
   IsEnum,
@@ -11,7 +11,11 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { IdentityType } from '../../auth/schemas/registration-session.schema';
-import { OrganisationType } from '../schemas/merchant.schema';
+import {
+  OrganisationType,
+  TYPE_DETAIL_MAX_LENGTH,
+  TYPE_DETAIL_MIN_LENGTH,
+} from '../schemas/merchant.schema';
 
 // ─── Step 1 ───────────────────────────────────────────────────────────────────
 
@@ -109,9 +113,28 @@ export class MerchantOrganisationDto {
   @MaxLength(120)
   name: string;
 
-  @ApiProperty({ enum: OrganisationType, example: OrganisationType.CHURCH })
-  @IsEnum(OrganisationType)
+  @ApiProperty({
+    enum: OrganisationType,
+    example: OrganisationType.NON_PROFIT,
+  })
+  @IsEnum(OrganisationType, {
+    message: 'Choose Profit / Business or Non-profit / Religious organisation',
+  })
   type: OrganisationType;
+
+  @ApiProperty({
+    description: 'What the organisation is, in its own words',
+    example: 'Church',
+  })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : value,
+  )
+  @IsString({ message: 'Tell us what your organisation is' })
+  @MinLength(TYPE_DETAIL_MIN_LENGTH, {
+    message: 'Tell us what your organisation is',
+  })
+  @MaxLength(TYPE_DETAIL_MAX_LENGTH)
+  type_detail: string;
 
   @ApiProperty({
     description:

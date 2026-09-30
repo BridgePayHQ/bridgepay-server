@@ -1,5 +1,10 @@
 import * as bcrypt from 'bcrypt';
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  NotFoundException,
+  OnModuleInit,
+} from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { AuthException } from '@common/exceptions/auth.exception';
@@ -7,6 +12,7 @@ import { ValidationException } from '@common/exceptions/validation.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { MerchantActivityService } from './merchant-activity.service';
 import { MerchantNotificationsService } from './merchant-notifications.service';
+import { migrateLegacyOrganisationTypes } from '../organisation-type.migration';
 import {
   Merchant,
   MerchantDocument,
@@ -36,7 +42,7 @@ export interface MerchantContext {
  * withdrawals services.
  */
 @Injectable()
-export class MerchantsService {
+export class MerchantsService implements OnModuleInit {
   private readonly logger = new Logger(MerchantsService.name);
   private readonly BCRYPT_ROUNDS = 10;
 
@@ -50,6 +56,15 @@ export class MerchantsService {
     private readonly activity: MerchantActivityService,
     private readonly notifications: MerchantNotificationsService,
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    const moved = await migrateLegacyOrganisationTypes(this.merchantModel);
+    if (moved > 0) {
+      this.logger.log(
+        `Moved ${moved} organisation(s) from the old type list to non_profit`,
+      );
+    }
+  }
 
   /** Resolves the JWT subject to its staff record and organisation. */
   async getContext(staffId: string): Promise<MerchantContext> {

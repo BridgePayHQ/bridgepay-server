@@ -523,6 +523,7 @@ export class MerchantRegistrationService {
         _id: merchantId,
         name: dto.organisation.name.trim(),
         type: dto.organisation.type,
+        type_detail: dto.organisation.type_detail,
         registration_number: registrationNumber,
         address: dto.organisation.address,
         email,

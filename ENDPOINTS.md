@@ -1073,13 +1073,14 @@ signs the owner in and sets the `refresh_token` cookie.
     "phone": "08106454127",
     "organisation": {
       "name": "Grace Chapel Lagos",
-      "type": "church",
+      "type": "non_profit",
+      "type_detail": "Church",
       "registration_number": "RC123456",
       "address": { "state": "Lagos", "lga": "Ikeja", "city": "Ikeja", "street": "9 Allen Avenue" }
     }
   }
   ```
-  `type`: `church | mosque | ngo | foundation | school | other`. `registration_number`: `RC`/`BN` + 5–8 digits.
+  `type`: `business | non_profit` (see `GET /organisation-types`). `type_detail`: what the organisation is in its own words, 2–60 characters, required. `registration_number`: `RC`/`BN` + 5–8 digits.
 - **Success Response**:
   ```json
   {
@@ -1352,16 +1353,16 @@ The kinds of organisation BridgePay accepts, with display labels. One source for
 - **Auth Required**: No
 - **Success Response**:
   ```json
-  { "data": [ { "value": "church", "label": "Church" }, { "value": "mosque", "label": "Mosque" }, { "value": "ngo", "label": "NGO" }, { "value": "foundation", "label": "Foundation" }, { "value": "school", "label": "School" }, { "value": "other", "label": "Other" } ] }
+  { "data": [ { "value": "business", "label": "Profit / Business", "detail_placeholder": "e.g. Retail shop, Restaurant, Logistics" }, { "value": "non_profit", "label": "Non-profit / Religious organisation", "detail_placeholder": "e.g. Church, Mosque, NGO, Foundation" } ] }
   ```
-  `value` is what `POST /merchant/register` accepts as `organisation.type`.
+  `value` is what `POST /merchant/register` accepts as `organisation.type`. `detail_placeholder` is the example text for the free-text `organisation.type_detail` field that goes with it. Organisations registered under the old six types (church, mosque, ngo, foundation, school, other) are moved to `non_profit` at server start, with the old label as their `type_detail`.
 
 ### Giving: Search Organisations
 
 - **URL**: `/giving/organisations?search=&page=&limit=`
 - **Method**: `GET`
 - **Auth Required**: Yes (user access token)
-- **Success Response**: paginated `{ docs: [ { "id", "name", "type": "church", "type_label": "Church", "logo_url", "location": "Ikeja, Lagos" } ], totalDocs, page, ... }` — only approved organisations with a collection account.
+- **Success Response**: paginated `{ docs: [ { "id", "name", "type": "non_profit", "type_label": "Church", "logo_url", "location": "Ikeja, Lagos" } ], totalDocs, page, ... }` — only approved organisations with a collection account.
 
 ### Giving: Organisation Detail
 

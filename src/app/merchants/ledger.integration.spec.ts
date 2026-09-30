@@ -22,6 +22,7 @@ import {
   OrganisationType,
   MerchantDocument,
 } from './schemas/merchant.schema';
+import { migrateLegacyOrganisationTypes } from './organisation-type.migration';
 import {
   Purpose,
   PurposeSchema,
@@ -181,7 +182,8 @@ describe('Merchant ledger (integration)', () => {
 
     merchant = await merchantModel.create({
       name: 'Grace Chapel Lagos',
-      type: OrganisationType.CHURCH,
+      type: OrganisationType.NON_PROFIT,
+      type_detail: 'Church',
       registration_number: 'RC123456',
       address: {
         state: 'Lagos',
@@ -817,12 +819,69 @@ describe('Merchant ledger (integration)', () => {
     });
   });
 
+  describe('legacy organisation types', () => {
+    const legacyOrganisation = (type: string, registrationNumber: string) => ({
+      name: `Legacy ${type}`,
+      type,
+      registration_number: registrationNumber,
+      address: { state: 'Lagos', lga: 'Ikeja', city: 'Ikeja', street: '1 Rd' },
+      email: `${type}@legacy.org`,
+      phone: { phone_country_code: '+234', phone_number: '8100000000' },
+      status: MerchantStatus.ACTIVE,
+      owner_id: STAFF_ID,
+      created_at: new Date(),
+      updated_at: new Date(),
+    });
+
+    it('moves the old six types to non_profit and keeps the old label as the detail', async () => {
+      // Straight through the driver: these values are no longer in the enum.
+      await merchantModel.collection.insertMany([
+        legacyOrganisation('mosque', 'RC900001'),
+        legacyOrganisation('other', 'RC900002'),
+      ]);
+
+      expect(await migrateLegacyOrganisationTypes(merchantModel)).toBe(2);
+
+      const mosque = await merchantModel.findOne({
+        registration_number: 'RC900001',
+      });
+      const other = await merchantModel.findOne({
+        registration_number: 'RC900002',
+      });
+      expect([mosque?.type, mosque?.type_detail]).toEqual([
+        OrganisationType.NON_PROFIT,
+        'Mosque',
+      ]);
+      expect([other?.type, other?.type_detail]).toEqual([
+        OrganisationType.NON_PROFIT,
+        'Other',
+      ]);
+      // A migrated record passes schema validation again, so it can be saved.
+      await expect(mosque!.save()).resolves.toBeDefined();
+    });
+
+    it('is idempotent and leaves current records alone', async () => {
+      await merchantModel.collection.insertOne(
+        legacyOrganisation('church', 'RC900003'),
+      );
+      await migrateLegacyOrganisationTypes(merchantModel);
+
+      expect(await migrateLegacyOrganisationTypes(merchantModel)).toBe(0);
+      const current = await merchantModel.findById(merchant._id);
+      expect([current?.type, current?.type_detail]).toEqual([
+        OrganisationType.NON_PROFIT,
+        'Church',
+      ]);
+    });
+  });
+
   describe('admin overview', () => {
     it('sums the month, counts organisations by status and ranks the top earners', async () => {
       const merchantId = merchant._id.toString();
       const other = await merchantModel.create({
         name: 'Al-Noor Mosque',
-        type: OrganisationType.MOSQUE,
+        type: OrganisationType.NON_PROFIT,
+        type_detail: 'Mosque',
         registration_number: 'BN765432',
         address: {
           state: 'Lagos',
