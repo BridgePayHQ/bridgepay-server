@@ -11,6 +11,7 @@ import { Purpose, PurposeDocument } from '../schemas/purpose.schema';
 import {
   Withdrawal,
   WithdrawalDocument,
+  WithdrawalKind,
   WithdrawalStatus,
 } from '../schemas/withdrawal.schema';
 import { MerchantNotificationType } from '../schemas/merchant-notification.schema';
@@ -219,8 +220,10 @@ export class MerchantLedgerRecoveryService {
         fee_kobo: w.fee_kobo,
         total_debit_kobo: w.total_debit_kobo,
         debited: w.debited_at !== null,
+        kind: w.kind ?? WithdrawalKind.SETTLEMENT,
         beneficiary: {
           bank_name: w.beneficiary.bank_name,
+          account_name: w.beneficiary.account_name,
           account_last4: w.beneficiary.account_number.slice(-4),
         },
         review_reason: w.review_reason,

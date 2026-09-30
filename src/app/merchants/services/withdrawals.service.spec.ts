@@ -10,6 +10,7 @@ import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
 import { SafeHavenAuditLogService } from '../../audit/safehaven-audit-log.service';
 import { FeeService } from '../../transfers/services/fee.service';
 import { WithdrawalsService } from './withdrawals.service';
+import { MerchantTransferLimitsService } from './merchant-transfer-limits.service';
 import { MerchantRole } from '../schemas/merchant-user.schema';
 import { MerchantNotificationsService } from './merchant-notifications.service';
 import { MerchantsService } from './merchants.service';
@@ -120,6 +121,10 @@ describe('WithdrawalsService', () => {
         { provide: SafeHavenService, useValue: safeHavenService },
         { provide: SafeHavenAuditLogService, useValue: audit },
         { provide: MerchantNotificationsService, useValue: notifications },
+        {
+          provide: MerchantTransferLimitsService,
+          useValue: { get: jest.fn(), assertWithin: jest.fn() },
+        },
       ],
     }).compile();
     service = moduleRef.get(WithdrawalsService);
@@ -220,6 +225,12 @@ describe('WithdrawalsService', () => {
         fee_kobo: 1500,
         status: WithdrawalStatus.COMPLETED,
         reference: 'BPW-EXISTING',
+        beneficiary: {
+          bank_name: 'GTBank',
+          bank_code: '000013',
+          account_number: '0123456789',
+          account_name: 'GRACE CHAPEL LAGOS',
+        },
         created_at: new Date(),
       };
       withdrawalModel.findOne.mockReturnValue({

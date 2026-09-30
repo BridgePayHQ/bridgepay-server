@@ -18,6 +18,16 @@ export enum WithdrawalStatus {
   NEEDS_REVIEW = 'NEEDS_REVIEW',
 }
 
+/**
+ * Where a payout goes. SETTLEMENT: the organisation's verified settlement
+ * account, open to every organisation. TRANSFER: any other account, open to
+ * business organisations only.
+ */
+export enum WithdrawalKind {
+  SETTLEMENT = 'settlement',
+  TRANSFER = 'transfer',
+}
+
 /** Snapshot of where the money went, so history survives settlement changes. */
 export interface WithdrawalBeneficiary {
   bank_name: string;
@@ -27,9 +37,10 @@ export interface WithdrawalBeneficiary {
 }
 
 /**
- * A payout from one purpose to the organisation's verified settlement
- * account (NFR-27). The purpose is debited `total_debit_kobo` when the
- * withdrawal is created and refunded if the transfer fails.
+ * A payout from one purpose: to the organisation's verified settlement
+ * account (NFR-27) or, for a business, a transfer to another account. The
+ * purpose is debited `total_debit_kobo` when the record is created and
+ * refunded if the bank transfer fails.
  */
 @Schema({
   timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' },
@@ -94,6 +105,19 @@ export class Withdrawal {
   @Prop({ type: Object, required: true })
   beneficiary: WithdrawalBeneficiary;
 
+  /** Records written before this field existed are settlement withdrawals. */
+  @Prop({
+    type: String,
+    enum: Object.values(WithdrawalKind),
+    default: WithdrawalKind.SETTLEMENT,
+    index: true,
+  })
+  kind: WithdrawalKind;
+
+  /** The sender's note on a transfer; null on settlement withdrawals. */
+  @Prop({ type: String, required: false, nullable: true, default: null })
+  narration: string | null;
+
   /** The client's X-Idempotency-Key: the same key never pays out twice (BKD-03). */
   @Prop({ required: true, unique: true, index: true })
   idempotency_key: string;
@@ -141,6 +165,17 @@ export class WithdrawalQuote {
 
   @Prop({ type: Object, required: true })
   beneficiary: WithdrawalBeneficiary;
+
+  /** A quote can only be confirmed through the endpoint of its own kind. */
+  @Prop({
+    type: String,
+    enum: Object.values(WithdrawalKind),
+    default: WithdrawalKind.SETTLEMENT,
+  })
+  kind: WithdrawalKind;
+
+  @Prop({ type: String, required: false, nullable: true, default: null })
+  narration: string | null;
 
   /** SafeHaven name-enquiry session confirming the beneficiary (MER-19). */
   @Prop({ type: String, required: false, nullable: true, default: null })

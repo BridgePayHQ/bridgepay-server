@@ -20,6 +20,7 @@ import {
   Merchant,
   MerchantDocument,
   MerchantStatus,
+  OrganisationType,
 } from '../schemas/merchant.schema';
 import {
   Purpose,
@@ -30,6 +31,7 @@ import {
   Withdrawal,
   WithdrawalBeneficiary,
   WithdrawalDocument,
+  WithdrawalKind,
   WithdrawalQuote,
   WithdrawalQuoteDocument,
   WithdrawalStatus,
@@ -37,19 +39,22 @@ import {
 import { CreateWithdrawalDto, QuoteWithdrawalDto } from '../dtos/ledger.dto';
 import { MerchantsService } from './merchants.service';
 import { MerchantNotificationsService } from './merchant-notifications.service';
+import { MerchantTransferLimitsService } from './merchant-transfer-limits.service';
 import { MerchantNotificationType } from '../schemas/merchant-notification.schema';
 import { assertRole, CAN_MOVE_MONEY } from '../merchant-roles';
 
-const QUOTE_TTL_MS = 10 * 60 * 1_000;
+export const QUOTE_TTL_MS = 10 * 60 * 1_000;
 /** ₦100 — below this SafeHaven's fee would dominate the payout. */
-const MIN_WITHDRAWAL_KOBO = 10_000;
+export const MIN_WITHDRAWAL_KOBO = 10_000;
 const RECENT_LIMIT = 10;
 
 /**
- * Payouts from a purpose to the organisation's verified settlement account
- * (MER-17..23, NFR-27). Two steps: a quote (pricing + name enquiry) that the
- * staff member reviews, then creation confirmed with their passcode, which
- * debits the purpose and sends the SafeHaven transfer.
+ * Payouts from a purpose. A withdrawal goes to the organisation's verified
+ * settlement account (MER-17..23, NFR-27). A transfer, for business
+ * organisations only, goes to any other account (see MerchantTransfersService
+ * for its quote). Both are two steps: a quote (pricing + name enquiry) that
+ * the staff member reviews, then creation confirmed with their passcode,
+ * which debits the purpose and sends the SafeHaven transfer.
  */
 @Injectable()
 export class WithdrawalsService {
@@ -70,6 +75,7 @@ export class WithdrawalsService {
     private readonly safeHavenService: SafeHavenService,
     private readonly safeHavenAuditLog: SafeHavenAuditLogService,
     private readonly notifications: MerchantNotificationsService,
+    private readonly transferLimits: MerchantTransferLimitsService,
   ) {}
 
   // ─── Reads ────────────────────────────────────────────────────────────────
@@ -77,7 +83,7 @@ export class WithdrawalsService {
   async getOverview(staffId: string) {
     const { merchant } = await this.merchantsService.getContext(staffId);
     const merchantId = merchant._id.toString();
-    const [purposes, recent] = await Promise.all([
+    const [purposes, recent, transfers] = await Promise.all([
       this.purposeModel
         .find({ merchant_id: merchantId, status: PurposeStatus.ACTIVE })
         .sort({ is_default: -1, created_at: 1 })
@@ -87,13 +93,16 @@ export class WithdrawalsService {
         .sort({ created_at: -1 })
         .limit(RECENT_LIMIT)
         .lean(),
+      this.transferView(merchant),
     ]);
     const names = new Map(purposes.map((p) => [String(p._id), p]));
+    const blocker = this.blockerFor(merchant, WithdrawalKind.SETTLEMENT);
 
     return {
       settlement_account: this.toSettlementView(merchant),
-      can_withdraw: this.withdrawalBlocker(merchant) === null,
-      blocked_reason: this.withdrawalBlocker(merchant),
+      can_withdraw: blocker === null,
+      blocked_reason: blocker,
+      transfers,
       purposes: purposes.map((p) => ({
         id: String(p._id),
         name: p.name,
@@ -113,7 +122,7 @@ export class WithdrawalsService {
     assertRole(staff, CAN_MOVE_MONEY, 'request a withdrawal');
     const merchantId = merchant._id.toString();
 
-    const blocker = this.withdrawalBlocker(merchant);
+    const blocker = this.blockerFor(merchant, WithdrawalKind.SETTLEMENT);
     if (blocker)
       throw new AuthException(blocker, ErrorCodes.INSUFFICIENT_PERMISSIONS);
     const settlement = merchant.settlement_account!;
@@ -200,14 +209,24 @@ export class WithdrawalsService {
    * Confirms a quote with the staff member's passcode, debits the purpose
    * and sends the transfer. The same idempotency key always returns the
    * withdrawal it first created (BKD-03).
+   *
+   * `kind` is the endpoint's, not the client's: a quote priced for the
+   * settlement account can only be confirmed as a withdrawal, and a transfer
+   * quote only as a transfer.
    */
   async create(
     staffId: string,
     dto: CreateWithdrawalDto,
     idempotencyKey: string,
+    kind: WithdrawalKind = WithdrawalKind.SETTLEMENT,
   ) {
+    const isTransfer = kind === WithdrawalKind.TRANSFER;
     const { merchant, staff } = await this.merchantsService.getContext(staffId);
-    assertRole(staff, CAN_MOVE_MONEY, 'withdraw');
+    assertRole(
+      staff,
+      CAN_MOVE_MONEY,
+      isTransfer ? 'send a transfer' : 'withdraw',
+    );
     const merchantId = merchant._id.toString();
 
     // Scoped to this organisation: a key is only "the same request" when it
@@ -222,9 +241,14 @@ export class WithdrawalsService {
       return this.toListItem(existing, purpose ?? undefined);
     }
 
-    const blocker = this.withdrawalBlocker(merchant);
-    if (blocker)
-      throw new AuthException(blocker, ErrorCodes.INSUFFICIENT_PERMISSIONS);
+    const blocker = this.blockerFor(merchant, kind);
+    if (blocker) {
+      // A transfer answers 403: the session is fine, the organisation may not
+      // transfer. Withdrawals keep the 401 their clients already handle.
+      throw isTransfer
+        ? new CustomException(blocker, 403, ErrorCodes.INSUFFICIENT_PERMISSIONS)
+        : new AuthException(blocker, ErrorCodes.INSUFFICIENT_PERMISSIONS);
+    }
     if (!merchant.account_number) {
       throw new AuthException(
         'Your organisation’s collection account isn’t ready yet. Please contact support.',
@@ -241,7 +265,9 @@ export class WithdrawalsService {
       _id: dto.quote_id,
       merchant_id: merchantId,
     });
-    if (!quote) throw new NotFoundException('Quote not found');
+    // Records written before `kind` existed are settlement withdrawals.
+    if (!quote || (quote.kind ?? WithdrawalKind.SETTLEMENT) !== kind)
+      throw new NotFoundException('Quote not found');
     if (quote.used) {
       throw new CustomException(
         'This quote has already been used.',
@@ -251,7 +277,7 @@ export class WithdrawalsService {
     }
     if (quote.expires_at < new Date()) {
       throw new CustomException(
-        'This quote has expired. Start the withdrawal again.',
+        `This quote has expired. Start the ${isTransfer ? 'transfer' : 'withdrawal'} again.`,
         400,
         ErrorCodes.TRANSFER_EXPIRED,
       );
@@ -264,6 +290,11 @@ export class WithdrawalsService {
     });
     if (!purpose) throw new NotFoundException('Purpose not found');
 
+    // The day's total may have moved since the quote was priced.
+    if (isTransfer) {
+      await this.transferLimits.assertWithin(merchantId, quote.amount_kobo);
+    }
+
     // Record first, debit second: money never leaves a purpose without a
     // document that says where it went. A crash between the two leaves a
     // PENDING_DEBIT record the recovery job puts under review.
@@ -275,8 +306,10 @@ export class WithdrawalsService {
       fee_kobo: quote.fee_kobo,
       total_debit_kobo: quote.total_debit_kobo,
       status: WithdrawalStatus.PENDING_DEBIT,
+      kind,
       reference: `BPW-${ulid()}`,
       beneficiary: quote.beneficiary,
+      narration: quote.narration ?? null,
       idempotency_key: idempotencyKey,
     });
 
@@ -290,7 +323,7 @@ export class WithdrawalsService {
       withdrawal.failure_reason = 'Insufficient balance at confirmation';
       await withdrawal.save();
       throw new CustomException(
-        `${purpose.name} no longer has enough to cover this payout.`,
+        `${purpose.name} no longer has enough to cover this ${isTransfer ? 'transfer' : 'payout'}.`,
         400,
         ErrorCodes.INSUFFICIENT_FUNDS,
       );
@@ -415,11 +448,12 @@ export class WithdrawalsService {
     this.logger.error(
       `Withdrawal ${withdrawal.reference} needs review: ${reason}`,
     );
+    const noun = this.noun(withdrawal);
     this.notifications.notify({
       merchantId: withdrawal.merchant_id,
       type: MerchantNotificationType.WITHDRAWAL,
-      title: 'Withdrawal being looked at',
-      message: `We haven’t had a final answer from the bank on your ₦${(withdrawal.amount_kobo / 100).toLocaleString('en-NG')} withdrawal. BridgePay is checking it; the money stays reserved until it’s resolved.`,
+      title: `${noun} being looked at`,
+      message: `We haven’t had a final answer from the bank on your ₦${(withdrawal.amount_kobo / 100).toLocaleString('en-NG')} ${noun.toLowerCase()}. BridgePay is checking it; the money stays reserved until it’s resolved.`,
       referenceType: 'withdrawal',
       referenceId: withdrawal._id.toString(),
     });
@@ -450,7 +484,7 @@ export class WithdrawalsService {
       beneficiaryAccountNumber: withdrawal.beneficiary.account_number,
       beneficiaryAccountName: withdrawal.beneficiary.account_name,
       amount: withdrawal.amount_kobo / 100,
-      narration: `BridgePay payout: ${purpose.name}`.slice(0, 100),
+      narration: this.providerNarration(withdrawal, merchant, purpose),
       paymentReference: withdrawal.reference,
       saveBeneficiary: false,
     };
@@ -561,25 +595,71 @@ export class WithdrawalsService {
     completed: boolean,
   ): void {
     const amount = `₦${(withdrawal.amount_kobo / 100).toLocaleString('en-NG')}`;
+    const noun = this.noun(withdrawal);
+    const { beneficiary } = withdrawal;
+    const destination = `${beneficiary.bank_name} ••••${beneficiary.account_number.slice(-4)}`;
     this.notifications.notify({
       merchantId: withdrawal.merchant_id,
       type: MerchantNotificationType.WITHDRAWAL,
-      title: completed ? 'Withdrawal completed' : 'Withdrawal failed',
+      title: completed ? `${noun} completed` : `${noun} failed`,
       message: completed
-        ? `${amount} was sent to ${withdrawal.beneficiary.bank_name} ••••${withdrawal.beneficiary.account_number.slice(-4)}.`
+        ? `${amount} was sent to ${
+            withdrawal.kind === WithdrawalKind.TRANSFER
+              ? `${beneficiary.account_name}, ${destination}`
+              : destination
+          }.`
         : `${amount} could not be sent and has been returned to the purpose.`,
       referenceType: 'withdrawal',
       referenceId: withdrawal._id.toString(),
     });
   }
 
-  /** Why this organisation can't withdraw right now, or null when it can. */
-  private withdrawalBlocker(merchant: MerchantDocument): string | null {
+  /** "Transfer" or "Withdrawal", for the words staff read. */
+  private noun(withdrawal: Pick<Withdrawal, 'kind'>): string {
+    return withdrawal.kind === WithdrawalKind.TRANSFER
+      ? 'Transfer'
+      : 'Withdrawal';
+  }
+
+  /**
+   * What the recipient's bank statement shows. A transfer always leads with
+   * the organisation's name, so a typed note can never begin with one of the
+   * reference prefixes our own webhook treats as internal.
+   */
+  private providerNarration(
+    withdrawal: Pick<Withdrawal, 'kind' | 'narration'>,
+    merchant: Pick<Merchant, 'name'>,
+    purpose: Pick<Purpose, 'name'>,
+  ): string {
+    if (withdrawal.kind !== WithdrawalKind.TRANSFER) {
+      return `BridgePay payout: ${purpose.name}`.slice(0, 100);
+    }
+    return (
+      withdrawal.narration
+        ? `${merchant.name}: ${withdrawal.narration}`
+        : `Transfer from ${merchant.name}`
+    ).slice(0, 100);
+  }
+
+  /**
+   * Why this organisation can't withdraw (or, for `TRANSFER`, send to another
+   * account) right now; null when it can.
+   */
+  blockerFor(merchant: MerchantDocument, kind: WithdrawalKind): string | null {
+    const isTransfer = kind === WithdrawalKind.TRANSFER;
+    if (isTransfer && merchant.type !== OrganisationType.BUSINESS) {
+      return 'Transfers to other accounts are available to business organisations only.';
+    }
     if (merchant.status === MerchantStatus.PENDING_APPROVAL) {
-      return 'Withdrawals unlock once BridgePay has approved your organisation.';
+      return `${isTransfer ? 'Transfers' : 'Withdrawals'} unlock once BridgePay has approved your organisation.`;
     }
     if (merchant.status !== MerchantStatus.ACTIVE) {
       return 'This organisation’s account is not active. Please contact support.';
+    }
+    if (isTransfer) {
+      return merchant.account_number
+        ? null
+        : 'Your organisation’s BridgePay account isn’t ready yet. Please contact support.';
     }
     if (!merchant.settlement_account?.verified) {
       return 'A verified settlement account is needed before you can withdraw. Contact BridgePay operations.';
@@ -587,8 +667,30 @@ export class WithdrawalsService {
     return null;
   }
 
+  /** What the Withdraw tab needs to offer (or explain the absence of) transfers. */
+  private async transferView(merchant: MerchantDocument) {
+    if (merchant.type !== OrganisationType.BUSINESS) {
+      return {
+        available: false,
+        can_transfer: false,
+        blocked_reason: null,
+        limits: null,
+      };
+    }
+    const blocker = this.blockerFor(merchant, WithdrawalKind.TRANSFER);
+    return {
+      available: true,
+      can_transfer: blocker === null,
+      blocked_reason: blocker,
+      // A missing tier must not take the whole Withdraw tab down with it.
+      limits: await this.transferLimits
+        .get(merchant._id.toString())
+        .catch(() => null),
+    };
+  }
+
   /** Same schedule as business-tier bank transfers in the consumer app. */
-  private payoutFee(amountKobo: number): number {
+  payoutFee(amountKobo: number): number {
     const fee = this.feeService.calculate(
       TierLevel.BUSINESS_1,
       TransactionType.BANK_TRANSFER,
@@ -627,13 +729,21 @@ export class WithdrawalsService {
       | 'status'
       | 'reference'
       | 'created_at'
+      | 'beneficiary'
     > & {
       _id: unknown;
+      kind?: WithdrawalKind;
     },
     purpose?: Pick<Purpose, 'name' | 'icon' | 'color'> | null,
   ) {
     return {
       id: String(w._id),
+      kind: w.kind ?? WithdrawalKind.SETTLEMENT,
+      beneficiary: {
+        bank_name: w.beneficiary.bank_name,
+        account_name: w.beneficiary.account_name,
+        account_last4: w.beneficiary.account_number.slice(-4),
+      },
       purpose: {
         id: w.purpose_id,
         name: purpose?.name ?? 'Purpose',

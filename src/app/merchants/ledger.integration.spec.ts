@@ -13,6 +13,9 @@ import { Model, Types } from 'mongoose';
 import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
 import { ProviderException } from '@common/exceptions/provider.exception';
 import { BaseException } from '@common/exceptions/base.exception';
+import { CustomException } from '@common/exceptions/custom.exception';
+import { ValidationException } from '@common/exceptions/validation.exception';
+import { TierService } from '../master/kyc/services/tier.service';
 import { SafeHavenAuditLogService } from '../audit/safehaven-audit-log.service';
 import { FeeService } from '../transfers/services/fee.service';
 import {
@@ -37,6 +40,7 @@ import {
 import {
   Withdrawal,
   WithdrawalDocument,
+  WithdrawalKind,
   WithdrawalQuote,
   WithdrawalQuoteSchema,
   WithdrawalSchema,
@@ -58,6 +62,8 @@ import { MerchantNotificationsService } from './services/merchant-notifications.
 import { MerchantsService } from './services/merchants.service';
 import { AdminMerchantsService } from './services/admin-merchants.service';
 import { MerchantLedgerRecoveryService } from './services/merchant-ledger-recovery.service';
+import { MerchantTransfersService } from './services/merchant-transfers.service';
+import { MerchantTransferLimitsService } from './services/merchant-transfer-limits.service';
 
 jest.setTimeout(120_000);
 
@@ -71,6 +77,7 @@ describe('Merchant ledger (integration)', () => {
   let moduleRef: TestingModule;
   let donations: DonationsService;
   let withdrawals: WithdrawalsService;
+  let merchantTransfers: MerchantTransfersService;
   let activity: MerchantActivityService;
   let admin: AdminMerchantsService;
   let recovery: MerchantLedgerRecoveryService;
@@ -88,8 +95,13 @@ describe('Merchant ledger (integration)', () => {
     nameEnquiry: jest.fn(),
     transfer: jest.fn(),
     getStatus: jest.fn(),
+    getBanks: jest.fn(),
   };
+  /** Business Level 1 caps, in kobo; tests shrink them to reach the edges. */
+  const tierLimits = { single_limit: 50_000_000, daily_limit: 50_000_000 };
+  const BRIDGEPAY_BANK_CODE = '999240';
   const config: Record<string, string> = {
+    SAFEHAVEN_BANK_CODE: BRIDGEPAY_BANK_CODE,
     SAFEHAVEN_MOCK_ENABLED: 'false',
     MERCHANT_DONATION_FEE_BPS: '150',
     MERCHANT_DONATION_FEE_CAP_KOBO: '200000',
@@ -120,6 +132,12 @@ describe('Merchant ledger (integration)', () => {
         MerchantNotificationsService,
         AdminMerchantsService,
         MerchantLedgerRecoveryService,
+        MerchantTransfersService,
+        MerchantTransferLimitsService,
+        {
+          provide: TierService,
+          useValue: { getTier: () => ({ limits: tierLimits }) },
+        },
         { provide: ConfigService, useValue: { get: (k: string) => config[k] } },
         {
           provide: MerchantsService,
@@ -144,6 +162,7 @@ describe('Merchant ledger (integration)', () => {
 
     donations = moduleRef.get(DonationsService);
     withdrawals = moduleRef.get(WithdrawalsService);
+    merchantTransfers = moduleRef.get(MerchantTransfersService);
     activity = moduleRef.get(MerchantActivityService);
     admin = moduleRef.get(AdminMerchantsService);
     recovery = moduleRef.get(MerchantLedgerRecoveryService);
@@ -168,6 +187,15 @@ describe('Merchant ledger (integration)', () => {
     transfers.transfer.mockResolvedValue({
       status: 'Completed',
       reference: 'SH-1',
+    });
+    transfers.getBanks.mockResolvedValue([
+      { bankCode: '000015', name: 'Zenith Bank' },
+      { bankCode: '000013', name: 'GTBank' },
+      { bankCode: BRIDGEPAY_BANK_CODE, name: 'SAFE HAVEN SANDBOX BANK' },
+    ]);
+    Object.assign(tierLimits, {
+      single_limit: 50_000_000,
+      daily_limit: 50_000_000,
     });
     await Promise.all([
       merchantModel.deleteMany({}),
@@ -525,6 +553,323 @@ describe('Merchant ledger (integration)', () => {
         .findOne({ reference: pending.reference })
         .lean();
       expect(w!.status).toBe(WithdrawalStatus.FAILED);
+    });
+  });
+
+  // ─── Transfers to other accounts ──────────────────────────────────────────
+
+  describe('business transfers', () => {
+    const RECIPIENT = { bank_code: '000015', account_number: '2000000001' };
+
+    const becomeBusiness = () =>
+      merchantModel.updateOne(
+        { _id: merchant._id },
+        { $set: { type: OrganisationType.BUSINESS, type_detail: 'Retail' } },
+      );
+    const fund = async (purposeId: Types.ObjectId, kobo: number) =>
+      purposeModel.updateOne(
+        { _id: purposeId },
+        { $set: { balance_kobo: kobo } },
+      );
+    const quoteFor = (
+      amountKobo: number,
+      extra: Record<string, unknown> = {},
+    ) =>
+      merchantTransfers.quote(STAFF_ID, {
+        purpose_id: general._id.toString(),
+        amount_kobo: amountKobo,
+        ...RECIPIENT,
+        ...extra,
+      });
+    const send = (quoteId: string, key: string) =>
+      merchantTransfers.create(
+        STAFF_ID,
+        { quote_id: quoteId, pin: '1234' },
+        key,
+      );
+
+    beforeEach(() => {
+      transfers.nameEnquiry.mockResolvedValue({
+        sessionId: 'sess-recipient',
+        accountName: 'ADA OBI VENTURES',
+      });
+    });
+
+    it('is refused for a non-profit at every step and offered as unavailable', async () => {
+      await fund(general._id, 100_000);
+
+      await expect(merchantTransfers.getBanks(STAFF_ID)).rejects.toBeInstanceOf(
+        CustomException,
+      );
+      await expect(
+        merchantTransfers.resolve(STAFF_ID, RECIPIENT),
+      ).rejects.toBeInstanceOf(CustomException);
+      await expect(quoteFor(50_000)).rejects.toThrow(
+        /business organisations only/,
+      );
+
+      const overview = await withdrawals.getOverview(STAFF_ID);
+      expect(overview.transfers).toEqual({
+        available: false,
+        can_transfer: false,
+        blocked_reason: null,
+        limits: null,
+      });
+      expect(transfers.nameEnquiry).not.toHaveBeenCalled();
+      expect(await balanceOf(general._id)).toBe(100_000);
+    });
+
+    it('lists BridgePay first, then the banks by name', async () => {
+      await becomeBusiness();
+
+      const banks = await merchantTransfers.getBanks(STAFF_ID);
+
+      expect(banks).toEqual([
+        {
+          code: BRIDGEPAY_BANK_CODE,
+          name: 'BridgePay (Safe Haven MFB)',
+          is_bridgepay: true,
+        },
+        { code: '000013', name: 'GTBank', is_bridgepay: false },
+        { code: '000015', name: 'Zenith Bank', is_bridgepay: false },
+      ]);
+    });
+
+    it('sends to the confirmed recipient, debiting amount plus fee from the purpose', async () => {
+      await becomeBusiness();
+      await fund(general._id, 100_000);
+
+      const recipient = await merchantTransfers.resolve(STAFF_ID, RECIPIENT);
+      expect(recipient).toEqual({
+        ...RECIPIENT,
+        bank_name: 'Zenith Bank',
+        account_name: 'ADA OBI VENTURES',
+      });
+
+      const quote = await quoteFor(50_000, { narration: 'Invoice 204' });
+      expect(quote.total_debit_kobo).toBe(50_000 + PAYOUT_FEE_KOBO);
+      expect(quote.beneficiary).toEqual({
+        bank_name: 'Zenith Bank',
+        account_name: 'ADA OBI VENTURES',
+        account_last4: '0001',
+        verified: true,
+      });
+
+      const result = await send(quote.quote_id, 'transfer-1');
+      await settle();
+
+      expect(result).toMatchObject({
+        status: 'completed',
+        kind: 'transfer',
+        beneficiary: {
+          account_name: 'ADA OBI VENTURES',
+          account_last4: '0001',
+        },
+      });
+      expect(await balanceOf(general._id)).toBe(100_000 - 52_500);
+      expect(transfers.transfer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          amount: 500,
+          debitAccountNumber: ACCOUNT_NUMBER,
+          beneficiaryBankCode: '000015',
+          beneficiaryAccountNumber: '2000000001',
+          beneficiaryAccountName: 'ADA OBI VENTURES',
+          nameEnquiryReference: 'sess-recipient',
+          narration: 'Grace Chapel Lagos: Invoice 204',
+          paymentReference: result.reference,
+        }),
+      );
+      const [stored] = await withdrawalModel.find({}).lean();
+      expect(stored).toMatchObject({
+        kind: WithdrawalKind.TRANSFER,
+        narration: 'Invoice 204',
+        beneficiary: { bank_code: '000015', account_number: '2000000001' },
+      });
+      expect(
+        await notificationModel.countDocuments({ title: 'Transfer completed' }),
+      ).toBe(1);
+    });
+
+    it('uses the bank’s name for the recipient, never one sent by the client', async () => {
+      await becomeBusiness();
+      await fund(general._id, 100_000);
+
+      const quote = await quoteFor(50_000, { account_name: 'SOMEONE ELSE' });
+
+      expect(quote.beneficiary.account_name).toBe('ADA OBI VENTURES');
+    });
+
+    it('refunds the purpose when the bank rejects the transfer', async () => {
+      await becomeBusiness();
+      await fund(general._id, 100_000);
+      const quote = await quoteFor(50_000);
+      transfers.transfer.mockRejectedValueOnce(new Error('ECONNRESET'));
+
+      await expect(send(quote.quote_id, 'transfer-2')).rejects.toBeInstanceOf(
+        ProviderException,
+      );
+
+      expect(await balanceOf(general._id)).toBe(100_000);
+      const [w] = await withdrawalModel.find({}).lean();
+      expect([w.kind, w.status]).toEqual(['transfer', WithdrawalStatus.FAILED]);
+    });
+
+    it('a transfer quote cannot be confirmed as a withdrawal, nor the reverse', async () => {
+      await becomeBusiness();
+      await fund(general._id, 200_000);
+      const transferQuote = await quoteFor(50_000);
+      const withdrawalQuote = await withdrawals.quote(STAFF_ID, {
+        purpose_id: general._id.toString(),
+        amount_kobo: 50_000,
+      });
+
+      await expect(
+        withdrawals.create(
+          STAFF_ID,
+          { quote_id: transferQuote.quote_id, pin: '1234' },
+          'cross-1',
+        ),
+      ).rejects.toThrow('Quote not found');
+      await expect(send(withdrawalQuote.quote_id, 'cross-2')).rejects.toThrow(
+        'Quote not found',
+      );
+
+      expect(await withdrawalModel.countDocuments({})).toBe(0);
+      expect(await balanceOf(general._id)).toBe(200_000);
+      expect(transfers.transfer).not.toHaveBeenCalled();
+    });
+
+    it('returns the same transfer for a repeated idempotency key', async () => {
+      await becomeBusiness();
+      await fund(general._id, 100_000);
+      const quote = await quoteFor(50_000);
+
+      const first = await send(quote.quote_id, 'transfer-3');
+      const again = await send(quote.quote_id, 'transfer-3');
+
+      expect(again.id).toBe(first.id);
+      expect(await balanceOf(general._id)).toBe(100_000 - 52_500);
+      expect(transfers.transfer).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses the organisation’s own BridgePay account and unknown banks', async () => {
+      await becomeBusiness();
+      await fund(general._id, 100_000);
+
+      await expect(
+        merchantTransfers.resolve(STAFF_ID, {
+          bank_code: BRIDGEPAY_BANK_CODE,
+          account_number: ACCOUNT_NUMBER,
+        }),
+      ).rejects.toThrow(/own BridgePay account/);
+      await expect(
+        merchantTransfers.resolve(STAFF_ID, {
+          bank_code: '777777',
+          account_number: '2000000001',
+        }),
+      ).rejects.toBeInstanceOf(ValidationException);
+      expect(transfers.nameEnquiry).not.toHaveBeenCalled();
+    });
+
+    it('refuses an account the bank cannot confirm', async () => {
+      await becomeBusiness();
+      await fund(general._id, 100_000);
+      transfers.nameEnquiry.mockRejectedValue(new Error('Account not found'));
+
+      await expect(
+        merchantTransfers.resolve(STAFF_ID, RECIPIENT),
+      ).rejects.toThrow(/couldn’t confirm that account/);
+      await expect(quoteFor(50_000)).rejects.toBeInstanceOf(
+        ValidationException,
+      );
+    });
+
+    it('caps a single transfer and the day’s total, and frees the day when one fails', async () => {
+      await becomeBusiness();
+      await fund(general._id, 1_000_000);
+      Object.assign(tierLimits, {
+        single_limit: 100_000,
+        daily_limit: 150_000,
+      });
+
+      await expect(quoteFor(120_000)).rejects.toThrow(
+        /most you can send in one transfer is ₦1,000/,
+      );
+
+      const first = await quoteFor(100_000);
+      await send(first.quote_id, 'limit-1');
+      await expect(quoteFor(60_000)).rejects.toThrow(
+        /today’s transfer limit of ₦1,500\. You can still send ₦500 today/,
+      );
+
+      // Priced while there was room, confirmed after the room was used up.
+      const second = await quoteFor(50_000);
+      const third = await quoteFor(50_000);
+      await send(second.quote_id, 'limit-2');
+      await expect(send(third.quote_id, 'limit-3')).rejects.toThrow(
+        /reached today’s transfer limit/,
+      );
+      expect(await withdrawalModel.countDocuments({})).toBe(2);
+
+      // A failed (refunded) transfer gives its amount back to the day.
+      await withdrawalModel.updateOne(
+        { idempotency_key: 'limit-2' },
+        { $set: { status: WithdrawalStatus.FAILED } },
+      );
+      const overview = await withdrawals.getOverview(STAFF_ID);
+      expect(overview.transfers).toEqual({
+        available: true,
+        can_transfer: true,
+        blocked_reason: null,
+        limits: {
+          single_limit_kobo: 100_000,
+          daily_limit_kobo: 150_000,
+          used_today_kobo: 100_000,
+          daily_remaining_kobo: 50_000,
+        },
+      });
+    });
+
+    it('does not count settlement withdrawals against the transfer limit', async () => {
+      await becomeBusiness();
+      await fund(general._id, 1_000_000);
+      Object.assign(tierLimits, {
+        single_limit: 100_000,
+        daily_limit: 100_000,
+      });
+
+      const payout = await withdrawals.quote(STAFF_ID, {
+        purpose_id: general._id.toString(),
+        amount_kobo: 300_000,
+      });
+      await withdrawals.create(
+        STAFF_ID,
+        { quote_id: payout.quote_id, pin: '1234' },
+        'payout-1',
+      );
+
+      const quote = await quoteFor(100_000);
+      await expect(send(quote.quote_id, 'limit-4')).resolves.toMatchObject({
+        kind: 'transfer',
+      });
+    });
+
+    it('stays locked for a business that is not yet approved', async () => {
+      await becomeBusiness();
+      await merchantModel.updateOne(
+        { _id: merchant._id },
+        { $set: { status: MerchantStatus.PENDING_APPROVAL } },
+      );
+
+      await expect(quoteFor(50_000)).rejects.toThrow(
+        /Transfers unlock once BridgePay has approved/,
+      );
+      const overview = await withdrawals.getOverview(STAFF_ID);
+      expect(overview.transfers).toMatchObject({
+        available: true,
+        can_transfer: false,
+        blocked_reason: expect.stringContaining('approved') as string,
+      });
     });
   });
 

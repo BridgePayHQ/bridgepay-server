@@ -2,6 +2,10 @@ import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { SafeHavenModule } from '../../common/http/safehaven/safehaven.module';
 import { AuditModule } from '../audit/audit.module';
+import { KYCModule } from '../master/kyc/kyc.module';
+import { MerchantTransfersController } from './controllers/merchant-transfers.controller';
+import { MerchantTransfersService } from './services/merchant-transfers.service';
+import { MerchantTransferLimitsService } from './services/merchant-transfer-limits.service';
 import { FeeService } from '../transfers/services/fee.service';
 import {
   RegistrationSession,
@@ -68,6 +72,8 @@ import { OrganisationTypesController } from './controllers/organisation-types.co
     ]),
     SafeHavenModule,
     AuditModule,
+    // TierService: the Business Level 1 caps that bound transfers.
+    KYCModule,
   ],
   controllers: [
     MerchantRegistrationController,
@@ -76,6 +82,7 @@ import { OrganisationTypesController } from './controllers/organisation-types.co
     PurposesController,
     DonationsController,
     WithdrawalsController,
+    MerchantTransfersController,
     AdminMerchantsController,
     MerchantNotificationsController,
     OrganisationTypesController,
@@ -88,6 +95,8 @@ import { OrganisationTypesController } from './controllers/organisation-types.co
     PurposesService,
     DonationsService,
     WithdrawalsService,
+    MerchantTransfersService,
+    MerchantTransferLimitsService,
     AdminMerchantsService,
     MerchantNotificationsService,
     MerchantLedgerRecoveryService,
