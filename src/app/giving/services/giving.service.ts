@@ -32,6 +32,7 @@ import {
   MerchantDocument,
   MerchantStatus,
   ORGANISATION_TYPE_LABELS,
+  OrganisationType,
 } from '../../merchants/schemas/merchant.schema';
 import {
   Purpose,
@@ -74,10 +75,14 @@ export class GivingService {
 
   // ─── Discovery ────────────────────────────────────────────────────────────
 
-  /** Approved organisations that can receive gifts, searchable by name. */
+  /**
+   * Approved non-profits that can receive gifts, searchable by name. A
+   * business collects payments, not gifts, so it is never listed here.
+   */
   async searchOrganisations(query: OrganisationsQueryDto) {
     const filter: Record<string, unknown> = {
       status: MerchantStatus.ACTIVE,
+      type: OrganisationType.NON_PROFIT,
       account_number: { $ne: null },
     };
     if (query.search?.trim()) {
@@ -377,9 +382,12 @@ export class GivingService {
     if (!Types.ObjectId.isValid(id))
       throw new NotFoundException('Organisation not found');
     const merchant = await this.merchantModel.findById(id);
+    // A business is not a giving organisation: same answer as one that does
+    // not exist, so its id cannot be probed or given to directly.
     if (
       !merchant ||
       merchant.status !== MerchantStatus.ACTIVE ||
+      merchant.type !== OrganisationType.NON_PROFIT ||
       !merchant.account_number
     ) {
       throw new NotFoundException('Organisation not found');

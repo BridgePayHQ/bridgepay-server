@@ -1,0 +1,137 @@
+import { Test } from '@nestjs/testing';
+import { ConfigService } from '@nestjs/config';
+import { getModelToken } from '@nestjs/mongoose';
+import { NotFoundException } from '@nestjs/common';
+import { Types } from 'mongoose';
+import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
+import { SafeHavenAuditLogService } from '../../audit/safehaven-audit-log.service';
+import { Account } from '../../auth/schemas/account.schema';
+import { TierService } from '../../master/kyc/services/tier.service';
+import { NotificationService } from '../../notifications/notification.service';
+import { Transaction } from '../../transactions/schemas/transaction.schema';
+import { User } from '../../users/schemas/user.schema';
+import { WalletService } from '../../wallets/services/wallet.service';
+import { DonationsService } from '../../merchants/services/donations.service';
+import {
+  Merchant,
+  MerchantStatus,
+  OrganisationType,
+} from '../../merchants/schemas/merchant.schema';
+import { Purpose } from '../../merchants/schemas/purpose.schema';
+import { GivingService } from './giving.service';
+
+const organisationId = new Types.ObjectId();
+
+function organisation(overrides: Record<string, unknown> = {}) {
+  return {
+    _id: organisationId,
+    name: 'Grace Chapel Lagos',
+    type: OrganisationType.NON_PROFIT,
+    type_detail: 'Church',
+    status: MerchantStatus.ACTIVE,
+    account_number: '9978777577',
+    logo_url: null,
+    address: { city: 'Ikeja', state: 'Lagos' },
+    ...overrides,
+  };
+}
+
+describe('GivingService: who donors can find and give to', () => {
+  const merchantModel = { paginate: jest.fn(), findById: jest.fn() };
+  const purposeModel = { find: jest.fn(), findOne: jest.fn() };
+  const transactionModel = { findOne: jest.fn(), create: jest.fn() };
+  const userModel = { findById: jest.fn() };
+  const walletService = { atomicDebit: jest.fn(), atomicCredit: jest.fn() };
+  let service: GivingService;
+
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    merchantModel.paginate.mockResolvedValue({ docs: [], totalDocs: 0 });
+    transactionModel.findOne.mockReturnValue({
+      lean: jest.fn().mockResolvedValue(null),
+    });
+    userModel.findById.mockReturnValue({
+      select: jest.fn().mockResolvedValue({ transaction_pin: 'hash' }),
+    });
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        GivingService,
+        { provide: getModelToken(User.name), useValue: userModel },
+        { provide: getModelToken(Account.name), useValue: {} },
+        {
+          provide: getModelToken(Transaction.name),
+          useValue: transactionModel,
+        },
+        { provide: getModelToken(Merchant.name), useValue: merchantModel },
+        { provide: getModelToken(Purpose.name), useValue: purposeModel },
+        { provide: ConfigService, useValue: { get: jest.fn() } },
+        { provide: WalletService, useValue: walletService },
+        { provide: TierService, useValue: {} },
+        { provide: SafeHavenService, useValue: {} },
+        { provide: SafeHavenAuditLogService, useValue: { log: jest.fn() } },
+        { provide: NotificationService, useValue: {} },
+        { provide: DonationsService, useValue: {} },
+      ],
+    }).compile();
+    service = moduleRef.get(GivingService);
+  });
+
+  it('searches approved non-profits only, so a business is never listed', async () => {
+    await service.searchOrganisations({ search: 'retail', page: 1, limit: 20 });
+
+    expect(merchantModel.paginate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: MerchantStatus.ACTIVE,
+        type: OrganisationType.NON_PROFIT,
+      }),
+      expect.anything(),
+    );
+  });
+
+  it('shows a non-profit with the label donors read', async () => {
+    merchantModel.findById.mockResolvedValue(organisation());
+    purposeModel.find.mockReturnValue({
+      sort: () => ({ lean: () => Promise.resolve([]) }),
+    });
+
+    const view = await service.getOrganisation(organisationId.toString());
+
+    expect(view).toMatchObject({
+      name: 'Grace Chapel Lagos',
+      type_label: 'Church',
+    });
+  });
+
+  it('answers "not found" for a business opened by its id', async () => {
+    merchantModel.findById.mockResolvedValue(
+      organisation({ type: OrganisationType.BUSINESS, type_detail: 'Retail' }),
+    );
+
+    await expect(
+      service.getOrganisation(organisationId.toString()),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(purposeModel.find).not.toHaveBeenCalled();
+  });
+
+  it('refuses a gift to a business before any money moves', async () => {
+    merchantModel.findById.mockResolvedValue(
+      organisation({ type: OrganisationType.BUSINESS, type_detail: 'Retail' }),
+    );
+
+    await expect(
+      service.give(
+        new Types.ObjectId().toString(),
+        {
+          organisation_id: organisationId.toString(),
+          purpose_id: new Types.ObjectId().toString(),
+          amount_kobo: 500_000,
+          pin: '1234',
+        },
+        'idem-12345678',
+      ),
+    ).rejects.toBeInstanceOf(NotFoundException);
+
+    expect(walletService.atomicDebit).not.toHaveBeenCalled();
+    expect(transactionModel.create).not.toHaveBeenCalled();
+  });
+});

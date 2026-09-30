@@ -1105,7 +1105,7 @@ signs the owner in and sets the `refresh_token` cookie.
   ```json
   { "email": "treasurer@gracechapel.org", "password": "Secret123" }
   ```
-- **Success Response**: `{ "status": "success", "message": "Signed in", "data": { "accessToken": "ey...", "user": { ... }, "merchant": { "id", "name", "status" } } }` — also sets the `refresh_token` cookie.
+- **Success Response**: `{ "status": "success", "message": "Signed in", "data": { "accessToken": "ey...", "user": { ... }, "merchant": { "id", "name", "status", "type" } } }` — also sets the `refresh_token` cookie. `merchant.type` is `business` or `non_profit`; the merchant app words money received as "collections" and "payments" for a business and "donations" for a non-profit. The same split applies to the "received" notification ("Payment received" / "Gift received") and the export's payer columns ("Paid by" / "Donor"). The records and the fee are identical for both.
 
 ### Merchant Auth: Forgot Password
 
@@ -1147,7 +1147,7 @@ Consumes the link token, sets the password and signs every device out.
   ```json
   {
     "data": {
-      "organisation": { "name": "Grace Chapel Lagos", "logo_url": null },
+      "organisation": { "name": "Grace Chapel Lagos", "logo_url": null, "type": "non_profit" },
       "staff_first_name": "Adewole",
       "total_balance_kobo": 0,
       "currency_code": "NGN",
@@ -1174,7 +1174,7 @@ Consumes the link token, sets the password and signs every device out.
   ```json
   {
     "data": {
-      "organisation": { "name": "...", "logo_url": null, "registration_number": "RC123456" },
+      "organisation": { "name": "...", "logo_url": null, "registration_number": "RC123456", "type": "non_profit" },
       "me": { "id": "...", "name": "Adewole Azeez", "email": "...", "role": "owner", "is_me": true },
       "settlement_account": { "bank_name": "", "account_name": "", "account_last4": "", "verified": false },
       "staff": [ { ... } ],
@@ -1380,7 +1380,7 @@ The kinds of organisation BridgePay accepts, with display labels. One source for
 - **URL**: `/giving/organisations?search=&page=&limit=`
 - **Method**: `GET`
 - **Auth Required**: Yes (user access token)
-- **Success Response**: paginated `{ docs: [ { "id", "name", "type": "non_profit", "type_label": "Church", "logo_url", "location": "Ikeja, Lagos" } ], totalDocs, page, ... }` — only approved organisations with a collection account.
+- **Success Response**: paginated `{ docs: [ { "id", "name", "type": "non_profit", "type_label": "Church", "logo_url", "location": "Ikeja, Lagos" } ], totalDocs, page, ... }` — only approved **non-profit** organisations with a collection account. A business collects payments, not gifts, so it is never listed.
 
 ### Giving: Organisation Detail
 
@@ -1388,6 +1388,7 @@ The kinds of organisation BridgePay accepts, with display labels. One source for
 - **Method**: `GET`
 - **Auth Required**: Yes
 - **Success Response**: `{ "id", "name", "type", "type_label", "logo_url", "location", "purposes": [ { "id", "name", "icon", "color", "is_default" } ] }`
+- A business answers `404` here and on `POST /giving`, the same as an organisation that does not exist.
 
 ### Giving: Give
 

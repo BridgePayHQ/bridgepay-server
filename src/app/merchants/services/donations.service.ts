@@ -17,6 +17,7 @@ import {
 import { DonationsExportQueryDto, DonationsQueryDto } from '../dtos/ledger.dto';
 import { MerchantActivityService } from './merchant-activity.service';
 import { MerchantsService } from './merchants.service';
+import { IncomingTerms, incomingTerms } from '../organisation-terms';
 import { MerchantNotificationsService } from './merchant-notifications.service';
 import { MerchantNotificationType } from '../schemas/merchant-notification.schema';
 
@@ -134,15 +135,36 @@ export class DonationsService {
     this.logger.log(
       `Donation ${donation.reference}: ${input.amountKobo} kobo to purpose ${purpose.name} (merchant ${input.merchantId})`,
     );
+    const terms = await this.termsFor(input.merchantId);
     this.notifications.notify({
       merchantId: input.merchantId,
       type: MerchantNotificationType.DONATION,
-      title: 'Gift received',
-      message: `${donation.donor_name ?? 'An anonymous donor'} gave ₦${(input.amountKobo / 100).toLocaleString('en-NG')} to ${purpose.name}.`,
+      title: terms.notificationTitle,
+      message: terms.notificationMessage(
+        donation.donor_name,
+        `₦${(input.amountKobo / 100).toLocaleString('en-NG')}`,
+        purpose.name,
+      ),
       referenceType: 'donation',
       referenceId: donation._id.toString(),
     });
     return donation;
+  }
+
+  /**
+   * Gift or payment wording for the organisation. The money is already
+   * recorded when this runs, so a failed lookup only costs the wording.
+   */
+  private async termsFor(merchantId: string): Promise<IncomingTerms> {
+    try {
+      const merchant = await this.merchantModel
+        .findById(merchantId)
+        .select('type')
+        .lean();
+      return incomingTerms(merchant?.type);
+    } catch {
+      return incomingTerms(null);
+    }
   }
 
   /**
@@ -292,12 +314,13 @@ export class DonationsService {
       .lean();
     const purposes = await this.purposeRefs(docs.map((d) => d.purpose_id));
 
+    const terms = incomingTerms(merchant.type);
     const header = [
       'Date',
       'Reference',
       'Purpose',
-      'Donor',
-      'Donor email',
+      terms.payerColumn,
+      terms.payerEmailColumn,
       'Amount (NGN)',
       'Fee (NGN)',
       'Net (NGN)',

@@ -99,7 +99,13 @@ export class MerchantsService implements OnModuleInit {
     ]);
 
     return {
-      organisation: { name: merchant.name, logo_url: merchant.logo_url },
+      organisation: {
+        name: merchant.name,
+        logo_url: merchant.logo_url,
+        // Decides the app's wording: donations for a non-profit, collections
+        // for a business.
+        type: merchant.type,
+      },
       staff_first_name: staff.firstname,
       total_balance_kobo: totalBalanceKobo,
       currency_code: 'NGN' as const,
@@ -131,6 +137,7 @@ export class MerchantsService implements OnModuleInit {
         name: merchant.name,
         logo_url: merchant.logo_url,
         registration_number: merchant.registration_number,
+        type: merchant.type,
       },
       me: this.toStaffMember(staff, staff._id.toString()),
       settlement_account: this.toSettlementView(merchant.settlement_account),

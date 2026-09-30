@@ -194,6 +194,7 @@ export class MerchantAuthService {
         id: merchant._id.toString(),
         name: merchant.name,
         status: merchant.status,
+        type: merchant.type,
       },
     };
   }

@@ -17,6 +17,7 @@ function merchantDoc(overrides: Record<string, unknown> = {}) {
     name: 'Grace Chapel Lagos',
     logo_url: null,
     status: MerchantStatus.ACTIVE,
+    type: 'non_profit',
     bank: 'Safe Haven MFB',
     account_number: '0123456789',
     account_name: 'BridgePay / Grace Chapel Lagos',
@@ -85,6 +86,8 @@ describe('MerchantsService', () => {
         account_name: 'BridgePay / Grace Chapel Lagos',
       });
       expect(dashboard.total_balance_kobo).toBe(250_050);
+      // The app picks its wording (donations or collections) from this.
+      expect(dashboard.organisation.type).toBe('non_profit');
     });
 
     it('falls back to the organisation name when SafeHaven gave no account name', async () => {

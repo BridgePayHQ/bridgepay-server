@@ -556,6 +556,68 @@ describe('Merchant ledger (integration)', () => {
     });
   });
 
+  // ─── A business collects payments, not gifts ──────────────────────────────
+
+  describe('business wording', () => {
+    const credit = (reference: string) =>
+      donations.handleCreditWebhook({
+        creditAccountNumber: ACCOUNT_NUMBER,
+        amountNaira: 5000,
+        reference,
+        payerName: 'Chidi Okeke',
+        narration: 'Order 17',
+      });
+
+    it('notifies a business of a payment, in the same ledger as a gift', async () => {
+      await merchantModel.updateOne(
+        { _id: merchant._id },
+        { $set: { type: OrganisationType.BUSINESS, type_detail: 'Retail' } },
+      );
+
+      expect(await credit('pay-1')).toBe(true);
+      await settle();
+
+      const [notice] = await notificationModel.find({}).lean();
+      expect(notice.title).toBe('Payment received');
+      expect(notice.message).toMatch(/^Chidi O\. paid ₦5,000 into General\.$/);
+      // Same record, same fee, same credit as a gift.
+      const [record] = await donationModel.find({}).lean();
+      expect(record.net_kobo).toBe(500_000 - 7_500);
+      expect(await balanceOf(general._id)).toBe(500_000 - 7_500);
+    });
+
+    it('keeps the gift wording for a non-profit', async () => {
+      expect(await credit('gift-1')).toBe(true);
+      await settle();
+
+      const [notice] = await notificationModel.find({}).lean();
+      expect(notice.title).toBe('Gift received');
+      expect(notice.message).toMatch(/^Chidi O\. gave ₦5,000 to General\.$/);
+    });
+
+    it('heads the export with "Paid by" for a business and "Donor" for a non-profit', async () => {
+      await credit('row-1');
+      // The export's month is the Africa/Lagos one (UTC+1).
+      const month = new Date(Date.now() + 3_600_000).toISOString().slice(0, 7);
+
+      const gifts = await donations.exportCsv(STAFF_ID, { month });
+      expect(gifts.split('\r\n')[0]).toContain('Purpose,Donor,Donor email');
+
+      await merchantModel.updateOne(
+        { _id: merchant._id },
+        { $set: { type: OrganisationType.BUSINESS } },
+      );
+      const payments = await donations.exportCsv(STAFF_ID, { month });
+      expect(payments.split('\r\n')[0]).toContain(
+        'Purpose,Paid by,Payer email',
+      );
+      // Only the heading changes; the rows are the same records.
+      expect(payments.split('\r\n').slice(1)).toEqual(
+        gifts.split('\r\n').slice(1),
+      );
+    });
+  });
+
   // ─── Transfers to other accounts ──────────────────────────────────────────
 
   describe('transfers to other accounts', () => {

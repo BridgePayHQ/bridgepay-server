@@ -619,6 +619,7 @@ export class MerchantRegistrationService {
         id: merchantId.toString(),
         name: merchant.name,
         status: merchant.status,
+        type: merchant.type,
         account_number: accountNumber,
       },
     };
