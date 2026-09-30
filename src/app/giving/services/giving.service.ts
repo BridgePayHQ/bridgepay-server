@@ -41,6 +41,10 @@ import {
 } from '../../merchants/schemas/purpose.schema';
 import { DonationSource } from '../../merchants/schemas/donation.schema';
 import { DonationsService } from '../../merchants/services/donations.service';
+import {
+  UnconfirmedTransferError,
+  classifyProviderFailure,
+} from '../../merchants/provider-outcome';
 import { GiveDto, OrganisationsQueryDto } from '../dtos/giving.dto';
 
 /**
@@ -268,6 +272,20 @@ export class GivingService {
         );
       }
     } catch (err) {
+      if (err instanceof UnconfirmedTransferError) {
+        // The bank may have moved the money. The donor stays debited and the
+        // gift stays PROCESSING: the recovery job completes it if the
+        // organisation's credit arrives, and parks it for a person otherwise.
+        this.logger.error(
+          `Gift ${reference}: no definite answer from the bank; holding the debit`,
+          err,
+        );
+        throw new CustomException(
+          'We couldn’t confirm with the bank whether your gift went through. The money is held while BridgePay checks, and it will not be sent twice. Please don’t give again until this one is settled.',
+          502,
+          ErrorCodes.PROVIDER_ERROR,
+        );
+      }
       await this.walletService.atomicCredit(userId, dto.amount_kobo);
       await this.transactionModel.updateOne(
         { _id: tx._id },
@@ -359,7 +377,25 @@ export class GivingService {
       paymentReference: reference,
       saveBeneficiary: false,
     };
-    const response = await this.safeHavenService.transfers().transfer(payload);
+    let response: TransferResponse;
+    try {
+      response = await this.safeHavenService.transfers().transfer(payload);
+    } catch (err) {
+      this.safeHavenAuditLog.log({
+        user_id: userId,
+        operation_type: SafeHavenOperationType.TRANSFER,
+        request_payload: payload,
+        outcome: 'failed',
+        error_message: err instanceof Error ? err.message : null,
+        reference,
+      });
+      // Only this call can hide a payment that went through; the name
+      // enquiry above moves nothing.
+      if (classifyProviderFailure(err) === 'unknown') {
+        throw new UnconfirmedTransferError(err);
+      }
+      throw err;
+    }
     this.safeHavenAuditLog.log({
       user_id: userId,
       operation_type: SafeHavenOperationType.TRANSFER,

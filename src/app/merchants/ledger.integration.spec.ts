@@ -5,6 +5,7 @@
  * balances honest: the balance-guarded atomic debit, the refund on failure,
  * webhook de-duplication and idempotent creation. These do.
  */
+import { BadRequestException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { MongooseModule, getModelToken } from '@nestjs/mongoose';
@@ -189,6 +190,20 @@ describe('Merchant ledger (integration)', () => {
     donationModel = moduleRef.get(getModelToken(Donation.name));
     withdrawalModel = moduleRef.get(getModelToken(Withdrawal.name));
     notificationModel = moduleRef.get(getModelToken(MerchantNotification.name));
+
+    // Several tests prove that a unique index is the last line of defence
+    // (duplicate webhooks, repeated idempotency keys). Indexes are built in
+    // the background, so wait for them rather than race them.
+    await Promise.all(
+      [
+        merchantModel,
+        purposeModel,
+        donationModel,
+        withdrawalModel,
+        moveModel,
+        notificationModel,
+      ].map((model) => (model as Model<unknown>).init()),
+    );
   });
 
   afterAll(async () => {
@@ -422,7 +437,10 @@ describe('Merchant ledger (integration)', () => {
     it('refunds the purpose exactly when the bank rejects the transfer', async () => {
       await fund(general._id, 100_000);
       const quote = await quoteFor(general._id, 50_000);
-      transfers.transfer.mockRejectedValueOnce(new Error('ECONNRESET'));
+      // What the SafeHaven client throws for an explicit refusal.
+      transfers.transfer.mockRejectedValueOnce(
+        new BadRequestException('Invalid Account'),
+      );
 
       await expect(
         withdrawals.create(
@@ -430,12 +448,124 @@ describe('Merchant ledger (integration)', () => {
           { quote_id: quote.quote_id, pin: '1234' },
           'idem-2',
         ),
-      ).rejects.toBeInstanceOf(ProviderException);
+      ).rejects.toThrow(/did not accept this payout \(Invalid Account\)/);
 
       expect(await balanceOf(general._id)).toBe(100_000);
       const [w] = await withdrawalModel.find({}).lean();
       expect(w.status).toBe(WithdrawalStatus.FAILED);
-      expect(w.failure_reason).toBe('ECONNRESET');
+      expect(w.failure_reason).toBe('Invalid Account');
+    });
+
+    it('holds the money, and does not refund, when the bank gives no answer', async () => {
+      await fund(general._id, 100_000);
+      const quote = await quoteFor(general._id, 50_000);
+      // A dropped connection after the request went out: it may have been paid.
+      transfers.transfer.mockRejectedValueOnce(new Error('ECONNRESET'));
+
+      await expect(
+        withdrawals.create(
+          STAFF_ID,
+          { quote_id: quote.quote_id, pin: '1234' },
+          'idem-unknown',
+        ),
+      ).rejects.toThrow(/couldn’t confirm with the bank/);
+
+      expect(await balanceOf(general._id)).toBe(100_000 - 52_500);
+      const [w] = await withdrawalModel.find({}).lean();
+      expect(w.status).toBe(WithdrawalStatus.NEEDS_REVIEW);
+      expect(w.review_reason).toMatch(/no definite answer.*ECONNRESET/);
+
+      // The same key must not send a second transfer.
+      const again = await withdrawals.create(
+        STAFF_ID,
+        { quote_id: quote.quote_id, pin: '1234' },
+        'idem-unknown',
+      );
+      expect(again.status).toBe('needs_review');
+      expect(transfers.transfer).toHaveBeenCalledTimes(1);
+    });
+
+    it('holds the money when a retried request is turned away as a duplicate', async () => {
+      await fund(general._id, 100_000);
+      const quote = await quoteFor(general._id, 50_000);
+      // The first attempt timed out after SafeHaven accepted it; the client's
+      // automatic retry is what we get an answer to.
+      transfers.transfer.mockRejectedValueOnce(
+        new BadRequestException('Duplicate transaction'),
+      );
+
+      await expect(
+        withdrawals.create(
+          STAFF_ID,
+          { quote_id: quote.quote_id, pin: '1234' },
+          'idem-duplicate',
+        ),
+      ).rejects.toThrow(/couldn’t confirm with the bank/);
+
+      expect(await balanceOf(general._id)).toBe(100_000 - 52_500);
+      const [w] = await withdrawalModel.find({}).lean();
+      expect(w.status).toBe(WithdrawalStatus.NEEDS_REVIEW);
+    });
+
+    it('settles a held payout from the bank’s late answer, either way', async () => {
+      await fund(general._id, 200_000);
+      const paid = await quoteFor(general._id, 50_000);
+      const notPaid = await quoteFor(general._id, 50_000);
+      transfers.transfer.mockRejectedValue(new Error('socket hang up'));
+      for (const [quote, key] of [
+        [paid, 'late-1'],
+        [notPaid, 'late-2'],
+      ] as const) {
+        await withdrawals
+          .create(STAFF_ID, { quote_id: quote.quote_id, pin: '1234' }, key)
+          .catch(() => undefined);
+      }
+      expect(await balanceOf(general._id)).toBe(200_000 - 2 * 52_500);
+      const [first, second] = await withdrawalModel
+        .find({})
+        .sort({ created_at: 1 })
+        .lean();
+
+      // It had gone through after all: stays debited, completed once.
+      await withdrawals.applyTransferWebhook(first.reference, 'Completed');
+      // It had not: the refund happens now, on the bank's word.
+      await withdrawals.applyTransferWebhook(second.reference, 'Failed');
+
+      expect(await balanceOf(general._id)).toBe(200_000 - 52_500);
+      const after = await withdrawalModel
+        .find({})
+        .sort({ created_at: 1 })
+        .lean();
+      expect(after.map((w) => w.status)).toEqual([
+        WithdrawalStatus.COMPLETED,
+        WithdrawalStatus.FAILED,
+      ]);
+    });
+
+    it('refunds when the failure came before the transfer was even requested', async () => {
+      await fund(general._id, 100_000);
+      const quote = await quoteFor(general._id, 50_000);
+      // The quote's enquiry session is gone, and the fresh enquiry times out.
+      await moduleRef
+        .get<Model<unknown>>(getModelToken(WithdrawalQuote.name))
+        .updateOne(
+          { _id: quote.quote_id },
+          { $set: { name_enquiry_reference: null } },
+        );
+      transfers.nameEnquiry.mockRejectedValueOnce(new Error('timeout'));
+
+      await expect(
+        withdrawals.create(
+          STAFF_ID,
+          { quote_id: quote.quote_id, pin: '1234' },
+          'idem-enquiry',
+        ),
+      ).rejects.toBeInstanceOf(ProviderException);
+
+      expect(transfers.transfer).not.toHaveBeenCalled();
+      expect(await balanceOf(general._id)).toBe(100_000);
+      const [w] = await withdrawalModel.find({}).lean();
+      expect(w.status).toBe(WithdrawalStatus.FAILED);
     });
 
     it('returns the same withdrawal for a repeated idempotency key without debiting again', async () => {
@@ -1051,7 +1181,9 @@ describe('Merchant ledger (integration)', () => {
     it('refunds the purpose when the bank rejects the transfer', async () => {
       await fund(general._id, 100_000);
       const quote = await quoteFor(50_000);
-      transfers.transfer.mockRejectedValueOnce(new Error('ECONNRESET'));
+      transfers.transfer.mockRejectedValueOnce(
+        new BadRequestException('Invalid Account'),
+      );
 
       await expect(send(quote.quote_id, 'transfer-2')).rejects.toBeInstanceOf(
         ProviderException,

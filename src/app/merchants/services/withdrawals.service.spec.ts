@@ -9,6 +9,7 @@ import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
 import { SafeHavenAuditLogService } from '../../audit/safehaven-audit-log.service';
 import { FeeService } from '../../transfers/services/fee.service';
+import { BadRequestException } from '@nestjs/common';
 import { WithdrawalsService } from './withdrawals.service';
 import { MerchantTransferLimitsService } from './merchant-transfer-limits.service';
 import { MerchantRole } from '../schemas/merchant-user.schema';
@@ -302,14 +303,17 @@ describe('WithdrawalsService', () => {
       expect(result.reference).toMatch(/^BPW-/);
     });
 
-    it('refunds the purpose and fails the withdrawal when the bank transfer throws', async () => {
+    it('refunds the purpose and fails the withdrawal when the bank refuses the transfer', async () => {
       config.SAFEHAVEN_MOCK_ENABLED = 'false';
       quoteModel.findOne.mockResolvedValue(freshQuote());
       transfers.nameEnquiry.mockResolvedValue({
         sessionId: 'sess',
         accountName: 'GRACE CHAPEL LAGOS',
       });
-      transfers.transfer.mockRejectedValue(new Error('timeout'));
+      // What the SafeHaven client throws for an explicit refusal.
+      transfers.transfer.mockRejectedValue(
+        new BadRequestException('Invalid Account'),
+      );
 
       await expect(
         service.create('staff', dto, 'idem-6'),

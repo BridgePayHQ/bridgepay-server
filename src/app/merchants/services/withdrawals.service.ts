@@ -41,6 +41,7 @@ import { MerchantNotificationsService } from './merchant-notifications.service';
 import { MerchantTransferLimitsService } from './merchant-transfer-limits.service';
 import { MerchantNotificationType } from '../schemas/merchant-notification.schema';
 import { assertRole, CAN_MOVE_MONEY } from '../merchant-roles';
+import { classifyProviderFailure } from '../provider-outcome';
 
 export const QUOTE_TTL_MS = 10 * 60 * 1_000;
 /** ₦100 — below this SafeHaven's fee would dominate the payout. */
@@ -491,6 +492,9 @@ export class WithdrawalsService {
     let outcome: 'success' | 'failed' = 'failed';
     let raw: Record<string, unknown> | undefined;
     let error: unknown = null;
+    // True from the moment the transfer request itself goes out. Before
+    // that, any failure means nothing was asked of the bank.
+    let transferRequested = false;
     try {
       // A quote's enquiry may have expired; SafeHaven needs a live session.
       if (!payload.nameEnquiryReference) {
@@ -500,14 +504,18 @@ export class WithdrawalsService {
         });
         payload.nameEnquiryReference = enquiry.sessionId;
       }
+      transferRequested = true;
       const response = await this.safeHavenService
         .transfers()
         .transfer(payload);
       raw = response as unknown as Record<string, unknown>;
       outcome = response.status === 'Failed' ? 'failed' : 'success';
 
+      // Saved whatever the status: the session id is what a status query and
+      // an operations review are keyed by.
       withdrawal.provider_reference = response.reference ?? null;
       withdrawal.provider_session_id = response.sessionId ?? null;
+      await withdrawal.save();
       if (response.status === 'Completed') {
         await this.complete(withdrawal);
       } else if (response.status === 'Failed') {
@@ -521,16 +529,28 @@ export class WithdrawalsService {
           'safehaven',
           'transfers.transfer',
         );
-      } else {
-        await withdrawal.save(); // Pending: the webhook will finish it
       }
+      // Pending: the webhook or the status query will finish it.
     } catch (err) {
       error = err;
       if (withdrawal.status === WithdrawalStatus.PROCESSING) {
-        await this.failAndRefund(
-          withdrawal,
-          err instanceof Error ? err.message : 'Transfer failed',
-        );
+        const reason = err instanceof Error ? err.message : 'Transfer failed';
+        if (transferRequested && classifyProviderFailure(err) === 'unknown') {
+          // No definite answer is not a "no": the bank may have paid it.
+          // Refunding here could pay the money out twice, so the purpose
+          // stays debited and a person settles it (or a late webhook does).
+          await this.markNeedsReview(
+            withdrawal,
+            `The bank gave no definite answer to the transfer request (${reason}). Confirm with SafeHaven whether ${withdrawal.reference} was paid before resolving.`,
+          );
+          throw new ProviderException(
+            `We couldn’t confirm with the bank whether this went through. The money is held from ${purpose.name} while BridgePay checks, and it will not be sent twice. Please don’t send it again until this one is settled.`,
+            ErrorCodes.PROVIDER_ERROR,
+            'safehaven',
+            'transfers.transfer',
+          );
+        }
+        await this.failAndRefund(withdrawal, reason);
       }
       if (err instanceof ProviderException) throw err;
       this.logger.error(
@@ -538,7 +558,9 @@ export class WithdrawalsService {
         err,
       );
       throw new ProviderException(
-        `We couldn’t reach the bank to send this payout. Nothing has left ${purpose.name} — please try again.`,
+        classifyProviderFailure(err) === 'rejected' && err instanceof Error
+          ? `The bank did not accept this payout (${err.message}). Nothing has left ${purpose.name}.`
+          : `We couldn’t reach the bank to send this payout. Nothing has left ${purpose.name} — please try again.`,
         ErrorCodes.PROVIDER_ERROR,
         'safehaven',
         'transfers.transfer',

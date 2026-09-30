@@ -1,0 +1,114 @@
+import { BadRequestException } from '@nestjs/common';
+import { ProviderException } from '@common/exceptions/provider.exception';
+import { ErrorCodes } from '@common/exceptions/error-codes.enum';
+import {
+  UnconfirmedTransferError,
+  classifyProviderFailure,
+} from './provider-outcome';
+
+/** What the SafeHaven client throws for an HTTP error it does not special-case. */
+const apiError = (originalError: string) =>
+  new ProviderException(
+    'SafeHaven API error',
+    ErrorCodes.PROVIDER_ERROR,
+    'safehaven',
+    '/transfers',
+    { originalError },
+  );
+
+describe('classifyProviderFailure', () => {
+  it('treats an explicit refusal as rejected: nothing was paid', () => {
+    expect(
+      classifyProviderFailure(new BadRequestException('Invalid Account')),
+    ).toBe('rejected');
+    expect(
+      classifyProviderFailure(
+        new ProviderException(
+          'SafeHaven authentication failed',
+          ErrorCodes.UNAUTHORIZED,
+          'safehaven',
+          '/transfers',
+        ),
+      ),
+    ).toBe('rejected');
+    expect(
+      classifyProviderFailure(apiError('Request failed with status code 422')),
+    ).toBe('rejected');
+    expect(
+      classifyProviderFailure(apiError('Request failed with status code 404')),
+    ).toBe('rejected');
+  });
+
+  it('treats a connection that was never made as not sent', () => {
+    expect(
+      classifyProviderFailure(apiError('connect ECONNREFUSED 10.0.0.1:443')),
+    ).toBe('not_sent');
+    expect(
+      classifyProviderFailure(
+        apiError('getaddrinfo ENOTFOUND api.safehavenmfb.com'),
+      ),
+    ).toBe('not_sent');
+    expect(
+      classifyProviderFailure(new Error('getaddrinfo EAI_AGAIN host')),
+    ).toBe('not_sent');
+  });
+
+  it('treats everything that may have reached the bank without an answer as unknown', () => {
+    // A timeout, as the client reports it.
+    expect(
+      classifyProviderFailure(
+        new ProviderException(
+          'The payment network is currently unresponsive (Local Timeout).',
+          ErrorCodes.PROVIDER_ERROR,
+          'safehaven',
+          '/transfers',
+          { originalError: 'timeout of 60000ms exceeded' },
+        ),
+      ),
+    ).toBe('unknown');
+    expect(
+      classifyProviderFailure(apiError('Request failed with status code 502')),
+    ).toBe('unknown');
+    expect(
+      classifyProviderFailure(apiError('Request failed with status code 500')),
+    ).toBe('unknown');
+    // 408 is a timeout wearing a 4xx.
+    expect(
+      classifyProviderFailure(apiError('Request failed with status code 408')),
+    ).toBe('unknown');
+    expect(classifyProviderFailure(new Error('ECONNRESET'))).toBe('unknown');
+    expect(classifyProviderFailure(new Error('socket hang up'))).toBe(
+      'unknown',
+    );
+  });
+
+  it('treats "Duplicate transaction" as unknown: an earlier attempt with this reference got through', () => {
+    expect(
+      classifyProviderFailure(new BadRequestException('Duplicate transaction')),
+    ).toBe('unknown');
+    expect(
+      classifyProviderFailure(new BadRequestException('duplicate reference')),
+    ).toBe('unknown');
+  });
+
+  it('errs on the side of unknown for anything it does not recognise', () => {
+    expect(classifyProviderFailure(undefined)).toBe('unknown');
+    expect(classifyProviderFailure('boom')).toBe('unknown');
+    expect(classifyProviderFailure(new Error('something new'))).toBe('unknown');
+    expect(
+      classifyProviderFailure(
+        new ProviderException('SafeHaven API error', ErrorCodes.PROVIDER_ERROR),
+      ),
+    ).toBe('unknown');
+  });
+});
+
+describe('UnconfirmedTransferError', () => {
+  it('keeps the cause and its message', () => {
+    const cause = new Error('socket hang up');
+    const err = new UnconfirmedTransferError(cause);
+    expect(err.cause).toBe(cause);
+    expect(err.message).toBe('socket hang up');
+    expect(err).toBeInstanceOf(Error);
+  });
+});

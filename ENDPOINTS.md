@@ -1299,7 +1299,7 @@ Prices a payout (business-tier transfer fee) and re-confirms the settlement acco
 
 ### Merchant Withdrawals: Create
 
-Confirms a quote with the staff member's passcode (5 wrong attempts clear it), debits the purpose atomically and sends the SafeHaven transfer with `paymentReference = BPW-…`. A `Completed` response finalises it; `Pending` is finished by the outward-transfer webhook; failures refund the purpose.
+Confirms a quote with the staff member's passcode (5 wrong attempts clear it), debits the purpose atomically and sends the SafeHaven transfer with `paymentReference = BPW-…`. A `Completed` response finalises it; `Pending` is finished by the outward-transfer webhook; failures refund the purpose. A failure means the bank answered and refused, or the request never left. If the transfer request got **no definite answer** (a timeout, a dropped connection, a 5xx, or "Duplicate transaction" on the client's automatic retry) the bank may have paid it, so nothing is refunded: the payout becomes `needs_review` with the money held, the caller gets `502`, and a late webhook or operations settles it. The same rule applies to a donor's gift (`POST /giving`), which stays `processing` for the recovery job.
 
 - **URL**: `/merchant/withdrawals`
 - **Method**: `POST`
