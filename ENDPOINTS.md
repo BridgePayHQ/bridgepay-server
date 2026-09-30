@@ -1150,13 +1150,19 @@ Consumes the link token, sets the password and signs every device out.
       "staff_first_name": "Adewole",
       "total_balance_kobo": 0,
       "currency_code": "NGN",
-      "budget_insight": null,
+      "collection_account": {
+        "bank_name": "Safe Haven MFB",
+        "account_number": "0123456789",
+        "account_name": "Grace Chapel Lagos"
+      },
+      "giving_this_month": { "raised_kobo": 0, "donation_count": 0 },
       "unread_notifications": 0,
       "recent_activity": [],
       "approval_status": "PENDING_APPROVAL"
     }
   }
   ```
+- **Notes**: `collection_account` is the organisation's SafeHaven sub-account, the one donors pay into by bank transfer. It is returned in full because staff share it. It is `null` until the sub-account has been provisioned. The settlement account, where withdrawals go, stays masked and is on `/merchant/settings`.
 
 ### Merchant: Settings
 

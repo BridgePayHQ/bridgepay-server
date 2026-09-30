@@ -88,6 +88,7 @@ export class MerchantsService {
       staff_first_name: staff.firstname,
       total_balance_kobo: totalBalanceKobo,
       currency_code: 'NGN' as const,
+      collection_account: this.toCollectionView(merchant),
       giving_this_month: giving,
       unread_notifications: unread,
       recent_activity: recentActivity,
@@ -239,6 +240,19 @@ export class MerchantsService {
       email: s.email,
       role: s.role,
       is_me: id === meId,
+    };
+  }
+
+  /**
+   * The account donors pay into. Shown in full: staff share it so people can
+   * give by bank transfer. Null until SafeHaven has provisioned it.
+   */
+  private toCollectionView(merchant: MerchantDocument) {
+    if (!merchant.account_number) return null;
+    return {
+      bank_name: merchant.bank,
+      account_number: merchant.account_number,
+      account_name: merchant.account_name ?? merchant.name,
     };
   }
 
