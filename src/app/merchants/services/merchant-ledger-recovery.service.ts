@@ -9,6 +9,12 @@ import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
 import { Donation, DonationDocument } from '../schemas/donation.schema';
 import { Purpose, PurposeDocument } from '../schemas/purpose.schema';
 import {
+  PURPOSE_MOVE_SETTLED,
+  PurposeMove,
+  PurposeMoveDocument,
+  moveMarkers,
+} from '../schemas/purpose-move.schema';
+import {
   Withdrawal,
   WithdrawalDocument,
   WithdrawalKind,
@@ -66,6 +72,8 @@ export class MerchantLedgerRecoveryService {
     private readonly donationModel: Model<DonationDocument>,
     @InjectModel(Purpose.name)
     private readonly purposeModel: Model<PurposeDocument>,
+    @InjectModel(PurposeMove.name)
+    private readonly moveModel: Model<PurposeMoveDocument>,
     private readonly configService: ConfigService,
     private readonly safeHavenService: SafeHavenService,
     private readonly withdrawals: WithdrawalsService,
@@ -243,14 +251,19 @@ export class MerchantLedgerRecoveryService {
 
   /**
    * The invariant: purpose balance = Σ credited net gifts − Σ debits of
-   * withdrawals that actually left the purpose. Any difference is money the
-   * cached balance has lost or gained through an interrupted write.
+   * withdrawals that actually left the purpose + Σ moves in − Σ moves out.
+   * Any difference is money the cached balance has lost or gained through an
+   * interrupted write.
+   *
+   * A move counts once both legs are applied. One caught mid-flight counts
+   * leg by leg, read from the markers it leaves on each purpose, so a move
+   * in progress never shows up as a discrepancy.
    */
   async reconcile(merchantId: string): Promise<{
     ok: boolean;
     purposes: PurposeReconciliation[];
   }> {
-    const [purposes, credits, debits] = await Promise.all([
+    const [purposes, credits, debits, movedOut, movedIn] = await Promise.all([
       this.purposeModel.find({ merchant_id: merchantId }).lean(),
       this.donationModel.aggregate<{ _id: string; net_kobo: number }>([
         { $match: { merchant_id: merchantId, credited_at: { $ne: null } } },
@@ -285,12 +298,46 @@ export class MerchantLedgerRecoveryService {
           },
         },
       ]),
+      this.movedTotals(merchantId, '$from_purpose_id'),
+      this.movedTotals(merchantId, '$to_purpose_id'),
     ]);
     const credit = new Map(credits.map((c) => [c._id, c.net_kobo]));
     const debit = new Map(debits.map((d) => [d._id, d.total_kobo]));
+
+    // Moves still in flight: count only the legs that have been applied.
+    const markerIds = purposes.flatMap((p) =>
+      (p.pending_moves ?? []).map((marker) => marker.split(':')[0]),
+    );
+    const inFlight = markerIds.length
+      ? await this.moveModel
+          .find({
+            _id: {
+              $in: [...new Set(markerIds)]
+                .filter((id) => Types.ObjectId.isValid(id))
+                .map((id) => new Types.ObjectId(id)),
+            },
+            status: { $nin: PURPOSE_MOVE_SETTLED },
+          })
+          .lean()
+      : [];
+    const inFlightNet = (purposeId: string, pending: string[]): number =>
+      inFlight.reduce((net, move) => {
+        const markers = moveMarkers(String(move._id));
+        if (move.from_purpose_id === purposeId && pending.includes(markers.out))
+          net -= move.amount_kobo;
+        if (move.to_purpose_id === purposeId && pending.includes(markers.in))
+          net += move.amount_kobo;
+        return net;
+      }, 0);
+
     const rows = purposes.map((p) => {
       const id = String(p._id);
-      const expected = (credit.get(id) ?? 0) - (debit.get(id) ?? 0);
+      const expected =
+        (credit.get(id) ?? 0) -
+        (debit.get(id) ?? 0) +
+        (movedIn.get(id) ?? 0) -
+        (movedOut.get(id) ?? 0) +
+        inFlightNet(id, p.pending_moves ?? []);
       return {
         purpose_id: id,
         name: p.name,
@@ -300,6 +347,26 @@ export class MerchantLedgerRecoveryService {
       };
     });
     return { ok: rows.every((r) => r.diff_kobo === 0), purposes: rows };
+  }
+
+  /** Settled moves summed per purpose, keyed by the side given. */
+  private async movedTotals(
+    merchantId: string,
+    side: '$from_purpose_id' | '$to_purpose_id',
+  ): Promise<Map<string, number>> {
+    const rows = await this.moveModel.aggregate<{
+      _id: string;
+      total_kobo: number;
+    }>([
+      {
+        $match: {
+          merchant_id: merchantId,
+          status: { $in: PURPOSE_MOVE_SETTLED },
+        },
+      },
+      { $group: { _id: side, total_kobo: { $sum: '$amount_kobo' } } },
+    ]);
+    return new Map(rows.map((r) => [r._id, r.total_kobo]));
   }
 
   /** Sets each purpose balance to what the ledger says it should be. Audited. */
@@ -328,7 +395,7 @@ export class MerchantLedgerRecoveryService {
         merchantId,
         type: MerchantNotificationType.ACCOUNT,
         title: 'Balances corrected',
-        message: `BridgePay operations corrected ${repaired.length} purpose balance${repaired.length === 1 ? '' : 's'} to match your gifts and withdrawals.`,
+        message: `BridgePay operations corrected ${repaired.length} balance${repaired.length === 1 ? '' : 's'} to match your records.`,
       });
     }
     return { repaired, after: await this.reconcile(merchantId) };

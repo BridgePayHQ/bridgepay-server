@@ -42,6 +42,7 @@ describe('PurposesService', () => {
     countDocuments: jest.fn(),
     exists: jest.fn(),
     create: jest.fn(),
+    updateOne: jest.fn(),
   };
   const merchantsService = { getContext: jest.fn() };
   const range = {
@@ -70,6 +71,7 @@ describe('PurposesService', () => {
           purposeDoc({ balance_kobo: 12_500 }),
         ]),
     });
+    purposeModel.updateOne.mockResolvedValue({ modifiedCount: 1 });
     purposeModel.countDocuments.mockResolvedValue(2);
     purposeModel.exists.mockResolvedValue(null);
     purposeModel.create.mockImplementation((fields: Record<string, unknown>) =>
@@ -173,13 +175,50 @@ describe('PurposesService', () => {
       ).rejects.toBeInstanceOf(ValidationException);
     });
 
-    it('soft-deletes an empty, non-default purpose', async () => {
-      const purpose = purposeDoc();
-      purposeModel.findOne.mockResolvedValue(purpose);
+    it('soft-deletes an empty, non-default purpose in one guarded write', async () => {
+      purposeModel.findOne.mockResolvedValue(purposeDoc());
+
       await service.remove('staff', buildingId.toString());
-      expect(purpose.status).toBe(PurposeStatus.DELETED);
-      expect(purpose.deleted_at).toBeInstanceOf(Date);
-      expect(purpose.save).toHaveBeenCalled();
+
+      const [filter, update] = purposeModel.updateOne.mock.calls[0] as [
+        Record<string, unknown>,
+        { $set: { status: string; deleted_at: Date } },
+      ];
+      // The write itself re-checks everything the delete depends on.
+      expect(filter).toMatchObject({
+        _id: buildingId,
+        status: PurposeStatus.ACTIVE,
+        balance_kobo: { $lte: 0 },
+      });
+      expect(filter.$or).toEqual([
+        { pending_moves: { $exists: false } },
+        { pending_moves: { $size: 0 } },
+      ]);
+      expect(update.$set.status).toBe(PurposeStatus.DELETED);
+      expect(update.$set.deleted_at).toBeInstanceOf(Date);
+    });
+
+    it('refuses when money landed or a move started after the checks', async () => {
+      purposeModel.findOne.mockResolvedValue(purposeDoc());
+      purposeModel.updateOne.mockResolvedValue({ modifiedCount: 0 });
+
+      await expect(
+        service.remove('staff', buildingId.toString()),
+      ).rejects.toThrow(/Money is moving into or out of this purpose/);
+    });
+
+    it('speaks of pockets to a business', async () => {
+      merchantsService.getContext.mockResolvedValue({
+        merchant: { _id: merchantId, type: 'business' },
+        staff: { _id: new Types.ObjectId(), role: MerchantRole.OWNER },
+      });
+      purposeModel.findOne.mockResolvedValue(
+        purposeDoc({ _id: generalId, is_default: true }),
+      );
+
+      await expect(
+        service.remove('staff', generalId.toString()),
+      ).rejects.toThrow('The General pocket can’t be deleted.');
     });
   });
 

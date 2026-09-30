@@ -4,6 +4,11 @@ import { Model, Types } from 'mongoose';
 import { Donation, DonationDocument } from '../schemas/donation.schema';
 import { Withdrawal, WithdrawalDocument } from '../schemas/withdrawal.schema';
 import { Purpose, PurposeDocument } from '../schemas/purpose.schema';
+import {
+  PURPOSE_MOVE_SETTLED,
+  PurposeMove,
+  PurposeMoveDocument,
+} from '../schemas/purpose-move.schema';
 
 /** Africa/Lagos is UTC+1 all year, so a month boundary is 23:00 UTC the day before. */
 const LAGOS_OFFSET_HOURS = 1;
@@ -24,12 +29,20 @@ export interface RaisedByPurpose {
 /** What the app renders as one row of "recent activity". */
 export interface ActivityItem {
   id: string;
-  type: 'donation' | 'withdrawal';
+  /**
+   * `move_in` / `move_out`: money moved between two of the organisation's
+   * own purposes. Only listed for one purpose at a time, never in the
+   * organisation-wide feed, where the two sides would cancel out.
+   */
+  type: 'donation' | 'withdrawal' | 'move_in' | 'move_out';
+  /** For a move: the name of the purpose on the other side. */
   counterparty_name: string | null;
   purpose_name: string;
   amount_kobo: number;
   created_at: string;
 }
+
+type MoveRow = PurposeMove & { _id: Types.ObjectId };
 
 /**
  * Read-only ledger queries shared by the dashboard, purposes and
@@ -45,6 +58,8 @@ export class MerchantActivityService {
     private readonly withdrawalModel: Model<WithdrawalDocument>,
     @InjectModel(Purpose.name)
     private readonly purposeModel: Model<PurposeDocument>,
+    @InjectModel(PurposeMove.name)
+    private readonly moveModel: Model<PurposeMoveDocument>,
   ) {}
 
   /** Parses "YYYY-MM" (or the current Lagos month) into UTC bounds. */
@@ -116,7 +131,8 @@ export class MerchantActivityService {
 
   /**
    * The latest donations and withdrawals merged by time. Optionally limited
-   * to one purpose and one month (the purpose detail screen).
+   * to one purpose and one month (the purpose detail screen), in which case
+   * money moved into or out of that purpose from another is listed too.
    */
   async recentActivity(
     merchantId: string,
@@ -129,7 +145,23 @@ export class MerchantActivityService {
       ? { purpose_id: options.purposeId }
       : {};
 
-    const [donations, withdrawals] = await Promise.all([
+    const { purposeId } = options;
+    // Moves belong to one purpose's history only; the organisation-wide feed
+    // skips the query altogether.
+    const movesPromise: Promise<MoveRow[]> = purposeId
+      ? this.moveModel
+          .find({
+            merchant_id: merchantId,
+            status: { $in: PURPOSE_MOVE_SETTLED },
+            $or: [{ from_purpose_id: purposeId }, { to_purpose_id: purposeId }],
+            ...timeFilter,
+          })
+          .sort({ created_at: -1 })
+          .limit(options.limit)
+          .lean<MoveRow[]>()
+          .exec()
+      : Promise.resolve([]);
+    const [donations, withdrawals, moves] = await Promise.all([
       this.donationModel
         .find({ merchant_id: merchantId, ...purposeFilter, ...timeFilter })
         .sort({ created_at: -1 })
@@ -140,11 +172,16 @@ export class MerchantActivityService {
         .sort({ created_at: -1 })
         .limit(options.limit)
         .lean(),
+      movesPromise,
     ]);
 
     const purposeIds = new Set<string>();
     for (const d of donations) purposeIds.add(d.purpose_id);
     for (const w of withdrawals) purposeIds.add(w.purpose_id);
+    for (const m of moves) {
+      purposeIds.add(m.from_purpose_id);
+      purposeIds.add(m.to_purpose_id);
+    }
     const names = await this.purposeNames([...purposeIds]);
 
     const items: ActivityItem[] = [
@@ -164,6 +201,18 @@ export class MerchantActivityService {
         amount_kobo: w.amount_kobo,
         created_at: w.created_at.toISOString(),
       })),
+      ...moves.map((m) => {
+        const isOut = m.from_purpose_id === purposeId;
+        const other = isOut ? m.to_purpose_id : m.from_purpose_id;
+        return {
+          id: String(m._id),
+          type: isOut ? ('move_out' as const) : ('move_in' as const),
+          counterparty_name: names.get(other) ?? null,
+          purpose_name: names.get(purposeId ?? '') ?? 'Purpose',
+          amount_kobo: m.amount_kobo,
+          created_at: m.created_at.toISOString(),
+        };
+      }),
     ];
     items.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
     return items.slice(0, options.limit);

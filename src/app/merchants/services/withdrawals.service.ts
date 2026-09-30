@@ -516,7 +516,7 @@ export class WithdrawalsService {
           response.message || 'Transfer failed',
         );
         throw new ProviderException(
-          'The bank transfer was rejected. Nothing has left your purpose.',
+          `The bank transfer was rejected. Nothing has left ${purpose.name}.`,
           ErrorCodes.PROVIDER_ERROR,
           'safehaven',
           'transfers.transfer',
@@ -538,7 +538,7 @@ export class WithdrawalsService {
         err,
       );
       throw new ProviderException(
-        'We couldn’t reach the bank to send this payout. Nothing has left your purpose — please try again.',
+        `We couldn’t reach the bank to send this payout. Nothing has left ${purpose.name} — please try again.`,
         ErrorCodes.PROVIDER_ERROR,
         'safehaven',
         'transfers.transfer',
@@ -607,7 +607,7 @@ export class WithdrawalsService {
               ? `${beneficiary.account_name}, ${destination}`
               : destination
           }.`
-        : `${amount} could not be sent and has been returned to the purpose.`,
+        : `${amount} could not be sent and has been returned to your balance.`,
       referenceType: 'withdrawal',
       referenceId: withdrawal._id.toString(),
     });

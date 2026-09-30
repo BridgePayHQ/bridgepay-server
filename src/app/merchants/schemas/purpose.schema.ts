@@ -78,9 +78,20 @@ export class Purpose {
   @Prop({ default: false })
   is_default: boolean;
 
-  /** What the purpose currently holds — donations in minus withdrawals out. */
+  /**
+   * What the purpose currently holds: money received, minus withdrawals and
+   * transfers out, plus or minus moves between purposes.
+   */
   @Prop({ default: 0 })
   balance_kobo: number;
+
+  /**
+   * Markers of moves in flight that touch this purpose (see
+   * purpose-move.schema.ts). Empty except for the moment a move is being
+   * applied; a purpose cannot be deleted while it is not empty.
+   */
+  @Prop({ type: [String], default: [] })
+  pending_moves: string[];
 
   @Prop({
     type: String,

@@ -5,6 +5,8 @@ import { AuditModule } from '../audit/audit.module';
 import { KYCModule } from '../master/kyc/kyc.module';
 import { MerchantTransfersController } from './controllers/merchant-transfers.controller';
 import { MerchantTransfersService } from './services/merchant-transfers.service';
+import { PurposeMovesService } from './services/purpose-moves.service';
+import { PurposeMove, PurposeMoveSchema } from './schemas/purpose-move.schema';
 import { MerchantTransferLimitsService } from './services/merchant-transfer-limits.service';
 import { FeeService } from '../transfers/services/fee.service';
 import {
@@ -67,6 +69,7 @@ import { OrganisationTypesController } from './controllers/organisation-types.co
       { name: MerchantNotification.name, schema: MerchantNotificationSchema },
       { name: Withdrawal.name, schema: WithdrawalSchema },
       { name: WithdrawalQuote.name, schema: WithdrawalQuoteSchema },
+      { name: PurposeMove.name, schema: PurposeMoveSchema },
       // Shared with consumer registration so its session guard works here.
       { name: RegistrationSession.name, schema: RegistrationSessionSchema },
     ]),
@@ -93,6 +96,7 @@ import { OrganisationTypesController } from './controllers/organisation-types.co
     MerchantsService,
     MerchantActivityService,
     PurposesService,
+    PurposeMovesService,
     DonationsService,
     WithdrawalsService,
     MerchantTransfersService,

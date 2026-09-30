@@ -41,3 +41,20 @@ export function incomingTerms(
 ): IncomingTerms {
   return type === OrganisationType.BUSINESS ? BUSINESS_TERMS : NON_PROFIT_TERMS;
 }
+
+/**
+ * What an organisation calls the buckets its money sits in: a non-profit
+ * has purposes, a business has pockets. Same records either way.
+ */
+export interface BucketTerms {
+  one: string;
+  many: string;
+}
+
+export function bucketTerms(
+  type: OrganisationType | string | null | undefined,
+): BucketTerms {
+  return type === OrganisationType.BUSINESS
+    ? { one: 'pocket', many: 'pockets' }
+    : { one: 'purpose', many: 'purposes' };
+}

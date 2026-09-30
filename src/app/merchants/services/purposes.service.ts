@@ -12,13 +12,15 @@ import { CreatePurposeDto } from '../dtos/purposes.dto';
 import { MerchantActivityService } from './merchant-activity.service';
 import { MerchantsService } from './merchants.service';
 import { assertRole, CAN_MANAGE_PURPOSES } from '../merchant-roles';
+import { bucketTerms } from '../organisation-terms';
+import { OrganisationType } from '../schemas/merchant.schema';
 
 const MAX_PURPOSES = 50;
 
 /**
- * Giving purposes (tithe, building fund, zakat…) and what each raised in a
- * month. All amounts are kobo; "raised" figures come from the donations
- * ledger.
+ * Purposes (tithe, building fund, zakat… for a non-profit; called "pockets"
+ * for a business) and what each raised in a month. All amounts are kobo;
+ * "raised" figures come from the donations ledger.
  */
 @Injectable()
 export class PurposesService {
@@ -41,7 +43,8 @@ export class PurposesService {
 
   async create(staffId: string, dto: CreatePurposeDto) {
     const { merchant, staff } = await this.merchantsService.getContext(staffId);
-    assertRole(staff, CAN_MANAGE_PURPOSES, 'add a purpose');
+    const word = bucketTerms(merchant.type);
+    assertRole(staff, CAN_MANAGE_PURPOSES, `add a ${word.one}`);
     const merchantId = merchant._id.toString();
     const name = dto.name.trim();
 
@@ -58,14 +61,14 @@ export class PurposesService {
     ]);
     if (count >= MAX_PURPOSES) {
       throw new ValidationException(
-        `An organisation can have up to ${MAX_PURPOSES} purposes.`,
-        { name: ['Delete a purpose you no longer use first.'] },
+        `An organisation can have up to ${MAX_PURPOSES} ${word.many}.`,
+        { name: [`Delete a ${word.one} you no longer use first.`] },
         ErrorCodes.VALIDATION_ERROR,
       );
     }
     if (duplicate) {
       throw new ValidationException(
-        'A purpose with this name already exists.',
+        `A ${word.one} with this name already exists.`,
         { name: ['Choose a different name.'] },
         ErrorCodes.RESOURCE_ALREADY_EXISTS,
       );
@@ -83,7 +86,11 @@ export class PurposesService {
 
   async rename(staffId: string, purposeId: string, name: string) {
     const { merchant, staff } = await this.merchantsService.getContext(staffId);
-    assertRole(staff, CAN_MANAGE_PURPOSES, 'rename a purpose');
+    assertRole(
+      staff,
+      CAN_MANAGE_PURPOSES,
+      `rename a ${bucketTerms(merchant.type).one}`,
+    );
     const purpose = await this.findActive(merchant._id.toString(), purposeId);
     purpose.name = name.trim();
     await purpose.save();
@@ -93,14 +100,15 @@ export class PurposesService {
   /** Soft-deletes; refused for General (DON-13) and while money is still in it. */
   async remove(staffId: string, purposeId: string): Promise<void> {
     const { merchant, staff } = await this.merchantsService.getContext(staffId);
-    assertRole(staff, CAN_MANAGE_PURPOSES, 'delete a purpose');
+    const word = bucketTerms(merchant.type);
+    assertRole(staff, CAN_MANAGE_PURPOSES, `delete a ${word.one}`);
     const purpose = await this.findActive(merchant._id.toString(), purposeId);
     if (purpose.is_default) {
       throw new ValidationException(
-        'The General purpose can’t be deleted.',
+        `The General ${word.one} can’t be deleted.`,
         {
           id: [
-            'General is where gifts without a purpose land, so it always exists.',
+            'General is where money without a named destination lands, so it always exists.',
           ],
         },
         ErrorCodes.VALIDATION_ERROR,
@@ -108,14 +116,33 @@ export class PurposesService {
     }
     if (purpose.balance_kobo > 0) {
       throw new ValidationException(
-        'Withdraw this purpose’s balance before deleting it.',
-        { id: ['A purpose with money in it can’t be deleted.'] },
+        `Move or withdraw this ${word.one}’s balance before deleting it.`,
+        { id: [`A ${word.one} with money in it can’t be deleted.`] },
         ErrorCodes.VALIDATION_ERROR,
       );
     }
-    purpose.status = PurposeStatus.DELETED;
-    purpose.deleted_at = new Date();
-    await purpose.save();
+    // One guarded write, not check-then-save: a gift or a move landing
+    // between the checks above and this line must not end up in a deleted
+    // purpose. `pending_moves` is non-empty while a move is in flight.
+    const deleted = await this.purposeModel.updateOne(
+      {
+        _id: purpose._id,
+        status: PurposeStatus.ACTIVE,
+        balance_kobo: { $lte: 0 },
+        $or: [
+          { pending_moves: { $exists: false } },
+          { pending_moves: { $size: 0 } },
+        ],
+      },
+      { $set: { status: PurposeStatus.DELETED, deleted_at: new Date() } },
+    );
+    if (deleted.modifiedCount === 0) {
+      throw new ValidationException(
+        `Money is moving into or out of this ${word.one} right now. Try again in a moment.`,
+        { id: [`A ${word.one} with money in it can’t be deleted.`] },
+        ErrorCodes.VALIDATION_ERROR,
+      );
+    }
     this.logger.log(
       `Purpose ${purposeId} deleted for merchant ${merchant._id.toString()}`,
     );
@@ -140,6 +167,9 @@ export class PurposesService {
       month: range.month,
       raised_kobo: items.reduce((s, p) => s + p.raised_kobo, 0),
       donation_count: items.reduce((s, p) => s + p.donation_count, 0),
+      // Whether the app should offer "Move money" between these (pockets are
+      // a business tool; POST /merchant/purposes/move enforces it).
+      can_move: merchant.type === OrganisationType.BUSINESS,
       purposes: items,
     };
   }

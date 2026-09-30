@@ -1,10 +1,13 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsIn,
+  IsInt,
+  IsMongoId,
   IsOptional,
   IsString,
   Matches,
   MaxLength,
+  Min,
   MinLength,
 } from 'class-validator';
 import {
@@ -45,4 +48,20 @@ export class RenamePurposeDto {
   @MinLength(2)
   @MaxLength(40)
   name: string;
+}
+
+/** Move money from one pocket to another (business organisations). */
+export class MovePurposeMoneyDto {
+  @ApiProperty({ description: 'The pocket the money leaves' })
+  @IsMongoId()
+  from_purpose_id: string;
+
+  @ApiProperty({ description: 'The pocket the money goes to' })
+  @IsMongoId()
+  to_purpose_id: string;
+
+  @ApiProperty({ description: 'Amount in kobo', example: 500000 })
+  @IsInt()
+  @Min(1)
+  amount_kobo: number;
 }

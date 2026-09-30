@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Headers,
   HttpCode,
   HttpStatus,
   Param,
@@ -14,10 +15,15 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, ResponseMessage } from '@common/decorators';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { Throttle } from '@nestjs/throttler';
+import { CustomException } from '@common/exceptions/custom.exception';
+import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { PurposesService } from '../services/purposes.service';
+import { PurposeMovesService } from '../services/purpose-moves.service';
 import {
   CreatePurposeDto,
   MonthQueryDto,
+  MovePurposeMoneyDto,
   RenamePurposeDto,
 } from '../dtos/purposes.dto';
 
@@ -26,7 +32,10 @@ import {
 @UseGuards(JwtAuthGuard)
 @ApiBearerAuth()
 export class PurposesController {
-  constructor(private readonly purposesService: PurposesService) {}
+  constructor(
+    private readonly purposesService: PurposesService,
+    private readonly movesService: PurposeMovesService,
+  ) {}
 
   @Get()
   @ApiOperation({ summary: 'The organisation’s active purposes' })
@@ -43,6 +52,32 @@ export class PurposesController {
     @Query() query: MonthQueryDto,
   ) {
     return this.purposesService.getInsight(staffId, query.month);
+  }
+
+  @Post('move')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({
+    summary: 'Move money from one pocket to another (businesses only)',
+  })
+  @ResponseMessage('Money moved')
+  async move(
+    @CurrentUser('id') staffId: string,
+    @Body() dto: MovePurposeMoneyDto,
+    @Headers('x-idempotency-key') idempotencyKey?: string,
+  ) {
+    if (
+      !idempotencyKey ||
+      idempotencyKey.length < 8 ||
+      idempotencyKey.length > 128
+    ) {
+      throw new CustomException(
+        'X-Idempotency-Key header is required (8–128 characters)',
+        HttpStatus.BAD_REQUEST,
+        ErrorCodes.IDEMPOTENCY_KEY_MISSING,
+      );
+    }
+    return this.movesService.move(staffId, dto, idempotencyKey);
   }
 
   @Post()

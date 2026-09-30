@@ -63,6 +63,15 @@ import { MerchantsService } from './services/merchants.service';
 import { AdminMerchantsService } from './services/admin-merchants.service';
 import { MerchantLedgerRecoveryService } from './services/merchant-ledger-recovery.service';
 import { MerchantTransfersService } from './services/merchant-transfers.service';
+import { PurposeMovesService } from './services/purpose-moves.service';
+import { PurposesService } from './services/purposes.service';
+import {
+  PurposeMove,
+  PurposeMoveDocument,
+  PurposeMoveSchema,
+  PurposeMoveStatus,
+  moveMarkers,
+} from './schemas/purpose-move.schema';
 import { MerchantTransferLimitsService } from './services/merchant-transfer-limits.service';
 
 jest.setTimeout(120_000);
@@ -78,6 +87,9 @@ describe('Merchant ledger (integration)', () => {
   let donations: DonationsService;
   let withdrawals: WithdrawalsService;
   let merchantTransfers: MerchantTransfersService;
+  let moves: PurposeMovesService;
+  let purposes: PurposesService;
+  let moveModel: Model<PurposeMoveDocument>;
   let activity: MerchantActivityService;
   let admin: AdminMerchantsService;
   let recovery: MerchantLedgerRecoveryService;
@@ -118,6 +130,7 @@ describe('Merchant ledger (integration)', () => {
           { name: Donation.name, schema: DonationSchema },
           { name: Withdrawal.name, schema: WithdrawalSchema },
           { name: WithdrawalQuote.name, schema: WithdrawalQuoteSchema },
+          { name: PurposeMove.name, schema: PurposeMoveSchema },
           {
             name: MerchantNotification.name,
             schema: MerchantNotificationSchema,
@@ -134,6 +147,8 @@ describe('Merchant ledger (integration)', () => {
         MerchantLedgerRecoveryService,
         MerchantTransfersService,
         MerchantTransferLimitsService,
+        PurposeMovesService,
+        PurposesService,
         {
           provide: TierService,
           useValue: { getTier: () => ({ limits: tierLimits }) },
@@ -163,6 +178,9 @@ describe('Merchant ledger (integration)', () => {
     donations = moduleRef.get(DonationsService);
     withdrawals = moduleRef.get(WithdrawalsService);
     merchantTransfers = moduleRef.get(MerchantTransfersService);
+    moves = moduleRef.get(PurposeMovesService);
+    purposes = moduleRef.get(PurposesService);
+    moveModel = moduleRef.get(getModelToken(PurposeMove.name));
     activity = moduleRef.get(MerchantActivityService);
     admin = moduleRef.get(AdminMerchantsService);
     recovery = moduleRef.get(MerchantLedgerRecoveryService);
@@ -202,6 +220,7 @@ describe('Merchant ledger (integration)', () => {
       purposeModel.deleteMany({}),
       donationModel.deleteMany({}),
       withdrawalModel.deleteMany({}),
+      moveModel.deleteMany({}),
       moduleRef
         .get<Model<unknown>>(getModelToken(WithdrawalQuote.name))
         .deleteMany({}),
@@ -553,6 +572,272 @@ describe('Merchant ledger (integration)', () => {
         .findOne({ reference: pending.reference })
         .lean();
       expect(w!.status).toBe(WithdrawalStatus.FAILED);
+    });
+  });
+
+  // ─── Pockets: moving money between a business's purposes ──────────────────
+
+  describe('moving money between pockets', () => {
+    /** ₦5,000 in; ₦4,925 (492,500 kobo) lands in General after the 1.5% fee. */
+    const FUNDED = 492_500;
+    const becomeBusiness = () =>
+      merchantModel.updateOne(
+        { _id: merchant._id },
+        { $set: { type: OrganisationType.BUSINESS, type_detail: 'Retail' } },
+      );
+    // Through the ledger, not a raw $set, so reconciliation stays meaningful.
+    const fundGeneral = () =>
+      donations.handleCreditWebhook({
+        creditAccountNumber: ACCOUNT_NUMBER,
+        amountNaira: 5000,
+        reference: `fund-${Date.now()}-${Math.random()}`,
+        payerName: 'Chidi Okeke',
+      });
+    const move = (amountKobo: number, key: string) =>
+      moves.move(
+        STAFF_ID,
+        {
+          from_purpose_id: general._id.toString(),
+          to_purpose_id: building._id.toString(),
+          amount_kobo: amountKobo,
+        },
+        key,
+      );
+    const reconciled = async () =>
+      (await recovery.reconcile(merchant._id.toString())).ok;
+    const markersOn = async (id: Types.ObjectId) =>
+      (await purposeModel.findById(id).lean())!.pending_moves ?? [];
+    /** A move record as a crashed process would have left it, two minutes old. */
+    const interrupted = async (amountKobo: number) => {
+      const record = await moveModel.create({
+        merchant_id: merchant._id.toString(),
+        from_purpose_id: general._id.toString(),
+        to_purpose_id: building._id.toString(),
+        amount_kobo: amountKobo,
+        initiated_by: STAFF_ID,
+        status: PurposeMoveStatus.PENDING,
+        reference: `BPM-TEST-${Math.random()}`,
+        idempotency_key: `crash-${Math.random()}`,
+      });
+      await moveModel.collection.updateOne(
+        { _id: record._id },
+        { $set: { created_at: new Date(Date.now() - 2 * 60_000) } },
+      );
+      return record;
+    };
+
+    beforeEach(async () => {
+      await becomeBusiness();
+      await fundGeneral();
+    });
+
+    it('moves the amount, leaves no markers behind and keeps the ledger reconciled', async () => {
+      const result = await move(200_000, 'move-1');
+
+      expect(result).toMatchObject({
+        status: 'completed',
+        amount_kobo: 200_000,
+        from: { name: 'General', balance_kobo: FUNDED - 200_000 },
+        to: { name: 'Building Fund', balance_kobo: 200_000 },
+      });
+      expect(await balanceOf(general._id)).toBe(FUNDED - 200_000);
+      expect(await balanceOf(building._id)).toBe(200_000);
+      const [record] = await moveModel.find({}).lean();
+      expect(record.status).toBe(PurposeMoveStatus.COMPLETED);
+      expect(record.reference).toMatch(/^BPM-/);
+      expect(await markersOn(general._id)).toEqual([]);
+      expect(await markersOn(building._id)).toEqual([]);
+      expect(await reconciled()).toBe(true);
+    });
+
+    it('moves once for a repeated idempotency key', async () => {
+      const first = await move(200_000, 'move-2');
+      const again = await move(200_000, 'move-2');
+
+      expect(again.id).toBe(first.id);
+      expect(await moveModel.countDocuments({})).toBe(1);
+      expect(await balanceOf(general._id)).toBe(FUNDED - 200_000);
+      expect(await balanceOf(building._id)).toBe(200_000);
+    });
+
+    it('never overdraws when two moves race for the same balance', async () => {
+      const results = await Promise.allSettled([
+        move(300_000, 'race-1'),
+        move(300_000, 'race-2'),
+      ]);
+
+      expect(results.map((r) => r.status).sort()).toEqual([
+        'fulfilled',
+        'rejected',
+      ]);
+      expect(await balanceOf(general._id)).toBe(FUNDED - 300_000);
+      expect(await balanceOf(building._id)).toBe(300_000);
+      expect(await markersOn(general._id)).toEqual([]);
+      expect(await markersOn(building._id)).toEqual([]);
+      expect(await reconciled()).toBe(true);
+    });
+
+    it('refuses more than the pocket holds, the same pocket twice and a pocket that is not theirs', async () => {
+      await expect(move(FUNDED + 1, 'bad-1')).rejects.toThrow(
+        /not enough for this move/,
+      );
+      await expect(
+        moves.move(
+          STAFF_ID,
+          {
+            from_purpose_id: general._id.toString(),
+            to_purpose_id: general._id.toString(),
+            amount_kobo: 1_000,
+          },
+          'bad-2',
+        ),
+      ).rejects.toBeInstanceOf(ValidationException);
+      await expect(
+        moves.move(
+          STAFF_ID,
+          {
+            from_purpose_id: general._id.toString(),
+            to_purpose_id: new Types.ObjectId().toString(),
+            amount_kobo: 1_000,
+          },
+          'bad-3',
+        ),
+      ).rejects.toThrow('Pocket not found');
+
+      expect(await balanceOf(general._id)).toBe(FUNDED);
+      expect(await moveModel.countDocuments({})).toBe(0);
+    });
+
+    it('is refused for a non-profit, whose purposes hold designated gifts', async () => {
+      await merchantModel.updateOne(
+        { _id: merchant._id },
+        { $set: { type: OrganisationType.NON_PROFIT } },
+      );
+
+      await expect(move(100_000, 'np-1')).rejects.toMatchObject({
+        status: 403,
+      });
+      expect(await balanceOf(general._id)).toBe(FUNDED);
+    });
+
+    it('finishes a move that died before either leg ran', async () => {
+      await interrupted(100_000);
+
+      expect(await moves.resumeInterrupted()).toBe(1);
+
+      expect(await balanceOf(general._id)).toBe(FUNDED - 100_000);
+      expect(await balanceOf(building._id)).toBe(100_000);
+      const [record] = await moveModel.find({}).lean();
+      expect(record.status).toBe(PurposeMoveStatus.COMPLETED);
+      expect(await reconciled()).toBe(true);
+    });
+
+    it('finishes a move that died after the debit, crediting exactly once', async () => {
+      const record = await interrupted(100_000);
+      const markers = moveMarkers(record._id.toString());
+      // What the dead process had done: held the destination, debited the source.
+      await purposeModel.updateOne(
+        { _id: building._id },
+        { $push: { pending_moves: markers.hold } },
+      );
+      await purposeModel.updateOne(
+        { _id: general._id },
+        {
+          $inc: { balance_kobo: -100_000 },
+          $push: { pending_moves: markers.out },
+        },
+      );
+      // Caught mid-flight, the ledger still adds up: the debit leg is counted.
+      expect(await reconciled()).toBe(true);
+
+      await moves.resumeInterrupted();
+      await moves.resumeInterrupted(); // a second pass changes nothing
+
+      expect(await balanceOf(general._id)).toBe(FUNDED - 100_000);
+      expect(await balanceOf(building._id)).toBe(100_000);
+      expect(await markersOn(general._id)).toEqual([]);
+      expect(await markersOn(building._id)).toEqual([]);
+      expect(await reconciled()).toBe(true);
+    });
+
+    it('closes an interrupted move as failed when the money is no longer there', async () => {
+      await interrupted(FUNDED + 50_000);
+
+      await moves.resumeInterrupted();
+
+      const [record] = await moveModel.find({}).lean();
+      expect(record.status).toBe(PurposeMoveStatus.FAILED);
+      expect(await balanceOf(general._id)).toBe(FUNDED);
+      expect(await balanceOf(building._id)).toBe(0);
+      expect(await markersOn(building._id)).toEqual([]);
+      expect(await reconciled()).toBe(true);
+    });
+
+    it('leaves a move younger than a minute to the request that owns it', async () => {
+      const record = await interrupted(100_000);
+      await moveModel.collection.updateOne(
+        { _id: record._id },
+        { $set: { created_at: new Date() } },
+      );
+
+      expect(await moves.resumeInterrupted()).toBe(0);
+      expect(await balanceOf(general._id)).toBe(FUNDED);
+    });
+
+    it('will not delete a pocket that money is on its way to', async () => {
+      const record = await interrupted(100_000);
+      await purposeModel.updateOne(
+        { _id: building._id },
+        { $push: { pending_moves: moveMarkers(record._id.toString()).hold } },
+      );
+
+      await expect(
+        purposes.remove(STAFF_ID, building._id.toString()),
+      ).rejects.toThrow(/Money is moving into or out of this pocket/);
+
+      await moves.resumeInterrupted();
+      expect(await balanceOf(building._id)).toBe(100_000);
+    });
+
+    it('shows the move in each pocket’s own history, and not in the organisation feed', async () => {
+      await move(200_000, 'history-1');
+      const merchantId = merchant._id.toString();
+
+      const inGeneral = await activity.recentActivity(merchantId, {
+        limit: 10,
+        purposeId: general._id.toString(),
+      });
+      const inBuilding = await activity.recentActivity(merchantId, {
+        limit: 10,
+        purposeId: building._id.toString(),
+      });
+      const feed = await activity.recentActivity(merchantId, { limit: 10 });
+
+      expect(
+        inGeneral.map((i) => [i.type, i.counterparty_name, i.amount_kobo]),
+      ).toContainEqual(['move_out', 'Building Fund', 200_000]);
+      expect(
+        inBuilding.map((i) => [i.type, i.counterparty_name, i.amount_kobo]),
+      ).toEqual([['move_in', 'General', 200_000]]);
+      expect(feed.map((i) => i.type)).toEqual(['donation']);
+    });
+
+    it('lets a withdrawal leave a pocket that was filled by a move', async () => {
+      await move(200_000, 'then-withdraw');
+      const quote = await withdrawals.quote(STAFF_ID, {
+        purpose_id: building._id.toString(),
+        amount_kobo: 100_000,
+      });
+      await withdrawals.create(
+        STAFF_ID,
+        { quote_id: quote.quote_id, pin: '1234' },
+        'pocket-payout',
+      );
+
+      expect(await balanceOf(building._id)).toBe(
+        200_000 - 100_000 - PAYOUT_FEE_KOBO,
+      );
+      expect(await reconciled()).toBe(true);
     });
   });
 

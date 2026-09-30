@@ -1217,7 +1217,21 @@ Consumes the link token, sets the password and signs every device out.
 - **Auth Required**: Yes
 - **POST Body**: `{ "name": "Building Fund", "icon": "building", "color": "purple" }` — icons `chart|building|heart|gift|academic|home|sparkles|globe|users|book`, colours `purple|violet|green|forest|orange|gold|red|wine`.
 - **PATCH Body**: `{ "name": "Building Fund" }`
-- **DELETE**: refused for General (DON-13) and for a purpose that still holds a balance. Soft-deletes.
+- **DELETE**: refused for General (DON-13), for a purpose that still holds a balance, and while a move is in flight to or from it. The delete is one guarded write, so money that lands during the request is never left in a deleted purpose. Soft-deletes.
+- A purpose is called a **pocket** for a `business` organisation. It is the same record and the same routes; only error messages and the merchant app's wording differ.
+
+### Merchant Purposes: Move Money (pockets)
+
+Moves money from one of a business's pockets to another. Nothing leaves the organisation, so there is no fee and no passcode.
+
+- **URL**: `/merchant/purposes/move`
+- **Method**: `POST` (20 a minute)
+- **Headers**: `X-Idempotency-Key` (required, 8–128 chars). The same key returns the same move, and finishes it first if an earlier attempt was interrupted.
+- **Request Body**: `{ "from_purpose_id": "...", "to_purpose_id": "...", "amount_kobo": 500000 }`
+- **Success Response**: `{ "data": { "id", "reference": "BPM-…", "status": "completed", "amount_kobo", "from": { "id", "name", "balance_kobo" }, "to": { "id", "name", "balance_kobo" }, "created_at" } }`
+- **Who**: `business` organisations that are `ACTIVE` or `PENDING_APPROVAL`, staff who are `owner`, `admin` or `treasurer`. Anyone else gets `403` / `1004`. A non-profit's purposes hold money donors gave for a stated purpose, so they are not moved here.
+- **Errors**: `400` / `5002` when the source does not hold the amount; `400` / `2001` for the same pocket on both sides; `404` when either pocket is not an active pocket of this organisation.
+- **How it stays correct**: the move is recorded (`merchant_purpose_moves`), then the destination is held, the source debited and the destination credited. Each step is a single atomic update that leaves a marker in the purpose's `pending_moves` and does nothing if its marker is already there, so the request, a retry and the once-a-minute recovery job can all run it and the balances change exactly once. Ledger reconciliation counts settled moves, and the applied legs of one caught mid-flight.
 
 ### Merchant Purposes: Insight
 
@@ -1227,15 +1241,15 @@ A month of giving, in total and per purpose.
 - **Method**: `GET`
 - **Success Response**:
   ```json
-  { "data": { "month": "2026-09", "raised_kobo": 350000, "donation_count": 3, "purposes": [ { ...purpose, "raised_kobo": 350000, "donation_count": 3 } ] } }
+  { "data": { "month": "2026-09", "raised_kobo": 350000, "donation_count": 3, "can_move": false, "purposes": [ { ...purpose, "raised_kobo": 350000, "donation_count": 3 } ] } }
   ```
-  `GET /merchant/dashboard` → `giving_this_month: { raised_kobo, donation_count }` is the same total for the current month.
+  `GET /merchant/dashboard` → `giving_this_month: { raised_kobo, donation_count }` is the same total for the current month. `can_move` is true for a `business`, whose app then offers "Move money" between pockets.
 
 ### Merchant Purposes: Detail
 
 - **URL**: `/merchant/purposes/:id?month=YYYY-MM`
 - **Method**: `GET`
-- **Success Response**: `{ "data": { "month", "purpose": { ...insight item }, "activity": [ { "id", "type": "donation" | "withdrawal", "counterparty_name", "purpose_name", "amount_kobo", "created_at" } ] } }`
+- **Success Response**: `{ "data": { "month", "purpose": { ...insight item }, "activity": [ { "id", "type": "donation" | "withdrawal" | "move_in" | "move_out", "counterparty_name", "purpose_name", "amount_kobo", "created_at" } ] } }`. For a move, `counterparty_name` is the pocket on the other side. Moves appear here only, not in the dashboard's `recent_activity`.
 
 ### Merchant Donations: List
 

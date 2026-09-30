@@ -5,6 +5,7 @@ import { MerchantActivityService } from './merchant-activity.service';
 import { Donation } from '../schemas/donation.schema';
 import { Withdrawal } from '../schemas/withdrawal.schema';
 import { Purpose } from '../schemas/purpose.schema';
+import { PurposeMove } from '../schemas/purpose-move.schema';
 
 /** Chainable stub for `model.find().sort().limit().select().lean()`. */
 function findChain(result: unknown[]) {
@@ -17,10 +18,22 @@ function findChain(result: unknown[]) {
   return jest.fn().mockReturnValue(chain);
 }
 
+/** Chainable stub for `model.find().sort().limit().lean().exec()`. */
+function execChain(result: unknown[]) {
+  const chain = {
+    sort: jest.fn().mockReturnThis(),
+    limit: jest.fn().mockReturnThis(),
+    lean: jest.fn().mockReturnThis(),
+    exec: jest.fn().mockResolvedValue(result),
+  };
+  return jest.fn().mockReturnValue(chain);
+}
+
 describe('MerchantActivityService', () => {
   const donationModel = { find: findChain([]), aggregate: jest.fn() };
   const withdrawalModel = { find: findChain([]) };
   const purposeModel = { find: findChain([]) };
+  const moveModel = { find: execChain([]) };
   let service: MerchantActivityService;
 
   beforeEach(async () => {
@@ -31,6 +44,7 @@ describe('MerchantActivityService', () => {
         { provide: getModelToken(Donation.name), useValue: donationModel },
         { provide: getModelToken(Withdrawal.name), useValue: withdrawalModel },
         { provide: getModelToken(Purpose.name), useValue: purposeModel },
+        { provide: getModelToken(PurposeMove.name), useValue: moveModel },
       ],
     }).compile();
     service = moduleRef.get(MerchantActivityService);
@@ -100,6 +114,48 @@ describe('MerchantActivityService', () => {
       expect(items[0].counterparty_name).toBe('GRACE CHAPEL');
       expect(items[1].counterparty_name).toBeNull();
       expect(items[1].purpose_name).toBe('General');
+      // The organisation-wide feed never asks for moves between purposes.
+      expect(moveModel.find).not.toHaveBeenCalled();
+    });
+
+    it('lists money moved in and out when asked for one purpose', async () => {
+      const general = new Types.ObjectId();
+      const tax = new Types.ObjectId();
+      donationModel.find = findChain([]);
+      withdrawalModel.find = findChain([]);
+      moveModel.find = execChain([
+        {
+          _id: new Types.ObjectId(),
+          from_purpose_id: general.toString(),
+          to_purpose_id: tax.toString(),
+          amount_kobo: 50_000,
+          created_at: new Date('2026-09-28T12:00:00Z'),
+        },
+        {
+          _id: new Types.ObjectId(),
+          from_purpose_id: tax.toString(),
+          to_purpose_id: general.toString(),
+          amount_kobo: 20_000,
+          created_at: new Date('2026-09-28T09:00:00Z'),
+        },
+      ]);
+      purposeModel.find = findChain([
+        { _id: general, name: 'General' },
+        { _id: tax, name: 'Tax' },
+      ]);
+
+      const items = await service.recentActivity('m1', {
+        limit: 5,
+        purposeId: general.toString(),
+      });
+
+      expect(
+        items.map((i) => [i.type, i.counterparty_name, i.amount_kobo]),
+      ).toEqual([
+        ['move_out', 'Tax', 50_000],
+        ['move_in', 'Tax', 20_000],
+      ]);
+      expect(items.every((i) => i.purpose_name === 'General')).toBe(true);
     });
   });
 });
