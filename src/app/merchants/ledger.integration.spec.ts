@@ -558,7 +558,7 @@ describe('Merchant ledger (integration)', () => {
 
   // ─── Transfers to other accounts ──────────────────────────────────────────
 
-  describe('business transfers', () => {
+  describe('transfers to other accounts', () => {
     const RECIPIENT = { bank_code: '000015', account_number: '2000000001' };
 
     const becomeBusiness = () =>
@@ -595,33 +595,37 @@ describe('Merchant ledger (integration)', () => {
       });
     });
 
-    it('is refused for a non-profit at every step and offered as unavailable', async () => {
+    it('is open to a business exactly as it is to a non-profit', async () => {
+      // Every other test here runs as the default non-profit organisation.
+      await becomeBusiness();
       await fund(general._id, 100_000);
 
-      await expect(merchantTransfers.getBanks(STAFF_ID)).rejects.toBeInstanceOf(
-        CustomException,
-      );
-      await expect(
-        merchantTransfers.resolve(STAFF_ID, RECIPIENT),
-      ).rejects.toBeInstanceOf(CustomException);
-      await expect(quoteFor(50_000)).rejects.toThrow(
-        /business organisations only/,
+      const overview = await withdrawals.getOverview(STAFF_ID);
+      expect(overview.transfers).toMatchObject({
+        can_transfer: true,
+        blocked_reason: null,
+      });
+
+      const quote = await quoteFor(50_000);
+      await expect(send(quote.quote_id, 'business-1')).resolves.toMatchObject({
+        kind: 'transfer',
+        status: 'completed',
+      });
+      expect(await balanceOf(general._id)).toBe(100_000 - 52_500);
+    });
+
+    it('answers 403, not 401, when the organisation may not transfer', async () => {
+      await merchantModel.updateOne(
+        { _id: merchant._id },
+        { $set: { status: MerchantStatus.SUSPENDED } },
       );
 
-      const overview = await withdrawals.getOverview(STAFF_ID);
-      expect(overview.transfers).toEqual({
-        available: false,
-        can_transfer: false,
-        blocked_reason: null,
-        limits: null,
-      });
-      expect(transfers.nameEnquiry).not.toHaveBeenCalled();
-      expect(await balanceOf(general._id)).toBe(100_000);
+      const refusal = merchantTransfers.getBanks(STAFF_ID);
+      await expect(refusal).rejects.toBeInstanceOf(CustomException);
+      await expect(refusal).rejects.toMatchObject({ status: 403 });
     });
 
     it('lists BridgePay first, then the banks by name', async () => {
-      await becomeBusiness();
-
       const banks = await merchantTransfers.getBanks(STAFF_ID);
 
       expect(banks).toEqual([
@@ -636,7 +640,6 @@ describe('Merchant ledger (integration)', () => {
     });
 
     it('sends to the confirmed recipient, debiting amount plus fee from the purpose', async () => {
-      await becomeBusiness();
       await fund(general._id, 100_000);
 
       const recipient = await merchantTransfers.resolve(STAFF_ID, RECIPIENT);
@@ -691,7 +694,6 @@ describe('Merchant ledger (integration)', () => {
     });
 
     it('uses the bank’s name for the recipient, never one sent by the client', async () => {
-      await becomeBusiness();
       await fund(general._id, 100_000);
 
       const quote = await quoteFor(50_000, { account_name: 'SOMEONE ELSE' });
@@ -700,7 +702,6 @@ describe('Merchant ledger (integration)', () => {
     });
 
     it('refunds the purpose when the bank rejects the transfer', async () => {
-      await becomeBusiness();
       await fund(general._id, 100_000);
       const quote = await quoteFor(50_000);
       transfers.transfer.mockRejectedValueOnce(new Error('ECONNRESET'));
@@ -715,7 +716,6 @@ describe('Merchant ledger (integration)', () => {
     });
 
     it('a transfer quote cannot be confirmed as a withdrawal, nor the reverse', async () => {
-      await becomeBusiness();
       await fund(general._id, 200_000);
       const transferQuote = await quoteFor(50_000);
       const withdrawalQuote = await withdrawals.quote(STAFF_ID, {
@@ -740,7 +740,6 @@ describe('Merchant ledger (integration)', () => {
     });
 
     it('returns the same transfer for a repeated idempotency key', async () => {
-      await becomeBusiness();
       await fund(general._id, 100_000);
       const quote = await quoteFor(50_000);
 
@@ -753,7 +752,6 @@ describe('Merchant ledger (integration)', () => {
     });
 
     it('refuses the organisation’s own BridgePay account and unknown banks', async () => {
-      await becomeBusiness();
       await fund(general._id, 100_000);
 
       await expect(
@@ -772,7 +770,6 @@ describe('Merchant ledger (integration)', () => {
     });
 
     it('refuses an account the bank cannot confirm', async () => {
-      await becomeBusiness();
       await fund(general._id, 100_000);
       transfers.nameEnquiry.mockRejectedValue(new Error('Account not found'));
 
@@ -785,7 +782,6 @@ describe('Merchant ledger (integration)', () => {
     });
 
     it('caps a single transfer and the day’s total, and frees the day when one fails', async () => {
-      await becomeBusiness();
       await fund(general._id, 1_000_000);
       Object.assign(tierLimits, {
         single_limit: 100_000,
@@ -818,7 +814,6 @@ describe('Merchant ledger (integration)', () => {
       );
       const overview = await withdrawals.getOverview(STAFF_ID);
       expect(overview.transfers).toEqual({
-        available: true,
         can_transfer: true,
         blocked_reason: null,
         limits: {
@@ -831,7 +826,6 @@ describe('Merchant ledger (integration)', () => {
     });
 
     it('does not count settlement withdrawals against the transfer limit', async () => {
-      await becomeBusiness();
       await fund(general._id, 1_000_000);
       Object.assign(tierLimits, {
         single_limit: 100_000,
@@ -854,8 +848,7 @@ describe('Merchant ledger (integration)', () => {
       });
     });
 
-    it('stays locked for a business that is not yet approved', async () => {
-      await becomeBusiness();
+    it('stays locked for an organisation that is not yet approved', async () => {
       await merchantModel.updateOne(
         { _id: merchant._id },
         { $set: { status: MerchantStatus.PENDING_APPROVAL } },
@@ -866,7 +859,6 @@ describe('Merchant ledger (integration)', () => {
       );
       const overview = await withdrawals.getOverview(STAFF_ID);
       expect(overview.transfers).toMatchObject({
-        available: true,
         can_transfer: false,
         blocked_reason: expect.stringContaining('approved') as string,
       });

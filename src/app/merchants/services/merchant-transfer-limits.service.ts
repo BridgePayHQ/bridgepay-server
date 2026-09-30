@@ -37,8 +37,8 @@ export function startOfLagosDay(now: Date = new Date()): Date {
 const naira = (kobo: number) => `₦${(kobo / 100).toLocaleString('en-NG')}`;
 
 /**
- * Caps on what a business may send to other accounts. The numbers are the
- * Business Level 1 tier's (the same tier the payout fee schedule uses), read
+ * Caps on what an organisation may send to other accounts, whatever its
+ * type. The numbers are the Business Level 1 tier's (the same tier the payout fee schedule uses), read
  * from the tiers collection so operations can change them without a deploy.
  * Withdrawals to the verified settlement account are not capped here.
  */

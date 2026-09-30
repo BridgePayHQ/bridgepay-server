@@ -20,8 +20,8 @@ export enum WithdrawalStatus {
 
 /**
  * Where a payout goes. SETTLEMENT: the organisation's verified settlement
- * account, open to every organisation. TRANSFER: any other account, open to
- * business organisations only.
+ * account. TRANSFER: any other account. Both are open to every organisation
+ * type.
  */
 export enum WithdrawalKind {
   SETTLEMENT = 'settlement',
@@ -38,7 +38,7 @@ export interface WithdrawalBeneficiary {
 
 /**
  * A payout from one purpose: to the organisation's verified settlement
- * account (NFR-27) or, for a business, a transfer to another account. The
+ * account (NFR-27) or a transfer to another account. The
  * purpose is debited `total_debit_kobo` when the record is created and
  * refunded if the bank transfer fails.
  */

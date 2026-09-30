@@ -26,7 +26,7 @@ import {
   ResolveTransferRecipientDto,
 } from '../dtos/transfers.dto';
 
-/** Transfers to other accounts. Business organisations only. */
+/** Transfers to other accounts, for every organisation type. */
 @ApiTags('Merchant Transfers')
 @Controller('merchant/transfers')
 @UseGuards(JwtAuthGuard)
@@ -35,7 +35,9 @@ export class MerchantTransfersController {
   constructor(private readonly transfersService: MerchantTransfersService) {}
 
   @Get('banks')
-  @ApiOperation({ summary: 'Banks a business can send to, BridgePay first' })
+  @ApiOperation({
+    summary: 'Banks an organisation can send to, BridgePay first',
+  })
   @ResponseMessage('Banks retrieved')
   async banks(@CurrentUser('id') staffId: string) {
     return this.transfersService.getBanks(staffId);

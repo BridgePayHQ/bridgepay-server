@@ -51,10 +51,9 @@ export interface TransferBank {
 }
 
 /**
- * Transfers from a purpose to any other account, for business organisations
- * only. This service owns the parts that differ from a settlement withdrawal
- * (who may transfer, the bank list, confirming the recipient, pricing against
- * the limits). The money movement itself is `WithdrawalsService.create`, so a
+ * Transfers from a purpose to any other account, for every organisation
+ * type. This service owns the parts that differ from a settlement withdrawal
+ * (the bank list, confirming the recipient, pricing against the limits). The money movement itself is `WithdrawalsService.create`, so a
  * transfer gets the same record-first debit, idempotency, status recovery and
  * review as a withdrawal.
  */
@@ -206,7 +205,7 @@ export class MerchantTransfersService {
       context.merchant,
       WithdrawalKind.TRANSFER,
     );
-    // 403, not 401: the session is fine, this organisation just may not transfer.
+    // 403, not 401: the session is fine, this organisation may not transfer yet.
     if (blocker) {
       throw new CustomException(
         blocker,

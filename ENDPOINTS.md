@@ -1269,9 +1269,9 @@ How gifts get in: a completed SafeHaven credit to an organisation's account is r
 - **Method**: `GET`
 - **Success Response**:
   ```json
-  { "data": { "settlement_account": { "bank_name", "account_name", "account_last4", "verified" }, "can_withdraw": false, "blocked_reason": "Withdrawals unlock once BridgePay has approved your organisation.", "transfers": { "available": true, "can_transfer": true, "blocked_reason": null, "limits": { "single_limit_kobo": 50000000, "daily_limit_kobo": 50000000, "used_today_kobo": 0, "daily_remaining_kobo": 50000000 } }, "purposes": [ { "id", "name", "icon", "color", "available_kobo" } ], "recent": [ { "id", "kind": "settlement" | "transfer", "beneficiary": { "bank_name", "account_name", "account_last4" }, "purpose", "amount_kobo", "fee_kobo", "status", "reference", "created_at" } ] } }
+  { "data": { "settlement_account": { "bank_name", "account_name", "account_last4", "verified" }, "can_withdraw": false, "blocked_reason": "Withdrawals unlock once BridgePay has approved your organisation.", "transfers": { "can_transfer": true, "blocked_reason": null, "limits": { "single_limit_kobo": 50000000, "daily_limit_kobo": 50000000, "used_today_kobo": 0, "daily_remaining_kobo": 50000000 } }, "purposes": [ { "id", "name", "icon", "color", "available_kobo" } ], "recent": [ { "id", "kind": "settlement" | "transfer", "beneficiary": { "bank_name", "account_name", "account_last4" }, "purpose", "amount_kobo", "fee_kobo", "status", "reference", "created_at" } ] } }
   ```
-  `transfers.available` is true only for `business` organisations; for the rest every other `transfers` field is false or null. `recent` mixes settlement withdrawals and transfers, newest first.
+  `transfers` says whether the organisation can send to other accounts right now, and the day's limits. `recent` mixes settlement withdrawals and transfers, newest first.
 
 ### Merchant Withdrawals: Quote
 
@@ -1294,9 +1294,9 @@ Confirms a quote with the staff member's passcode (5 wrong attempts clear it), d
 - **Success Response**: `{ "data": { "id", "kind": "settlement", "beneficiary", "purpose", "amount_kobo", "fee_kobo", "status": "processing" | "completed", "reference": "BPW-…", "created_at" } }`
 - A quote made by `/merchant/transfers/quote` is refused here with `404`.
 
-### Merchant Transfers (business organisations only)
+### Merchant Transfers
 
-A business can send money from a purpose to any other bank account or BridgePay account. A transfer is stored as a withdrawal with `kind: "transfer"`, so it shares the withdrawal's idempotency, record-first debit, refund-on-confirmed-failure, status recovery and operations review. Every endpoint needs an `owner`, `admin` or `treasurer`, an `ACTIVE` organisation of type `business` and a provisioned collection account; otherwise `403` / `1004` (a settlement withdrawal that is blocked keeps answering `401` / `1004`).
+Every organisation type (business and non-profit) can send money from a purpose to any other bank account or BridgePay account. A transfer is stored as a withdrawal with `kind: "transfer"`, so it shares the withdrawal's idempotency, record-first debit, refund-on-confirmed-failure, status recovery and operations review. Every endpoint needs an `owner`, `admin` or `treasurer`, an `ACTIVE` organisation and a provisioned collection account; otherwise `403` / `1004` (a settlement withdrawal that is blocked keeps answering `401` / `1004`).
 
 **Limits**: the Business Level 1 tier's `single_limit` and `daily_limit` (kobo, editable in the tiers collection; `0` means no cap). The day is the Africa/Lagos calendar day and counts every transfer that was not failed or reversed. Over the limit returns `400` / `6003`. Settlement withdrawals are not counted.
 

@@ -20,7 +20,6 @@ import {
   Merchant,
   MerchantDocument,
   MerchantStatus,
-  OrganisationType,
 } from '../schemas/merchant.schema';
 import {
   Purpose,
@@ -50,9 +49,9 @@ const RECENT_LIMIT = 10;
 
 /**
  * Payouts from a purpose. A withdrawal goes to the organisation's verified
- * settlement account (MER-17..23, NFR-27). A transfer, for business
- * organisations only, goes to any other account (see MerchantTransfersService
- * for its quote). Both are two steps: a quote (pricing + name enquiry) that
+ * settlement account (MER-17..23, NFR-27). A transfer goes to any other
+ * account (see MerchantTransfersService for its quote) and is open to every
+ * organisation type. Both are two steps: a quote (pricing + name enquiry) that
  * the staff member reviews, then creation confirmed with their passcode,
  * which debits the purpose and sends the SafeHaven transfer.
  */
@@ -244,7 +243,7 @@ export class WithdrawalsService {
     const blocker = this.blockerFor(merchant, kind);
     if (blocker) {
       // A transfer answers 403: the session is fine, the organisation may not
-      // transfer. Withdrawals keep the 401 their clients already handle.
+      // transfer yet. Withdrawals keep the 401 their clients already handle.
       throw isTransfer
         ? new CustomException(blocker, 403, ErrorCodes.INSUFFICIENT_PERMISSIONS)
         : new AuthException(blocker, ErrorCodes.INSUFFICIENT_PERMISSIONS);
@@ -647,9 +646,6 @@ export class WithdrawalsService {
    */
   blockerFor(merchant: MerchantDocument, kind: WithdrawalKind): string | null {
     const isTransfer = kind === WithdrawalKind.TRANSFER;
-    if (isTransfer && merchant.type !== OrganisationType.BUSINESS) {
-      return 'Transfers to other accounts are available to business organisations only.';
-    }
     if (merchant.status === MerchantStatus.PENDING_APPROVAL) {
       return `${isTransfer ? 'Transfers' : 'Withdrawals'} unlock once BridgePay has approved your organisation.`;
     }
@@ -667,19 +663,10 @@ export class WithdrawalsService {
     return null;
   }
 
-  /** What the Withdraw tab needs to offer (or explain the absence of) transfers. */
+  /** What the Withdraw tab needs to offer transfers, or say why they are locked. */
   private async transferView(merchant: MerchantDocument) {
-    if (merchant.type !== OrganisationType.BUSINESS) {
-      return {
-        available: false,
-        can_transfer: false,
-        blocked_reason: null,
-        limits: null,
-      };
-    }
     const blocker = this.blockerFor(merchant, WithdrawalKind.TRANSFER);
     return {
-      available: true,
       can_transfer: blocker === null,
       blocked_reason: blocker,
       // A missing tier must not take the whole Withdraw tab down with it.
