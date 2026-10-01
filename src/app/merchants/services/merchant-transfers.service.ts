@@ -88,6 +88,14 @@ export class MerchantTransfersService {
     private readonly beneficiaries?: MerchantBeneficiariesService,
   ) {}
 
+  // ─── Account tiers ────────────────────────────────────────────────────────
+
+  /** Every staff member may see the tiers; only the money roles transfer. */
+  async tiers(staffId: string) {
+    const { merchant } = await this.merchantsService.getContext(staffId);
+    return this.limits.tiers(merchant._id.toString());
+  }
+
   // ─── Banks ────────────────────────────────────────────────────────────────
 
   async getBanks(staffId: string): Promise<TransferBank[]> {

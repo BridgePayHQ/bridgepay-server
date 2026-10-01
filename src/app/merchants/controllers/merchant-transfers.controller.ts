@@ -49,6 +49,16 @@ export class MerchantTransfersController {
     return this.transfersService.getBanks(staffId);
   }
 
+  @Get('tiers')
+  @ApiOperation({
+    summary:
+      'Account tiers: the limits of each level and which one this organisation is on',
+  })
+  @ResponseMessage('Account tiers retrieved')
+  async tiers(@CurrentUser('id') staffId: string) {
+    return this.transfersService.tiers(staffId);
+  }
+
   @Get('beneficiaries')
   @ApiOperation({
     summary: 'Accounts this organisation has sent to, most recent first',

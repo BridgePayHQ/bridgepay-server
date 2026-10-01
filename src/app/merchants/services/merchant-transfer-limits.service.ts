@@ -35,6 +35,34 @@ export interface TransferLimits {
   daily_remaining_kobo: number | null;
 }
 
+/** One business tier as the Account tiers page shows it. */
+export interface AccountTierView {
+  /** 1–3, matching SafeHaven's KYC level. */
+  level: number;
+  /** "Level 1" */
+  title: string;
+  /** "Starter", from the tier's name in brackets. */
+  label: string | null;
+  description: string;
+  single_limit_kobo: number | null;
+  daily_limit_kobo: number | null;
+  /** null = no cap on what the account may hold. */
+  max_balance_kobo: number | null;
+  requirements: string[];
+  is_current: boolean;
+}
+
+export interface AccountTiers {
+  /** The organisation's KYC level at SafeHaven, or null when unknown (Level 1 applies). */
+  current_level: number | null;
+  used_today_kobo: number;
+  daily_remaining_kobo: number | null;
+  tiers: AccountTierView[];
+}
+
+/** Balances at or above this are "no limit" (the seeded tiers use 999,999,999.99). */
+const NO_BALANCE_CAP_KOBO = 99_999_999_999;
+
 export function startOfLagosDay(now: Date = new Date()): Date {
   const lagos = new Date(now.getTime() + LAGOS_OFFSET_MS);
   lagos.setUTCHours(0, 0, 0, 0);
@@ -124,6 +152,47 @@ export class MerchantTransferLimitsService {
       );
       return cached;
     }
+  }
+
+  /**
+   * All three business tiers with their limits and what each needs, and
+   * which one this organisation is on (Level 1 while SafeHaven's level is
+   * unknown, the strictest).
+   */
+  async tiers(
+    merchantId: string,
+    now: Date = new Date(),
+  ): Promise<AccountTiers> {
+    const limits = await this.get(merchantId, now);
+    const effective = Math.min(Math.max(limits.kyc_level ?? 1, 1), 3);
+    const tiers = await Promise.all(
+      [1, 2, 3].map((level) => this.tierService.getTier(TIER_FOR_KYC[level])),
+    );
+    return {
+      current_level: limits.kyc_level,
+      used_today_kobo: limits.used_today_kobo,
+      daily_remaining_kobo: limits.daily_remaining_kobo,
+      tiers: tiers.flatMap((tier, i) => {
+        if (!tier) return [];
+        const level = i + 1;
+        const label = /\(([^)]+)\)/.exec(tier.name)?.[1] ?? null;
+        const balance = tier.limits.max_balance || null;
+        return [
+          {
+            level,
+            title: `Level ${level}`,
+            label,
+            description: tier.description,
+            single_limit_kobo: tier.limits.single_limit || null,
+            daily_limit_kobo: tier.limits.daily_limit || null,
+            max_balance_kobo:
+              balance && balance < NO_BALANCE_CAP_KOBO ? balance : null,
+            requirements: (tier.requirements ?? []).map((r) => r.label),
+            is_current: level === effective,
+          },
+        ];
+      }),
+    };
   }
 
   async get(

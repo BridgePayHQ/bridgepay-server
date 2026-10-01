@@ -153,4 +153,73 @@ describe('MerchantTransferLimitsService', () => {
       expect(limits.kyc_level).toBeNull();
     });
   });
+
+  describe('account tiers', () => {
+    const seeded: Record<number, object> = {
+      [TierLevel.BUSINESS_1]: {
+        name: 'Business — Level 1 (Starter)',
+        description: 'Entry-level business account',
+        limits: {
+          single_limit: 50_000_000,
+          daily_limit: 50_000_000,
+          max_balance: 99_999_999_999,
+        },
+        requirements: [{ label: 'BVN' }],
+      },
+      [TierLevel.BUSINESS_2]: {
+        name: 'Business — Level 2 (Professional)',
+        description: 'Professional business account',
+        limits: {
+          single_limit: 200_000_000,
+          daily_limit: 1_000_000_000,
+          max_balance: 5_000_000_000,
+        },
+        requirements: [{ label: 'TIN' }],
+      },
+      [TierLevel.BUSINESS_3]: {
+        name: 'Business — Level 3 (Enterprise)',
+        description: 'Enterprise',
+        limits: {
+          single_limit: 500_000_000,
+          daily_limit: 10_000_000_000,
+          max_balance: 99_999_999_999,
+        },
+        requirements: [{ label: 'CAC Certificate' }],
+      },
+    };
+    beforeEach(() => {
+      tierService.getTier.mockImplementation((level: TierLevel) =>
+        Promise.resolve(seeded[level]),
+      );
+    });
+
+    it('lists the three levels with their limits and marks the current one', async () => {
+      stored = { safehaven_kyc_level: 2, kyc_level_checked_at: new Date() };
+      const result = await service.tiers('m1');
+
+      expect(result.current_level).toBe(2);
+      expect(result.tiers.map((t) => [t.title, t.label, t.is_current])).toEqual(
+        [
+          ['Level 1', 'Starter', false],
+          ['Level 2', 'Professional', true],
+          ['Level 3', 'Enterprise', false],
+        ],
+      );
+      expect(result.tiers[1]).toMatchObject({
+        single_limit_kobo: 200_000_000,
+        daily_limit_kobo: 1_000_000_000,
+        max_balance_kobo: 5_000_000_000,
+        requirements: ['TIN'],
+      });
+      // The seeded "999,999,999.99" balance means no cap.
+      expect(result.tiers[0].max_balance_kobo).toBeNull();
+    });
+
+    it('puts an organisation whose level is unknown on Level 1', async () => {
+      stored = {};
+      const result = await service.tiers('m1');
+      expect(result.current_level).toBeNull();
+      expect(result.tiers.find((t) => t.is_current)?.level).toBe(1);
+    });
+  });
 });
