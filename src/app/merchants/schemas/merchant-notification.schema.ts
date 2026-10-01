@@ -70,6 +70,13 @@ export class MerchantNotification {
   @Prop({ type: Date, required: false, nullable: true, default: null })
   read_at: Date | null;
 
+  /**
+   * Staff who cleared this notice from their list. Clearing hides it for
+   * that person only: an organisation-wide notice stays for everyone else.
+   */
+  @Prop({ type: [String], default: [] })
+  cleared_by: string[];
+
   created_at: Date;
   updated_at: Date;
 }

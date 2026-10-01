@@ -105,10 +105,34 @@ export class MerchantNotificationsService {
     return { marked: result.modifiedCount };
   }
 
+  /**
+   * Clears notifications from this staff member's list: the given ones, or
+   * every one they can see when `ids` is omitted. Others still see an
+   * organisation-wide notice; nothing is deleted.
+   */
+  async clear(
+    merchantId: string,
+    staffId: string,
+    ids?: string[],
+  ): Promise<{ cleared: number }> {
+    const filter: Record<string, unknown> = this.visibleTo(merchantId, staffId);
+    if (ids) {
+      const valid = ids.filter((id) => Types.ObjectId.isValid(id));
+      if (valid.length === 0) return { cleared: 0 };
+      filter._id = { $in: valid };
+    }
+    const result = await this.notificationModel.updateMany(filter, {
+      $addToSet: { cleared_by: staffId },
+    });
+    return { cleared: result.modifiedCount };
+  }
+
+  /** What one staff member sees: organisation-wide plus their own, not cleared. */
   private visibleTo(merchantId: string, staffId: string) {
     return {
       merchant_id: merchantId,
       $or: [{ staff_id: null }, { staff_id: staffId }],
+      cleared_by: { $ne: staffId },
     };
   }
 

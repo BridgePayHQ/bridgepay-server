@@ -5,7 +5,9 @@ import {
   HttpStatus,
   Param,
   Patch,
+  Post,
   Query,
+  Body,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -15,7 +17,15 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsInt, IsOptional, Max, Min } from 'class-validator';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsInt,
+  IsMongoId,
+  IsOptional,
+  Max,
+  Min,
+} from 'class-validator';
 import { CurrentUser, ResponseMessage } from '@common/decorators';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { MerchantsService } from '../services/merchants.service';
@@ -36,6 +46,18 @@ class NotificationsQueryDto {
   @Min(1)
   @Max(100)
   limit?: number = 30;
+}
+
+class ClearNotificationsDto {
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'Notifications to clear; omit to clear every one you can see',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(100)
+  @IsMongoId({ each: true })
+  ids?: string[];
 }
 
 /** The bell on Home: what happened to the organisation, newest first. */
@@ -77,6 +99,24 @@ export class MerchantNotificationsController {
     return this.notificationsService.markAllRead(
       merchant._id.toString(),
       staffId,
+    );
+  }
+
+  @Post('clear')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Clear notifications from your list (others still see theirs)',
+  })
+  @ResponseMessage('Notifications cleared')
+  async clear(
+    @CurrentUser('id') staffId: string,
+    @Body() body: ClearNotificationsDto,
+  ) {
+    const { merchant } = await this.merchantsService.getContext(staffId);
+    return this.notificationsService.clear(
+      merchant._id.toString(),
+      staffId,
+      body.ids,
     );
   }
 

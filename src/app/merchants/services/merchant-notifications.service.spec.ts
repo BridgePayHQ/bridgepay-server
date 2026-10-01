@@ -98,6 +98,7 @@ describe('MerchantNotificationsService', () => {
         {
           merchant_id: merchantId,
           $or: [{ staff_id: null }, { staff_id: staffId }],
+          cleared_by: { $ne: staffId },
         },
         { page: 1, limit: 30, sort: { created_at: -1 } },
       );
@@ -117,6 +118,7 @@ describe('MerchantNotificationsService', () => {
       expect(model.countDocuments).toHaveBeenCalledWith({
         merchant_id: merchantId,
         $or: [{ staff_id: null }, { staff_id: otherStaffId }],
+        cleared_by: { $ne: otherStaffId },
         read_at: null,
       });
     });
@@ -160,5 +162,57 @@ describe('MerchantNotificationsService', () => {
         marked: 4,
       });
     });
+  });
+
+  describe('clear', () => {
+    it('hides the given notices for this staff member only', async () => {
+      model.updateMany.mockResolvedValue({ modifiedCount: 2 });
+      const ids = [
+        new Types.ObjectId().toString(),
+        new Types.ObjectId().toString(),
+      ];
+
+      await expect(service.clear(merchantId, staffId, ids)).resolves.toEqual({
+        cleared: 2,
+      });
+
+      expect(model.updateMany).toHaveBeenCalledWith(
+        {
+          merchant_id: merchantId,
+          $or: [{ staff_id: null }, { staff_id: staffId }],
+          cleared_by: { $ne: staffId },
+          _id: { $in: ids },
+        },
+        { $addToSet: { cleared_by: staffId } },
+      );
+    });
+
+    it('clears everything this staff member can see when no ids are given', async () => {
+      model.updateMany.mockResolvedValue({ modifiedCount: 5 });
+
+      await expect(service.clear(merchantId, staffId)).resolves.toEqual({
+        cleared: 5,
+      });
+
+      const [filter] = model.updateMany.mock.calls[0] as [
+        Record<string, unknown>,
+      ];
+      expect(filter).not.toHaveProperty('_id');
+      expect(filter.cleared_by).toEqual({ $ne: staffId });
+    });
+
+    it('ignores ids that are not object ids', async () => {
+      await expect(
+        service.clear(merchantId, staffId, ['nope']),
+      ).resolves.toEqual({ cleared: 0 });
+      expect(model.updateMany).not.toHaveBeenCalled();
+    });
+  });
+
+  it('never lists a notice this staff member cleared', async () => {
+    model.paginate.mockResolvedValue({ docs: [], totalDocs: 0 });
+    await service.list(merchantId, otherStaffId);
+    const [filter] = model.paginate.mock.calls[0] as [Record<string, unknown>];
+    expect(filter.cleared_by).toEqual({ $ne: otherStaffId });
   });
 });
