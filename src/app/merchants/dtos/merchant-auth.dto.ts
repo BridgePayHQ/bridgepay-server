@@ -7,6 +7,7 @@ import {
   Length,
   Matches,
   MinLength,
+  MaxLength,
 } from 'class-validator';
 
 export class MerchantLoginDto {
@@ -80,4 +81,33 @@ export class SetPushNotificationsDto {
   @ApiProperty({ example: true })
   @IsBoolean()
   enabled: boolean;
+}
+
+// ─── Biometric sign-in (device credential) ────────────────────────────────────
+
+export class EnableBiometricDto {
+  @ApiPropertyOptional({ example: 'iPhone 15' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  device_name?: string;
+}
+
+export class BiometricLoginDto {
+  @ApiProperty({ example: '6abd…' })
+  @IsString()
+  @MaxLength(64)
+  credential_id: string;
+
+  @ApiProperty({ description: '64 hex characters' })
+  @IsString()
+  @Matches(/^[a-f0-9]{64}$/, { message: 'Invalid credential' })
+  secret: string;
+}
+
+export class DisableBiometricDto {
+  @ApiProperty({ example: '6abd…' })
+  @IsString()
+  @MaxLength(64)
+  credential_id: string;
 }

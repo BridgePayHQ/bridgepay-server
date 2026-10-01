@@ -25,6 +25,10 @@ import { MerchantDocument } from '../schemas/merchant.schema';
 import { MerchantNotificationType } from '../schemas/merchant-notification.schema';
 import { assertRole } from '../merchant-roles';
 import { staffStatus } from '../staff-status';
+import {
+  MerchantDeviceCredential,
+  MerchantDeviceCredentialDocument,
+} from '../schemas/merchant-device-credential.schema';
 import type { ChangeStaffRoleDto, InviteStaffDto } from '../dtos/staff.dto';
 import { MerchantsService } from './merchants.service';
 import { MerchantNotificationsService } from './merchant-notifications.service';
@@ -74,6 +78,8 @@ export class MerchantStaffService {
     private readonly refreshTokenService: RefreshTokenService,
     private readonly sessionService: SessionService,
     private readonly notifications: MerchantNotificationsService,
+    @InjectModel(MerchantDeviceCredential.name)
+    private readonly deviceCredentialModel: Model<MerchantDeviceCredentialDocument>,
   ) {}
 
   // ─── Invite ───────────────────────────────────────────────────────────────
@@ -220,6 +226,11 @@ export class MerchantStaffService {
     await Promise.all([
       this.refreshTokenService.revokeAllForUser(memberId),
       this.sessionService.revokeAllSessionsForUser(memberId),
+      // Their phones can't sign back in by fingerprint either.
+      this.deviceCredentialModel.updateMany(
+        { staff_id: memberId, revoked_at: null },
+        { $set: { revoked_at: new Date(), revoke_reason: 'removed from the team' } },
+      ),
     ]);
     this.logger.log(
       `${owner.email} removed ${member.email} from merchant ${merchant._id.toString()}`,

@@ -8,6 +8,7 @@ import { MailService } from '../../modules/mail/mail.service';
 import { RefreshTokenService } from '../../auth/services/refresh-token.service';
 import { SessionService } from '../../security/services/session.service';
 import { MerchantRole, MerchantUser } from '../schemas/merchant-user.schema';
+import { MerchantDeviceCredential } from '../schemas/merchant-device-credential.schema';
 import { MerchantStaffService } from './merchant-staff.service';
 import { MerchantsService } from './merchants.service';
 import { MerchantNotificationsService } from './merchant-notifications.service';
@@ -36,6 +37,7 @@ const owner = person({
 });
 
 describe('MerchantStaffService', () => {
+  const deviceCredentials = { updateMany: jest.fn() };
   type Fields = Record<string, unknown>;
   type Update = { $set: Fields; $unset?: Fields };
   const model = {
@@ -72,6 +74,10 @@ describe('MerchantStaffService', () => {
       providers: [
         MerchantStaffService,
         { provide: getModelToken(MerchantUser.name), useValue: model },
+        {
+          provide: getModelToken(MerchantDeviceCredential.name),
+          useValue: deviceCredentials,
+        },
         { provide: MerchantsService, useValue: merchantsService },
         {
           provide: ConfigService,
@@ -250,6 +256,14 @@ describe('MerchantStaffService', () => {
       );
       expect(sessions.revokeAllSessionsForUser).toHaveBeenCalledWith(
         member._id.toString(),
+      );
+      expect(deviceCredentials.updateMany).toHaveBeenCalledWith(
+        { staff_id: member._id.toString(), revoked_at: null },
+        {
+          $set: expect.objectContaining({
+            revoke_reason: 'removed from the team',
+          }) as object,
+        },
       );
     });
 

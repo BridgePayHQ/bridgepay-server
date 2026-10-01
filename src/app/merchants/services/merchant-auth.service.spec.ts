@@ -15,6 +15,7 @@ import { MerchantAuthService } from './merchant-auth.service';
 import { MerchantNotificationsService } from './merchant-notifications.service';
 import { Merchant, MerchantStatus } from '../schemas/merchant.schema';
 import { MerchantUser } from '../schemas/merchant-user.schema';
+import { MerchantDeviceCredential } from '../schemas/merchant-device-credential.schema';
 
 const merchantId = new Types.ObjectId();
 const staffId = new Types.ObjectId();
@@ -72,6 +73,13 @@ describe('MerchantAuthService', () => {
       .mockResolvedValue(undefined),
   };
   const notifications = { notify: jest.fn() };
+  const deviceCredentials = {
+    find: jest.fn(),
+    findOne: jest.fn(),
+    create: jest.fn(),
+    updateOne: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
+    updateMany: jest.fn().mockResolvedValue({ modifiedCount: 0 }),
+  };
   let service: MerchantAuthService;
 
   beforeAll(async () => {
@@ -100,6 +108,10 @@ describe('MerchantAuthService', () => {
         { provide: RefreshTokenService, useValue: refreshTokenService },
         { provide: MailService, useValue: mailService },
         { provide: MerchantNotificationsService, useValue: notifications },
+        {
+          provide: getModelToken(MerchantDeviceCredential.name),
+          useValue: deviceCredentials,
+        },
       ],
     }).compile();
     service = moduleRef.get(MerchantAuthService);
@@ -417,6 +429,183 @@ describe('MerchantAuthService', () => {
       );
       expect(sessionService.revokeAllSessionsForUser).toHaveBeenCalledWith(
         staffId.toString(),
+      );
+    });
+  });
+
+  describe('biometric sign-in (device credential)', () => {
+    const credentialId = new Types.ObjectId().toString();
+    const sha = (v: string) => createHash('sha256').update(v).digest('hex');
+    const SECRET = 'a'.repeat(64);
+    const stored = (overrides: Record<string, unknown> = {}) => ({
+      _id: credentialId,
+      staff_id: staffId.toString(),
+      secret_hash: sha(SECRET),
+      ...overrides,
+    });
+    const findsCredential = (doc: unknown) =>
+      deviceCredentials.findOne.mockReturnValue(selectable(doc));
+
+    describe('enable', () => {
+      beforeEach(() => {
+        merchantUserModel.findById.mockResolvedValue(staffDoc());
+        deviceCredentials.find.mockReturnValue({
+          sort: () => ({ select: () => ({ lean: () => Promise.resolve([]) }) }),
+        });
+        deviceCredentials.create.mockImplementation(
+          (doc: Record<string, unknown>) =>
+            Promise.resolve({ ...doc, _id: credentialId }),
+        );
+      });
+
+      it('returns a fresh secret once and stores only its hash', async () => {
+        const result = await service.enableDeviceCredential(
+          staffId.toString(),
+          'Pixel 8',
+        );
+
+        expect(result.credential_id).toBe(credentialId);
+        expect(result.secret).toMatch(/^[a-f0-9]{64}$/);
+        const [created] = deviceCredentials.create.mock.calls[0] as [
+          Record<string, unknown>,
+        ];
+        expect(created).toMatchObject({
+          staff_id: staffId.toString(),
+          merchant_id: merchantId.toString(),
+          secret_hash: sha(result.secret),
+          device_name: 'Pixel 8',
+        });
+        expect(JSON.stringify(created)).not.toContain(result.secret);
+        expect(notifications.notify).toHaveBeenCalledWith(
+          expect.objectContaining({ title: 'Biometric sign-in turned on' }),
+        );
+      });
+
+      it('drops the oldest phone beyond five', async () => {
+        const ids = [1, 2, 3, 4, 5].map((n) => ({ _id: `c${n}` }));
+        deviceCredentials.find.mockReturnValue({
+          sort: () => ({ select: () => ({ lean: () => Promise.resolve(ids) }) }),
+        });
+
+        await service.enableDeviceCredential(staffId.toString());
+
+        expect(deviceCredentials.updateMany).toHaveBeenCalledWith(
+          { _id: { $in: ['c1'] } },
+          {
+            $set: expect.objectContaining({
+              revoke_reason: 'replaced by a newer phone',
+            }) as object,
+          },
+        );
+      });
+
+      it('refuses a deactivated staff member', async () => {
+        merchantUserModel.findById.mockResolvedValue(
+          staffDoc({ is_deactivated: true }),
+        );
+        await expect(
+          service.enableDeviceCredential(staffId.toString()),
+        ).rejects.toBeInstanceOf(AuthException);
+        expect(deviceCredentials.create).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('sign in', () => {
+      beforeEach(() => {
+        merchantUserModel.findById.mockResolvedValue(staffDoc());
+      });
+
+      it('signs in like a password sign-in and replaces the secret', async () => {
+        findsCredential(stored());
+
+        const result = await service.signInWithDeviceCredential(
+          credentialId,
+          SECRET,
+          '1.1.1.1',
+          'ios',
+        );
+
+        expect(result).toMatchObject({
+          accessToken: 'access.jwt',
+          refreshToken: 'refresh_1',
+          user: { firstname: 'Ada' },
+          biometric: { credential_id: credentialId },
+        });
+        expect(result.biometric.secret).toMatch(/^[a-f0-9]{64}$/);
+        expect(result.biometric.secret).not.toBe(SECRET);
+        expect(deviceCredentials.updateOne).toHaveBeenCalledWith(
+          { _id: credentialId },
+          {
+            $set: expect.objectContaining({
+              secret_hash: sha(result.biometric.secret),
+            }) as object,
+          },
+        );
+        expect(sessionService.createSession).toHaveBeenCalled();
+      });
+
+      it('switches the credential off on a wrong secret', async () => {
+        findsCredential(stored());
+
+        await expect(
+          service.signInWithDeviceCredential(credentialId, 'b'.repeat(64)),
+        ).rejects.toMatchObject({
+          errorCode: ErrorCodes.INVALID_CREDENTIALS,
+        });
+        expect(deviceCredentials.updateOne).toHaveBeenCalledWith(
+          { _id: credentialId },
+          {
+            $set: expect.objectContaining({
+              revoke_reason: 'wrong secret',
+            }) as object,
+          },
+        );
+        expect(sessionService.createSession).not.toHaveBeenCalled();
+      });
+
+      it('refuses a credential that is switched off or unknown', async () => {
+        findsCredential(null);
+        await expect(
+          service.signInWithDeviceCredential(credentialId, SECRET),
+        ).rejects.toBeInstanceOf(AuthException);
+        await expect(
+          service.signInWithDeviceCredential('not-an-id', SECRET),
+        ).rejects.toBeInstanceOf(AuthException);
+        expect(sessionService.createSession).not.toHaveBeenCalled();
+      });
+
+      it('refuses someone removed from the team', async () => {
+        findsCredential(stored());
+        merchantUserModel.findById.mockResolvedValue(
+          staffDoc({ is_deactivated: true }),
+        );
+        await expect(
+          service.signInWithDeviceCredential(credentialId, SECRET),
+        ).rejects.toBeInstanceOf(AuthException);
+        expect(sessionService.createSession).not.toHaveBeenCalled();
+      });
+
+      it('refuses when the organisation is suspended', async () => {
+        findsCredential(stored());
+        merchantModel.findById.mockResolvedValue({
+          _id: merchantId,
+          status: MerchantStatus.SUSPENDED,
+        });
+        await expect(
+          service.signInWithDeviceCredential(credentialId, SECRET),
+        ).rejects.toMatchObject({ errorCode: ErrorCodes.ACCOUNT_DISABLED });
+      });
+    });
+
+    it('a password reset switches every phone off', async () => {
+      await service.revokeDeviceCredentials(staffId.toString(), 'password reset');
+      expect(deviceCredentials.updateMany).toHaveBeenCalledWith(
+        { staff_id: staffId.toString(), revoked_at: null },
+        {
+          $set: expect.objectContaining({
+            revoke_reason: 'password reset',
+          }) as object,
+        },
       );
     });
   });

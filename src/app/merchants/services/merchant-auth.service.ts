@@ -1,10 +1,10 @@
 import * as bcrypt from 'bcrypt';
-import { createHash, randomBytes } from 'crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import { Model, Types } from 'mongoose';
 import { AuthException } from '@common/exceptions/auth.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { UserRole } from '@common/enums/roles.enum';
@@ -14,6 +14,10 @@ import { MerchantNotificationsService } from './merchant-notifications.service';
 import { MerchantNotificationType } from '../schemas/merchant-notification.schema';
 import { RefreshTokenService } from '../../auth/services/refresh-token.service';
 import { SessionService } from '../../security/services/session.service';
+import {
+  MerchantDeviceCredential,
+  MerchantDeviceCredentialDocument,
+} from '../schemas/merchant-device-credential.schema';
 import {
   Merchant,
   MerchantDocument,
@@ -30,6 +34,9 @@ const LOGIN_MAX_ATTEMPTS = 5;
 const LOGIN_LOCK_MS = 15 * 60 * 1_000;
 
 /** Sign-in, session refresh and password recovery for organisation staff. */
+/** Phones per person that can sign in by biometrics; the oldest is dropped. */
+const MAX_DEVICE_CREDENTIALS = 5;
+
 @Injectable()
 export class MerchantAuthService {
   private readonly logger = new Logger(MerchantAuthService.name);
@@ -46,6 +53,8 @@ export class MerchantAuthService {
     private readonly refreshTokenService: RefreshTokenService,
     private readonly mailService: MailService,
     private readonly notifications: MerchantNotificationsService,
+    @InjectModel(MerchantDeviceCredential.name)
+    private readonly deviceCredentialModel: Model<MerchantDeviceCredentialDocument>,
   ) {}
 
   /**
@@ -137,6 +146,20 @@ export class MerchantAuthService {
       );
     }
 
+    return this.issueSession(staff, merchant, ipAddress, userAgent);
+  }
+
+  /**
+   * A new signed-in session for a staff member who has proved who they
+   * are (password, or a device credential): access token, refresh token,
+   * last sign-in, and a security notice from a new address.
+   */
+  private async issueSession(
+    staff: MerchantUserDocument,
+    merchant: MerchantDocument,
+    ipAddress?: string,
+    userAgent?: string,
+  ) {
     const staffId = staff._id.toString();
     const sessionId = await this.sessionService.createSession(
       staffId,
@@ -197,6 +220,134 @@ export class MerchantAuthService {
         type: merchant.type,
       },
     };
+  }
+
+  // ─── Fingerprint / Face ID sign-in (device credential) ────────────────────
+
+  /**
+   * Turns on biometric sign-in for the phone the staff member just signed
+   * in on. Returns the secret once; the phone keeps it behind its own
+   * biometric check. At most MAX_DEVICE_CREDENTIALS phones per person.
+   */
+  async enableDeviceCredential(staffId: string, deviceName?: string | null) {
+    const staff = await this.merchantUserModel.findById(staffId);
+    if (!staff) {
+      throw new AuthException('Account not found', ErrorCodes.RESOURCE_NOT_FOUND);
+    }
+    this.assertStaffCanSignIn(staff);
+
+    const active = await this.deviceCredentialModel
+      .find({ staff_id: staffId, revoked_at: null })
+      .sort({ created_at: 1 })
+      .select('_id')
+      .lean();
+    const excess = active.length - (MAX_DEVICE_CREDENTIALS - 1);
+    if (excess > 0) {
+      await this.deviceCredentialModel.updateMany(
+        { _id: { $in: active.slice(0, excess).map((c) => c._id) } },
+        { $set: { revoked_at: new Date(), revoke_reason: 'replaced by a newer phone' } },
+      );
+    }
+
+    const secret = randomBytes(32).toString('hex');
+    const credential = await this.deviceCredentialModel.create({
+      staff_id: staffId,
+      merchant_id: staff.merchant_id,
+      secret_hash: this.hashToken(secret),
+      device_name: deviceName?.slice(0, 80) ?? null,
+    });
+    this.notifications.notify({
+      merchantId: staff.merchant_id,
+      staffId,
+      type: MerchantNotificationType.SECURITY,
+      title: 'Biometric sign-in turned on',
+      message: `You can now sign in with your fingerprint or face on ${deviceName ? deviceName : 'a new phone'}. If this wasn’t you, change your password now.`,
+    });
+    return { credential_id: credential._id.toString(), secret };
+  }
+
+  /**
+   * Signs in with a device credential. A wrong secret switches the
+   * credential off at once (someone has the id but not the phone); a right
+   * one is replaced, so each secret works once.
+   */
+  async signInWithDeviceCredential(
+    credentialId: string,
+    secret: string,
+    ipAddress?: string,
+    userAgent?: string,
+  ) {
+    const refused = () =>
+      new AuthException(
+        'Biometric sign-in is no longer set up on this phone. Sign in with your password.',
+        ErrorCodes.INVALID_CREDENTIALS,
+      );
+    if (!Types.ObjectId.isValid(credentialId)) throw refused();
+    const credential = await this.deviceCredentialModel
+      .findOne({ _id: credentialId, revoked_at: null })
+      .select('+secret_hash');
+    if (!credential) throw refused();
+
+    const given = Buffer.from(this.hashToken(secret), 'hex');
+    const expected = Buffer.from(credential.secret_hash, 'hex');
+    if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
+      await this.deviceCredentialModel.updateOne(
+        { _id: credential._id },
+        { $set: { revoked_at: new Date(), revoke_reason: 'wrong secret' } },
+      );
+      this.logger.warn(
+        `Device credential ${credentialId} for staff ${credential.staff_id} used with a wrong secret; switched off`,
+      );
+      throw refused();
+    }
+
+    const staff = await this.merchantUserModel.findById(credential.staff_id);
+    if (!staff) throw refused();
+    this.assertStaffCanSignIn(staff);
+    const merchant = await this.merchantModel.findById(staff.merchant_id);
+    if (
+      !merchant ||
+      merchant.status === MerchantStatus.SUSPENDED ||
+      merchant.status === MerchantStatus.DEACTIVATED
+    ) {
+      throw new AuthException(
+        'This organisation’s account is not active. Please contact support.',
+        ErrorCodes.ACCOUNT_DISABLED,
+      );
+    }
+
+    const nextSecret = randomBytes(32).toString('hex');
+    await this.deviceCredentialModel.updateOne(
+      { _id: credential._id },
+      {
+        $set: {
+          secret_hash: this.hashToken(nextSecret),
+          last_used_at: new Date(),
+        },
+      },
+    );
+    const session = await this.issueSession(staff, merchant, ipAddress, userAgent);
+    return {
+      ...session,
+      biometric: { credential_id: credentialId, secret: nextSecret },
+    };
+  }
+
+  /** "Not you?" on the sign-in screen: this phone stops signing in by biometrics. */
+  async disableDeviceCredential(credentialId: string): Promise<void> {
+    if (!Types.ObjectId.isValid(credentialId)) return;
+    await this.deviceCredentialModel.updateOne(
+      { _id: credentialId, revoked_at: null },
+      { $set: { revoked_at: new Date(), revoke_reason: 'turned off on the phone' } },
+    );
+  }
+
+  /** Every phone of this person stops signing in by biometrics. */
+  async revokeDeviceCredentials(staffId: string, reason: string): Promise<void> {
+    await this.deviceCredentialModel.updateMany(
+      { staff_id: staffId, revoked_at: null },
+      { $set: { revoked_at: new Date(), revoke_reason: reason } },
+    );
   }
 
   /** Rotate the refresh token and issue a new access token. */
@@ -314,6 +465,7 @@ export class MerchantAuthService {
     await Promise.all([
       this.refreshTokenService.revokeAllForUser(staffId),
       this.sessionService.revokeAllSessionsForUser(staffId),
+      this.revokeDeviceCredentials(staffId, 'password reset'),
     ]);
 
     if (acceptingInvite) {
