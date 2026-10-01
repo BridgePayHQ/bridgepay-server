@@ -209,6 +209,14 @@ export class Merchant {
   @Prop({ type: Date, required: false, nullable: true, default: null })
   fee_sweep_lock_until: Date | null;
 
+  /**
+   * Held while a payout's daily-limit check and its record are written
+   * (withdrawals.service), so two payouts at the same moment can't both
+   * pass a limit only one of them fits. Expires on its own.
+   */
+  @Prop({ type: Date, required: false, nullable: true, default: null })
+  payout_lock_until: Date | null;
+
   /** The owner asked to close the organisation (Settings → Delete account). */
   @Prop({ type: Date, required: false, nullable: true, default: null })
   closure_requested_at: Date | null;

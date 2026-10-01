@@ -47,6 +47,9 @@ import { isSafeHavenMocked } from '../safehaven-mock';
 import { creditPurpose } from '../purpose-credit';
 import { statusQueryKey } from '../status-query-key';
 
+/** How long one payout may hold its organisation's payout lock. */
+const PAYOUT_LOCK_MS = 10 * 1_000;
+
 export const QUOTE_TTL_MS = 10 * 60 * 1_000;
 /** ₦100 — below this SafeHaven's fee would dominate the payout. */
 export const MIN_WITHDRAWAL_KOBO = 10_000;
@@ -309,55 +312,62 @@ export class WithdrawalsService {
     });
     if (!purpose) throw new NotFoundException('Purpose not found');
 
-    // The day's total may have moved since the quote was priced.
-    if (isTransfer) {
+    // The day's limit is checked and the payout recorded under a short
+    // per-organisation lock: two payouts at the same moment can't both pass
+    // a limit only one of them fits. Settlement withdrawals count too.
+    const unlock = await this.lockPayouts(merchantId);
+    let withdrawal: WithdrawalDocument;
+    try {
+      // The day's total may have moved since the quote was priced.
       await this.transferLimits.assertWithin(merchantId, quote.amount_kobo);
-    }
 
-    // Record first, debit second: money never leaves a purpose without a
-    // document that says where it went. A crash between the two leaves a
-    // PENDING_DEBIT record the recovery job puts under review.
-    // Claim the quote in one guarded write: of two confirmations racing
-    // (two phones, a remounted screen), only one gets it and pays out.
-    const claimed = await this.quoteModel.findOneAndUpdate(
-      {
-        _id: quote._id,
-        merchant_id: merchantId,
-        used: { $ne: true },
-        expires_at: { $gt: new Date() },
-      },
-      { $set: { used: true } },
-      { new: true },
-    );
-    if (!claimed) {
-      // The same request repeated (same key) gets the payout it made.
-      const same = await this.withdrawalModel
-        .findOne({ idempotency_key: idempotencyKey, merchant_id: merchantId })
-        .lean();
-      if (same) return this.toListItem(same, purpose);
-      throw new CustomException(
-        'This quote has already been used.',
-        400,
-        ErrorCodes.TRANSFER_ALREADY_CONFIRMED,
+      // Record first, debit second: money never leaves a purpose without a
+      // document that says where it went. A crash between the two leaves a
+      // PENDING_DEBIT record the recovery job puts under review.
+      // Claim the quote in one guarded write: of two confirmations racing
+      // (two phones, a remounted screen), only one gets it and pays out.
+      const claimed = await this.quoteModel.findOneAndUpdate(
+        {
+          _id: quote._id,
+          merchant_id: merchantId,
+          used: { $ne: true },
+          expires_at: { $gt: new Date() },
+        },
+        { $set: { used: true } },
+        { new: true },
       );
-    }
+      if (!claimed) {
+        // The same request repeated (same key) gets the payout it made.
+        const same = await this.withdrawalModel
+          .findOne({ idempotency_key: idempotencyKey, merchant_id: merchantId })
+          .lean();
+        if (same) return this.toListItem(same, purpose);
+        throw new CustomException(
+          'This quote has already been used.',
+          400,
+          ErrorCodes.TRANSFER_ALREADY_CONFIRMED,
+        );
+      }
 
-    const withdrawal = await this.withdrawalModel.create({
-      merchant_id: merchantId,
-      purpose_id: purpose._id.toString(),
-      initiated_by: staffId,
-      amount_kobo: quote.amount_kobo,
-      fee_kobo: quote.fee_kobo,
-      total_debit_kobo: quote.total_debit_kobo,
-      status: WithdrawalStatus.PENDING_DEBIT,
-      kind,
-      reference: `BPW-${ulid()}`,
-      beneficiary: quote.beneficiary,
-      narration: quote.narration ?? null,
-      fee_breakdown: quote.fee_breakdown ?? null,
-      idempotency_key: idempotencyKey,
-      quote_id: quote._id.toString(),
-    });
+      withdrawal = await this.withdrawalModel.create({
+        merchant_id: merchantId,
+        purpose_id: purpose._id.toString(),
+        initiated_by: staffId,
+        amount_kobo: quote.amount_kobo,
+        fee_kobo: quote.fee_kobo,
+        total_debit_kobo: quote.total_debit_kobo,
+        status: WithdrawalStatus.PENDING_DEBIT,
+        kind,
+        reference: `BPW-${ulid()}`,
+        beneficiary: quote.beneficiary,
+        narration: quote.narration ?? null,
+        fee_breakdown: quote.fee_breakdown ?? null,
+        idempotency_key: idempotencyKey,
+        quote_id: quote._id.toString(),
+      });
+    } finally {
+      await unlock();
+    }
 
     // Debit with a balance guard so two confirmations can't overdraw.
     const debit = await this.purposeModel.updateOne(
@@ -456,6 +466,45 @@ export class WithdrawalsService {
   }
 
   /** PROCESSING or NEEDS_REVIEW: money has left the purpose and the outcome is not yet known. */
+  /**
+   * Takes the organisation's payout lock (waiting up to ~3s for another
+   * payout to be recorded) and returns its release.
+   */
+  private async lockPayouts(merchantId: string): Promise<() => Promise<void>> {
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const now = new Date();
+      const taken = await this.merchantModel.findOneAndUpdate(
+        {
+          _id: merchantId,
+          $or: [
+            { payout_lock_until: null },
+            { payout_lock_until: { $exists: false } },
+            { payout_lock_until: { $lt: now } },
+          ],
+        },
+        {
+          $set: {
+            payout_lock_until: new Date(now.getTime() + PAYOUT_LOCK_MS),
+          },
+        },
+      );
+      if (taken) {
+        return async () => {
+          await this.merchantModel.updateOne(
+            { _id: merchantId },
+            { $set: { payout_lock_until: null } },
+          );
+        };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new CustomException(
+      'Another payout is being sent right now. Try again in a moment.',
+      409,
+      ErrorCodes.RESOURCE_CONFLICT,
+    );
+  }
+
   isOpen(withdrawal: Pick<Withdrawal, 'status'>): boolean {
     return (
       withdrawal.status === WithdrawalStatus.PROCESSING ||

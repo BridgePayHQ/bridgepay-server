@@ -1072,7 +1072,8 @@ describe('Merchant ledger (integration)', () => {
           { _id: quote.quote_id },
           { $set: { name_enquiry_reference: null } },
         );
-      transfers.nameEnquiry.mockRejectedValueOnce(new Error('timeout'));
+      // Every enquiry times out (the limit check's KYC lookup asks too).
+      transfers.nameEnquiry.mockRejectedValue(new Error('timeout'));
 
       await expect(
         withdrawals.create(
@@ -2044,16 +2045,17 @@ describe('Merchant ledger (integration)', () => {
       });
     });
 
-    it('does not count settlement withdrawals against the transfer limit', async () => {
+    it('counts settlement withdrawals against the day, as SafeHaven does', async () => {
       await fund(general._id, 1_000_000);
       Object.assign(tierLimits, {
-        single_limit: 100_000,
-        daily_limit: 100_000,
+        single_limit: 300_000,
+        daily_limit: 300_000,
       });
 
+      // ₦2,000 to the settlement account uses most of today's ₦3,000.
       const payout = await withdrawals.quote(STAFF_ID, {
         purpose_id: general._id.toString(),
-        amount_kobo: 300_000,
+        amount_kobo: 200_000,
       });
       await withdrawals.create(
         STAFF_ID,
@@ -2061,10 +2063,25 @@ describe('Merchant ledger (integration)', () => {
         'payout-1',
       );
 
-      const quote = await quoteFor(100_000);
-      await expect(send(quote.quote_id, 'limit-4')).resolves.toMatchObject({
-        kind: 'transfer',
+      // Refused as soon as it's priced: ₦1,000 is all that's left today.
+      await expect(quoteFor(150_000)).rejects.toThrow(
+        /You can still send ₦1,000 today/,
+      );
+    });
+
+    it('two payouts at the same moment can’t both pass a limit only one fits', async () => {
+      await fund(general._id, 1_000_000);
+      Object.assign(tierLimits, {
+        single_limit: 200_000,
+        daily_limit: 200_000,
       });
+      const [a, b] = await Promise.all([quoteFor(150_000), quoteFor(150_000)]);
+      const results = await Promise.allSettled([
+        send(a.quote_id, 'race-a'),
+        send(b.quote_id, 'race-b'),
+      ]);
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      expect(transfers.transfer).toHaveBeenCalledTimes(1);
     });
 
     it('stays locked for an organisation that is not yet approved', async () => {

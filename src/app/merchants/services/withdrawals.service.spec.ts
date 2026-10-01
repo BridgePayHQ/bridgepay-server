@@ -74,7 +74,11 @@ describe('WithdrawalsService', () => {
     })),
     find: jest.fn(),
   };
-  const merchantModel = {};
+  // The payout lock: always free here.
+  const merchantModel = {
+    findOneAndUpdate: jest.fn().mockResolvedValue({}),
+    updateOne: jest.fn().mockResolvedValue({}),
+  };
   const config: Record<string, string | undefined> = {
     SAFEHAVEN_MOCK_ENABLED: 'true',
   };

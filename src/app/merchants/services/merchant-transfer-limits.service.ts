@@ -239,7 +239,8 @@ export class MerchantTransferLimitsService {
       {
         $match: {
           merchant_id: merchantId,
-          kind: WithdrawalKind.TRANSFER,
+          // Transfers and settlement withdrawals alike: SafeHaven's daily
+          // limit covers everything leaving the account.
           status: { $in: COUNTED_STATUSES },
           created_at: { $gte: startOfLagosDay(now) },
         },
