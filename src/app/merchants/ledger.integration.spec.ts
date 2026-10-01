@@ -2233,6 +2233,27 @@ describe('Merchant ledger (integration)', () => {
     });
   });
 
+  describe('ledger repair', () => {
+    it('refuses while a payout is part-way through its debit', async () => {
+      const merchantId = merchant._id.toString();
+      // A payout written, maybe debited, not yet marked: the ledger can't
+      // see the debit, so a repair now would put the money back.
+      await withdrawalModel.collection.insertOne({
+        merchant_id: merchantId,
+        purpose_id: general._id.toString(),
+        status: WithdrawalStatus.PENDING_DEBIT,
+        amount_kobo: 10_000,
+        total_debit_kobo: 10_000,
+        reference: 'BPW-INFLIGHT',
+        idempotency_key: 'k-inflight',
+        created_at: new Date(),
+      });
+      await expect(
+        recovery.repairBalances(merchantId, 'admin', 'too eager'),
+      ).rejects.toThrow('Money is moving');
+    });
+  });
+
   describe('settling races', () => {
     it('two callers settling the same withdrawal refund it exactly once', async () => {
       await donations.record({

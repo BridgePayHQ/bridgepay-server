@@ -32,6 +32,9 @@ import {
 import { MerchantNotificationsService } from './merchant-notifications.service';
 import { isSafeHavenMocked } from '../safehaven-mock';
 
+/** A gift younger than this may still be being credited; repair waits. */
+const REPAIR_QUIET_MS = 5 * 60 * 1_000;
+
 /**
  * Refund policy (agreed 29 Sep 2026):
  *  - refund only on a definitive failure from the provider, never on "unknown";
@@ -426,6 +429,34 @@ export class MerchantLedgerRecoveryService {
 
   /** Sets each purpose balance to what the ledger says it should be. Audited. */
   async repairBalances(merchantId: string, adminId: string, reason: string) {
+    // Never while money is in motion: a payout debited but not yet marked,
+    // a move between pockets, a gift being credited right now. The ledger
+    // can't see those yet, so "fixing" the balance would undo real money.
+    const recent = new Date(Date.now() - REPAIR_QUIET_MS);
+    const [debiting, moving, crediting] = await Promise.all([
+      this.withdrawalModel.countDocuments({
+        merchant_id: merchantId,
+        status: WithdrawalStatus.PENDING_DEBIT,
+      }),
+      this.purposeModel.countDocuments({
+        merchant_id: merchantId,
+        'pending_moves.0': { $exists: true },
+      }),
+      this.donationModel.countDocuments({
+        merchant_id: merchantId,
+        credited_at: null,
+        review_reason: null,
+        created_at: { $gt: recent },
+      }),
+    ]);
+    if (debiting + moving + crediting > 0) {
+      throw new CustomException(
+        'Money is moving in this organisation right now. Try the repair again in a few minutes.',
+        409,
+        ErrorCodes.RESOURCE_CONFLICT,
+      );
+    }
+
     // Reviewed gifts are settled by the repair: from here on the balance is
     // expected to include them, so they count as credited first.
     await this.donationModel.updateMany(
@@ -436,10 +467,18 @@ export class MerchantLedgerRecoveryService {
     const repaired: PurposeReconciliation[] = [];
     for (const row of before.purposes) {
       if (row.diff_kobo === 0) continue;
-      await this.purposeModel.updateOne(
-        { _id: row.purpose_id },
-        { $set: { balance_kobo: row.expected_kobo } },
+      // Move by the difference, and only if the balance is still what was
+      // reconciled: anything landing meanwhile is kept, not overwritten.
+      const fixed = await this.purposeModel.updateOne(
+        { _id: row.purpose_id, balance_kobo: row.balance_kobo },
+        { $inc: { balance_kobo: row.expected_kobo - row.balance_kobo } },
       );
+      if (fixed.modifiedCount === 0) {
+        this.logger.warn(
+          `Ledger repair skipped purpose ${row.purpose_id} (${row.name}): its balance changed while repairing; run the repair again`,
+        );
+        continue;
+      }
       repaired.push(row);
       this.logger.warn(
         `Ledger repair by admin ${adminId} on purpose ${row.purpose_id} (${row.name}): ${row.balance_kobo} → ${row.expected_kobo} kobo. Reason: ${reason}`,
