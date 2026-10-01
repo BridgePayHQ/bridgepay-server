@@ -39,6 +39,11 @@ import { MerchantAuthService } from './services/merchant-auth.service';
 import { MerchantStaffService } from './services/merchant-staff.service';
 import { MerchantFeeSweepService } from './services/merchant-fee-sweep.service';
 import { MerchantPushService } from './services/merchant-push.service';
+import { MerchantOpsAlertsService } from './services/merchant-ops-alerts.service';
+import {
+  MerchantOpsAlert,
+  MerchantOpsAlertSchema,
+} from './schemas/merchant-ops-alert.schema';
 import {
   MerchantDeviceCredential,
   MerchantDeviceCredentialSchema,
@@ -87,6 +92,7 @@ import { OrganisationTypesController } from './controllers/organisation-types.co
       { name: Withdrawal.name, schema: WithdrawalSchema },
       { name: MerchantPendingCredit.name, schema: MerchantPendingCreditSchema },
       { name: MerchantFeeSweep.name, schema: MerchantFeeSweepSchema },
+      { name: MerchantOpsAlert.name, schema: MerchantOpsAlertSchema },
       {
         name: MerchantDeviceCredential.name,
         schema: MerchantDeviceCredentialSchema,
@@ -121,6 +127,7 @@ import { OrganisationTypesController } from './controllers/organisation-types.co
     MerchantStaffService,
     MerchantFeeSweepService,
     MerchantPushService,
+    MerchantOpsAlertsService,
     MerchantsService,
     MerchantActivityService,
     PurposesService,

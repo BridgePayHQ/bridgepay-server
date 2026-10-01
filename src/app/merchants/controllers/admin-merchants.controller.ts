@@ -18,6 +18,7 @@ import { RolesGuard } from '@app/auth/guards/roles.guard';
 import { AdminMerchantsService } from '../services/admin-merchants.service';
 import { MerchantLedgerRecoveryService } from '../services/merchant-ledger-recovery.service';
 import { MerchantFeeSweepService } from '../services/merchant-fee-sweep.service';
+import { MerchantOpsAlertsService } from '../services/merchant-ops-alerts.service';
 import {
   AdminMerchantsQueryDto,
   ApproveMerchantDto,
@@ -38,6 +39,7 @@ export class AdminMerchantsController {
     private readonly adminMerchantsService: AdminMerchantsService,
     private readonly ledgerRecovery: MerchantLedgerRecoveryService,
     private readonly feeSweeps: MerchantFeeSweepService,
+    private readonly opsAlerts: MerchantOpsAlertsService,
   ) {}
 
   @Patch('withdrawals/:withdrawalId/resolve')
@@ -79,6 +81,17 @@ export class AdminMerchantsController {
   @ResponseMessage('Giving overview retrieved')
   async overview(@Query() query: MonthQueryDto) {
     return this.adminMerchantsService.overview(query.month);
+  }
+
+  @Post('ops-alerts/summary')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Email operations the list of everything that needs attention now (normally daily at 08:00 Lagos)',
+  })
+  @ResponseMessage('Summary sent')
+  async sendOpsSummary() {
+    return this.opsAlerts.morningSummary();
   }
 
   @Get(':id')

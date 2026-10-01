@@ -1140,6 +1140,14 @@ Consumes the link token, sets the password and signs every device out. The same 
 - **Method**: `POST`
 - **Auth Required**: `refresh_token` cookie (optional)
 
+### Merchant Auth: Fingerprint / Face ID Sign-in
+
+A credential bound to one phone. The server stores only the SHA-256 of its secret; the phone keeps the secret in the Keychain/Keystore and reads it only after the OS biometric prompt. At most 5 phones per person (the oldest is dropped).
+
+- **Turn on** `POST /merchant/auth/biometric/enable` (merchant access token), body `{ "device_name"?: "Pixel 8" }` → `{ "data": { "credential_id", "secret" } }`. The secret is shown once.
+- **Sign in** `POST /merchant/auth/biometric/login` (no auth), body `{ "credential_id", "secret": "<64 hex>" }` → the same session as `/merchant/auth/login` (sets the `refresh_token` cookie) plus `biometric: { "credential_id", "secret" }`. The secret sent is replaced: store the new one. A wrong secret switches the credential off; so do a password reset, removal from the team and turning it off. Refusals are `401` ("Sign in with your password").
+- **Turn off** `POST /merchant/auth/biometric/disable` (no auth), body `{ "credential_id" }` — used by "Switch account".
+
 ### Merchant: Dashboard
 
 - **URL**: `/merchant/dashboard`
@@ -1364,6 +1372,7 @@ Every organisation type (business and non-profit) can send money from a purpose 
 BridgePay's fees stay in each organisation's SafeHaven sub-account until swept to `SAFEHAVEN_REVENUE_ACCOUNT`, daily at 02:00 Lagos time, only when `MERCHANT_FEE_SWEEP_ENABLED="true"`. A sweep takes the smaller of (a) fees earned (gift fees on credited gifts + BridgePay's part of completed transfer fees, `fee_breakdown.bridgepay_fee_kobo`) less earlier sweeps, and (b) SafeHaven's balance less purpose balances less transfers still in flight; nothing under ₦1,000; skipped while a sweep is open or money is moving between pockets. Recorded (`BPS-…`) before the transfer; a definite refusal fails it, no answer holds it for review (counted as swept).
 
 - **URL**: `/admin/merchants/:id/fee-sweep` (`POST`) — run one organisation's sweep now. Returns `{ "swept": false, "reason" }` or `{ "swept": true, "amount_kobo", "status", "reference" }`.
+- **Operations alerts**: emails `MERCHANT_OPS_ALERT_EMAILS` (links to `ADMIN_APP_URL/organisations/:id`) about transfers and fee sweeps in review, credits SafeHaven never confirmed, gifts in review and organisations waiting for approval: each new item within 15 minutes (once), and everything still open at 08:00 Lagos. `POST /admin/merchants/ops-alerts/summary` sends that summary now → `{ "open": <count> }`. Without addresses, or in development/staging, the email is only logged.
 - The ledger below adds `fees: { "fees_earned_kobo", "fees_swept_kobo", "fees_unswept_kobo", "fee_sweeps": [ { "id", "reference", "amount_kobo", "status", "failure_reason", "created_at" } ] }` (last 10).
 
 ### Admin Merchants: Ledger & Review
