@@ -44,6 +44,8 @@ function findChain(result: unknown[]) {
 
 describe('DonationsService', () => {
   const donationModel = {
+    // No booking under an older reference unless a test says so.
+    exists: jest.fn().mockResolvedValue(null),
     countDocuments: jest.fn().mockResolvedValue(0),
     findOne: jest.fn(),
     create: jest.fn(),

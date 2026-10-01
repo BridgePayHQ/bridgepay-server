@@ -568,6 +568,31 @@ describe('Merchant ledger (integration)', () => {
       expect(await balanceOf(general._id)).toBe(net(100_000));
     });
 
+    it('does not re-book a credit booked before the statement-line keys', async () => {
+      statement.push({
+        _id: 'tx-old',
+        type: 'Credit',
+        amount: 5_000,
+        paymentReference: 'pay-old',
+        sessionId: '000015261001062525582392350000',
+      });
+      // Booked by the old code under the webhook's reference.
+      await donations.record({
+        merchantId: merchant._id.toString(),
+        amountKobo: 500_000,
+        source: DonationSource.TRANSFER,
+        providerReference: 'pay-old',
+      });
+      // A replay naming the same line under a new reference.
+      await donations.handleCreditWebhook({
+        creditAccountNumber: ACCOUNT_NUMBER,
+        amountNaira: 5_000,
+        reference: 'replay-1',
+        sessionId: '000015261001062525582392350000',
+      });
+      expect(await donationModel.countDocuments({})).toBe(1);
+    });
+
     it('takes the purpose from SafeHaven’s narration, never the webhook’s', async () => {
       statement.push({
         _id: 'tx-untagged',

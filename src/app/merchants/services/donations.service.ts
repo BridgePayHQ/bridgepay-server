@@ -361,7 +361,21 @@ export class DonationsService {
             );
             return PendingCreditStatus.NEEDS_REVIEW;
           }
-          if (!giftReference) {
+          // Booked before credits were keyed on the statement line (under the
+          // webhook's reference)? Then this line is already in the ledger.
+          const legacy = await this.donationModel.exists({
+            merchant_id: pending.merchant_id,
+            provider_reference: {
+              $in: [match.paymentReference, match.sessionId, match._id].filter(
+                (k): k is string => Boolean(k),
+              ),
+            },
+          });
+          if (legacy) {
+            this.logger.warn(
+              `Credit ${pending.reference}: statement line ${match._id} is already booked under an older reference; not booked again`,
+            );
+          } else if (!giftReference) {
             // Everything comes from SafeHaven's line, nothing from the
             // webhook: the purpose tag, the narration and the booking key.
             await this.record({
