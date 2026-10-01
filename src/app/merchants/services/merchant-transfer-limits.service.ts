@@ -1,10 +1,13 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { CustomException } from '@common/exceptions/custom.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { TierService } from '../../master/kyc/services/tier.service';
 import { TierLevel } from '../../master/kyc/schemas/tier.schema';
+import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
+import { Merchant, MerchantDocument } from '../schemas/merchant.schema';
 import {
   Withdrawal,
   WithdrawalDocument,
@@ -21,6 +24,10 @@ const COUNTED_STATUSES = Object.values(WithdrawalStatus).filter(
 );
 
 export interface TransferLimits {
+  /** The organisation's KYC level at SafeHaven (1–3), or null if unknown. */
+  kyc_level: number | null;
+  /** The tier whose limits apply, e.g. "Business — Level 3 (Enterprise)". */
+  tier_name: string;
   /** null = no cap. */
   single_limit_kobo: number | null;
   daily_limit_kobo: number | null;
@@ -44,25 +51,90 @@ export function startOfLagosWeek(now: Date = new Date()): Date {
 
 const naira = (kobo: number) => `₦${(kobo / 100).toLocaleString('en-NG')}`;
 
+/** SafeHaven's KYC level → the business tier whose limits apply. */
+const TIER_FOR_KYC: Record<number, TierLevel> = {
+  1: TierLevel.BUSINESS_1,
+  2: TierLevel.BUSINESS_2,
+  3: TierLevel.BUSINESS_3,
+};
+/** How long a KYC level read from SafeHaven is trusted before re-reading. */
+const KYC_LEVEL_TTL_MS = 24 * 60 * 60 * 1_000;
+
 /**
  * Caps on what an organisation may send to other accounts, whatever its
- * type. The numbers are the Business Level 1 tier's (the same tier the payout fee schedule uses), read
- * from the tiers collection so operations can change them without a deploy.
- * Withdrawals to the verified settlement account are not capped here.
+ * type, following its KYC level at SafeHaven: level 1, 2 or 3 uses the
+ * Business Level 1, 2 or 3 tier. SafeHaven doesn't publish the amounts,
+ * so they live in the tiers collection, where operations can change them
+ * without a deploy. An unknown level uses Level 1, the strictest.
  */
 @Injectable()
 export class MerchantTransferLimitsService {
+  private readonly logger = new Logger(MerchantTransferLimitsService.name);
+
   constructor(
     @InjectModel(Withdrawal.name)
     private readonly withdrawalModel: Model<WithdrawalDocument>,
+    @InjectModel(Merchant.name)
+    private readonly merchantModel: Model<MerchantDocument>,
     private readonly tierService: TierService,
+    private readonly safeHavenService: SafeHavenService,
+    private readonly configService: ConfigService,
   ) {}
+
+  /**
+   * The organisation's KYC level at SafeHaven: cached for a day, otherwise
+   * read by name enquiry on its own account. Null when it can't be known.
+   */
+  async kycLevel(
+    merchantId: string,
+    now: Date = new Date(),
+  ): Promise<number | null> {
+    const merchant = await this.merchantModel
+      .findById(merchantId)
+      .select('account_number safehaven_kyc_level kyc_level_checked_at')
+      .lean();
+    if (!merchant) return null;
+    const cached = merchant.safehaven_kyc_level ?? null;
+    const fresh =
+      merchant.kyc_level_checked_at &&
+      now.getTime() - new Date(merchant.kyc_level_checked_at).getTime() <
+        KYC_LEVEL_TTL_MS;
+    if (
+      fresh ||
+      !merchant.account_number ||
+      this.configService.get<string>('SAFEHAVEN_MOCK_ENABLED') === 'true'
+    ) {
+      return cached;
+    }
+    try {
+      const enquiry = (await this.safeHavenService.transfers().nameEnquiry({
+        bankCode: this.configService.get<string>('SAFEHAVEN_BANK_CODE') ?? '',
+        accountNumber: merchant.account_number,
+      })) as { kycLevel?: string | number };
+      const level = Number(enquiry.kycLevel);
+      if (!Number.isInteger(level) || level < 1) return cached;
+      await this.merchantModel.updateOne(
+        { _id: merchantId },
+        { $set: { safehaven_kyc_level: level, kyc_level_checked_at: now } },
+      );
+      return level;
+    } catch (err) {
+      this.logger.warn(
+        `Couldn't read the KYC level for merchant ${merchantId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return cached;
+    }
+  }
 
   async get(
     merchantId: string,
     now: Date = new Date(),
   ): Promise<TransferLimits> {
-    const tier = await this.tierService.getTier(TierLevel.BUSINESS_1);
+    const kycLevel = await this.kycLevel(merchantId, now);
+    // Above 3 is still the top tier; unknown is the strictest.
+    const tierLevel =
+      TIER_FOR_KYC[Math.min(kycLevel ?? 1, 3)] ?? TierLevel.BUSINESS_1;
+    const tier = await this.tierService.getTier(tierLevel);
     if (!tier) {
       // Fail closed: without a configured cap nothing goes out.
       throw new CustomException(
@@ -89,6 +161,8 @@ export class MerchantTransferLimitsService {
     const used = row?.total ?? 0;
 
     return {
+      kyc_level: kycLevel,
+      tier_name: tier.name,
       single_limit_kobo: single,
       daily_limit_kobo: daily,
       used_today_kobo: used,

@@ -21,6 +21,8 @@ import { IncomingTerms, incomingTerms } from '../organisation-terms';
 import { MerchantNotificationsService } from './merchant-notifications.service';
 import { MerchantNotificationType } from '../schemas/merchant-notification.schema';
 import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
+import { priceTransfer, type TransferFeeBreakdown } from '../transfer-pricing';
+import { startOfLagosWeek } from './merchant-transfer-limits.service';
 import {
   MerchantPendingCredit,
   MerchantPendingCreditDocument,
@@ -105,7 +107,12 @@ export class DonationsService {
       input.merchantId,
       input.purposeId,
     );
-    const feeKobo = this.platformFee(input.amountKobo);
+    const feeBreakdown = await this.giftFee(
+      input.merchantId,
+      input.amountKobo,
+      input.source,
+    );
+    const feeKobo = feeBreakdown.total_kobo;
     const netKobo = input.amountKobo - feeKobo;
 
     let donation: DonationDocument;
@@ -119,6 +126,7 @@ export class DonationsService {
         is_anonymous: Boolean(input.isAnonymous),
         amount_kobo: input.amountKobo,
         fee_kobo: feeKobo,
+        fee_breakdown: feeBreakdown,
         net_kobo: netKobo,
         reference: `BPD-${ulid()}`,
         provider_reference: input.providerReference ?? undefined,
@@ -543,17 +551,30 @@ export class DonationsService {
 
   // ─── Helpers ──────────────────────────────────────────────────────────────
 
-  /** Organisation-paid platform fee (SRD §11): basis points with a cap. */
-  private platformFee(amountKobo: number): number {
-    const bps = Number(
-      this.configService.get<string>('MERCHANT_DONATION_FEE_BPS') ?? '150',
-    );
-    const cap = Number(
-      this.configService.get<string>('MERCHANT_DONATION_FEE_CAP_KOBO') ??
-        '200000',
-    );
-    const fee = Math.round((amountKobo * bps) / 10_000);
-    return Math.min(fee, cap, amountKobo);
+  /**
+   * The organisation-paid fee on money received, by the same pricing sheet
+   * as transfers (transfer-pricing.ts): a gift from the BridgePay app is
+   * BridgePay to BridgePay (free up to ₦1,000, then ₦5); a bank transfer
+   * from another bank is interbank, by the organisation's tier this week
+   * (its bank-transfer gifts since Monday, Lagos). Never more than the gift.
+   */
+  private async giftFee(
+    merchantId: string,
+    amountKobo: number,
+    source: DonationSource,
+  ): Promise<TransferFeeBreakdown> {
+    const internal = source === DonationSource.APP;
+    const sentThisWeek = internal
+      ? 0
+      : await this.donationModel.countDocuments({
+          merchant_id: merchantId,
+          source: DonationSource.TRANSFER,
+          created_at: { $gte: startOfLagosWeek() },
+        });
+    const priced = priceTransfer(amountKobo, { internal, sentThisWeek });
+    if (priced.total_kobo <= amountKobo) return priced;
+    // A gift smaller than its fee keeps nothing back beyond the gift itself.
+    return { ...priced, total_kobo: amountKobo };
   }
 
   private async resolvePurpose(

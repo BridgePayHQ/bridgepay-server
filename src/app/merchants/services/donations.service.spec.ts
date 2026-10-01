@@ -44,6 +44,7 @@ function findChain(result: unknown[]) {
 
 describe('DonationsService', () => {
   const donationModel = {
+    countDocuments: jest.fn().mockResolvedValue(0),
     findOne: jest.fn(),
     create: jest.fn(),
     updateOne: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
@@ -130,31 +131,36 @@ describe('DonationsService', () => {
       source: DonationSource.TRANSFER,
     };
 
-    it('takes the organisation-paid fee (1.5% by default) and credits the purpose the net amount', async () => {
+    it('prices a bank-transfer gift as interbank (₦15.75 at Tier 1) and credits the net', async () => {
       const donation = await service.record({
         ...base,
         purposeId: buildingId.toString(),
         donorName: 'Ada Okoro',
       });
-      expect(donation.fee_kobo).toBe(3750);
-      expect(donation.net_kobo).toBe(246250);
+      expect(donation.fee_kobo).toBe(1_575);
+      expect(donation.net_kobo).toBe(248_425);
       expect(donation.donor_name).toBe('Ada O.');
       expect(donation.reference).toMatch(/^BPD-/);
       expect(purposeModel.updateOne).toHaveBeenCalledWith(
         { _id: buildingId },
-        { $inc: { balance_kobo: 246250 } },
+        { $inc: { balance_kobo: 248_425 } },
       );
     });
 
-    it('caps the fee', async () => {
-      config.MERCHANT_DONATION_FEE_BPS = '150';
-      config.MERCHANT_DONATION_FEE_CAP_KOBO = '200000';
-      const donation = await service.record({
+    it('prices an app gift as BridgePay to BridgePay: ₦5 above ₦1,000, free below', async () => {
+      const large = await service.record({
         ...base,
+        source: DonationSource.APP,
         amountKobo: 100_000_000,
       });
-      expect(donation.fee_kobo).toBe(200000);
-      expect(donation.net_kobo).toBe(99_800_000);
+      expect(large.fee_kobo).toBe(500);
+      expect(large.net_kobo).toBe(99_999_500);
+      const small = await service.record({
+        ...base,
+        source: DonationSource.APP,
+        amountKobo: 50_000,
+      });
+      expect(small.fee_kobo).toBe(0);
     });
 
     it('falls back to General when the purpose is missing or unknown', async () => {

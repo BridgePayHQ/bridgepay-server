@@ -1,6 +1,10 @@
 import { Test } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
 import { TierService } from '../../master/kyc/services/tier.service';
+import { ConfigService } from '@nestjs/config';
+import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
+import { TierLevel } from '../../master/kyc/schemas/tier.schema';
+import { Merchant } from '../schemas/merchant.schema';
 import { Withdrawal } from '../schemas/withdrawal.schema';
 import {
   MerchantTransferLimitsService,
@@ -24,16 +28,37 @@ describe('startOfLagosDay', () => {
 describe('MerchantTransferLimitsService', () => {
   const withdrawalModel = { aggregate: jest.fn() };
   const tierService = { getTier: jest.fn() };
+  /** The organisation as stored: KYC level cached or not. */
+  let stored: Record<string, unknown> = {};
+  const merchantModel = {
+    findById: jest.fn(() => ({
+      select: () => ({ lean: () => Promise.resolve(stored) }),
+    })),
+    updateOne: jest.fn(),
+  };
+  const nameEnquiry = jest.fn();
+  const config: Record<string, string> = { SAFEHAVEN_BANK_CODE: '999240' };
   let service: MerchantTransferLimitsService;
 
   beforeEach(async () => {
     jest.clearAllMocks();
     withdrawalModel.aggregate.mockResolvedValue([]);
+    stored = {};
+    nameEnquiry.mockRejectedValue(new Error('not reached'));
     const moduleRef = await Test.createTestingModule({
       providers: [
         MerchantTransferLimitsService,
         { provide: getModelToken(Withdrawal.name), useValue: withdrawalModel },
         { provide: TierService, useValue: tierService },
+        { provide: getModelToken(Merchant.name), useValue: merchantModel },
+        {
+          provide: SafeHavenService,
+          useValue: { transfers: () => ({ nameEnquiry }) },
+        },
+        {
+          provide: ConfigService,
+          useValue: { get: (k: string) => config[k] },
+        },
       ],
     }).compile();
     service = moduleRef.get(MerchantTransferLimitsService);
@@ -57,6 +82,8 @@ describe('MerchantTransferLimitsService', () => {
       service.assertWithin('m1', 900_000_000),
     ).resolves.toBeUndefined();
     expect(await service.get('m1')).toEqual({
+      kyc_level: null,
+      tier_name: undefined,
       single_limit_kobo: null,
       daily_limit_kobo: null,
       used_today_kobo: 900_000_000,
@@ -74,5 +101,56 @@ describe('MerchantTransferLimitsService', () => {
     await expect(service.assertWithin('m1', 10_000)).rejects.toThrow(
       /reached today’s transfer limit/,
     );
+  });
+
+  describe('following the SafeHaven KYC level', () => {
+    const tierNamed = (level: TierLevel) => ({
+      name: `tier ${level}`,
+      limits: { single_limit: 1, daily_limit: 1 },
+    });
+    beforeEach(() => {
+      tierService.getTier.mockImplementation((level: TierLevel) =>
+        Promise.resolve(tierNamed(level)),
+      );
+    });
+
+    it('reads the level from name enquiry on the organisation’s own account', async () => {
+      stored = { account_number: '5010966543' };
+      nameEnquiry.mockResolvedValue({ kycLevel: '3', accountName: 'X' });
+
+      const limits = await service.get('m1');
+
+      expect(nameEnquiry).toHaveBeenCalledWith({
+        bankCode: '999240',
+        accountNumber: '5010966543',
+      });
+      expect(tierService.getTier).toHaveBeenCalledWith(TierLevel.BUSINESS_3);
+      expect(limits).toMatchObject({ kyc_level: 3, tier_name: 'tier 6' });
+      expect(merchantModel.updateOne).toHaveBeenCalledWith(
+        { _id: 'm1' },
+        {
+          $set: expect.objectContaining({ safehaven_kyc_level: 3 }) as object,
+        },
+      );
+    });
+
+    it('uses a level read in the last day without asking again', async () => {
+      stored = {
+        account_number: '5010966543',
+        safehaven_kyc_level: 2,
+        kyc_level_checked_at: new Date(Date.now() - 60 * 60 * 1_000),
+      };
+      await service.get('m1');
+      expect(nameEnquiry).not.toHaveBeenCalled();
+      expect(tierService.getTier).toHaveBeenCalledWith(TierLevel.BUSINESS_2);
+    });
+
+    it('falls back to the strictest tier when the level can’t be known', async () => {
+      stored = { account_number: '5010966543' };
+      nameEnquiry.mockRejectedValue(new Error('timeout'));
+      const limits = await service.get('m1');
+      expect(tierService.getTier).toHaveBeenCalledWith(TierLevel.BUSINESS_1);
+      expect(limits.kyc_level).toBeNull();
+    });
   });
 });

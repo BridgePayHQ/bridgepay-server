@@ -189,6 +189,16 @@ export class Merchant {
   @Prop({ default: true })
   push_notifications: boolean;
 
+  /**
+   * The sub-account's KYC level at SafeHaven (1–3), from name enquiry on
+   * its own account number. Decides the transfer limits; re-read daily.
+   */
+  @Prop({ type: Number, required: false, nullable: true, default: null })
+  safehaven_kyc_level: number | null;
+
+  @Prop({ type: Date, required: false, nullable: true, default: null })
+  kyc_level_checked_at: Date | null;
+
   @Prop({ type: Date, required: false, nullable: true, default: null })
   approved_at: Date | null;
 

@@ -89,7 +89,7 @@ import { OrganisationTypesController } from './controllers/organisation-types.co
     ]),
     SafeHavenModule,
     AuditModule,
-    // TierService: the Business Level 1 caps that bound transfers.
+    // TierService: the Business Level 1–3 caps that bound transfers, by SafeHaven KYC level.
     KYCModule,
   ],
   controllers: [

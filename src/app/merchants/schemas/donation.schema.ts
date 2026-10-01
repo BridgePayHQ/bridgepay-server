@@ -1,5 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument } from 'mongoose';
+import type { TransferFeeBreakdown } from '../transfer-pricing';
 import mongoosePaginate from 'mongoose-paginate-v2';
 
 export type DonationDocument = HydratedDocument<Donation>;
@@ -61,6 +62,10 @@ export class Donation {
 
   @Prop({ type: String, enum: Object.values(DonationSource), required: true })
   source: DonationSource;
+
+  /** How fee_kobo was made up, from the pricing sheet; absent on older gifts. */
+  @Prop({ type: Object, required: false, default: null })
+  fee_breakdown?: TransferFeeBreakdown | null;
 
   @Prop({ type: String, required: false, nullable: true, default: null })
   narration: string | null;

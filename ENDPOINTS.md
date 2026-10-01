@@ -1300,7 +1300,7 @@ Cursor-paged, newest first; `total_kobo`/`count` cover the whole filter.
 - **Method**: `GET`
 - **Success Response**: `data` is CSV text (Date, Reference, Purpose, Donor, Donor email, Amount, Fee, Net). Donor emails only where consent was given (MER-31).
 
-How gifts get in: a completed SafeHaven credit to an organisation's account is recorded by the webhook (`handleCreditWebhook`) into General, or into the purpose named by a `BPP:<purposeId>` tag in the transfer narration. Fee = `MERCHANT_DONATION_FEE_BPS` capped at `MERCHANT_DONATION_FEE_CAP_KOBO`; the purpose is credited the net amount.
+How gifts get in: a completed SafeHaven credit to an organisation's account is recorded by the webhook (`handleCreditWebhook`) into General, or into the purpose named by a `BPP:<purposeId>` tag in the transfer narration. Fee = the transfer pricing sheet (`transfer-pricing.ts`), paid by the organisation: a gift from the BridgePay app is BridgePay-to-BridgePay (free up to ₦1,000, then ₦5); a bank transfer is interbank by the organisation's tier that week, counting its bank-transfer gifts since Monday (Tier 1: ₦10 bank fee + ₦0.75 VAT + ₦5 = ₦15.75). Never more than the gift. Each gift keeps `fee_breakdown`; the purpose is credited the net amount.
 
 ### Merchant Withdrawals: Overview
 
@@ -1337,7 +1337,7 @@ Confirms a quote with the staff member's passcode (5 wrong attempts clear it), d
 
 Every organisation type (business and non-profit) can send money from a purpose to any other bank account or BridgePay account. A transfer is stored as a withdrawal with `kind: "transfer"`, so it shares the withdrawal's idempotency, record-first debit, refund-on-confirmed-failure, status recovery and operations review. Every endpoint needs an `owner`, `admin` or `treasurer`, an `ACTIVE` organisation and a provisioned collection account; otherwise `403` / `1004` (a settlement withdrawal that is blocked keeps answering `401` / `1004`).
 
-**Limits**: the Business Level 1 tier's `single_limit` and `daily_limit` (kobo, editable in the tiers collection; `0` means no cap). The day is the Africa/Lagos calendar day and counts every transfer that was not failed or reversed. Over the limit returns `400` / `6003`. Settlement withdrawals are not counted.
+**Limits**: follow the organisation's KYC level at SafeHaven (from name enquiry on its own account, re-read daily; stored as `safehaven_kyc_level`): level 1, 2 or 3 uses the Business Level 1, 2 or 3 tier's `single_limit` and `daily_limit` (kobo, editable in the tiers collection; `0` means no cap). An unknown level uses Level 1. The limits object also returns `kyc_level` and `tier_name`. The day is the Africa/Lagos calendar day and counts every transfer that was not failed or reversed. Over the limit returns `400` / `6003`. Settlement withdrawals are not counted.
 
 - **Banks** — `GET /merchant/transfers/banks`
   `{ "data": [ { "code": "999240", "name": "BridgePay (Safe Haven MFB)", "is_bridgepay": true, "logo_url": null }, { "code": "000013", "name": "GTBank", "is_bridgepay": false, "logo_url": "/public/bank-logos/guaranty-trust-bank.png" } ] }`
