@@ -7,9 +7,8 @@ import {
   Logger,
   Post,
   UnauthorizedException,
-  UsePipes,
-  ValidationPipe,
 } from '@nestjs/common';
+import { SkipThrottle } from '@nestjs/throttler';
 import { ConfigService } from '@nestjs/config';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import {
@@ -21,6 +20,9 @@ import { Public } from '@common/decorators';
 @ApiTags('Webhooks')
 @Controller('webhooks')
 @Public()
+// SafeHaven delivers every customer's events from a few addresses; the
+// per-IP limit (100 a minute) would turn real deliveries away at volume.
+@SkipThrottle()
 export class SafeHavenWebhookController {
   private readonly logger = new Logger(SafeHavenWebhookController.name);
 
@@ -40,12 +42,16 @@ export class SafeHavenWebhookController {
    */
   @Post('safehaven')
   @HttpCode(HttpStatus.OK)
-  @UsePipes(new ValidationPipe({ transform: true }))
   @ApiOperation({ summary: 'Receive SafeHaven webhook events' })
   async handleSafeHaven(
     @Headers() headers: Record<string, string>,
-    @Body() payload: SafeHavenWebhookPayload,
+    // Untyped on purpose: the global pipe rejects unknown fields, and a field
+    // SafeHaven adds to its payload must not turn real deliveries into 400s.
+    // Nothing here is trusted anyway: organisation credits and transfers are
+    // confirmed with SafeHaven's API before anything is booked.
+    @Body() body: unknown,
   ) {
+    const payload = toWebhookPayload(body);
     // Verify the shared secret SafeHaven sends with every webhook call.
     // Set SAFEHAVEN_WEBHOOK_SECRET in your environment to the value shown in
     // the SafeHaven dashboard (Settings → Notifications → Webhook).
@@ -81,4 +87,19 @@ export class SafeHavenWebhookController {
     }
     return null;
   }
+}
+
+/** The fields the handler reads, from whatever SafeHaven posted. */
+function toWebhookPayload(body: unknown): SafeHavenWebhookPayload {
+  const raw =
+    body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
+  const text = (v: unknown) => (typeof v === 'string' ? v : undefined);
+  return {
+    eventType: text(raw.eventType),
+    type: text(raw.type),
+    data:
+      raw.data && typeof raw.data === 'object'
+        ? (raw.data as SafeHavenWebhookPayload['data'])
+        : undefined,
+  };
 }
