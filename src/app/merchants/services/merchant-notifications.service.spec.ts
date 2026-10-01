@@ -7,6 +7,7 @@ import {
   MerchantNotification,
   MerchantNotificationType,
 } from '../schemas/merchant-notification.schema';
+import { Withdrawal } from '../schemas/withdrawal.schema';
 
 const merchantId = new Types.ObjectId().toString();
 const staffId = new Types.ObjectId().toString();
@@ -37,6 +38,15 @@ describe('MerchantNotificationsService', () => {
     findOne: jest.fn(),
     updateMany: jest.fn(),
   };
+  /** find(...).select(...).lean().exec() resolving to `rows`. */
+  const withdrawalRows: unknown[] = [];
+  const withdrawalModel = {
+    find: jest.fn(() => ({
+      select: () => ({
+        lean: () => ({ exec: () => Promise.resolve(withdrawalRows) }),
+      }),
+    })),
+  };
   let service: MerchantNotificationsService;
 
   beforeEach(async () => {
@@ -45,6 +55,7 @@ describe('MerchantNotificationsService', () => {
       providers: [
         MerchantNotificationsService,
         { provide: getModelToken(MerchantNotification.name), useValue: model },
+        { provide: getModelToken(Withdrawal.name), useValue: withdrawalModel },
       ],
     }).compile();
     service = moduleRef.get(MerchantNotificationsService);
@@ -214,5 +225,42 @@ describe('MerchantNotificationsService', () => {
     await service.list(merchantId, otherStaffId);
     const [filter] = model.paginate.mock.calls[0] as [Record<string, unknown>];
     expect(filter.cleared_by).toEqual({ $ne: otherStaffId });
+  });
+
+  it('names the bank on a transfer notice, with its hosted logo', async () => {
+    const withdrawalId = new Types.ObjectId();
+    withdrawalRows.splice(0, withdrawalRows.length, {
+      _id: withdrawalId,
+      beneficiary: {
+        bank_name: 'ZENITH BANK',
+        bank_code: '000015',
+        account_name: 'ADA OBI VENTURES',
+        account_number: '2000000001',
+      },
+    });
+    model.paginate.mockResolvedValue({
+      docs: [
+        notificationDoc({
+          type: MerchantNotificationType.WITHDRAWAL,
+          reference_type: 'withdrawal',
+          reference_id: withdrawalId.toString(),
+        }),
+        notificationDoc(),
+      ],
+      totalDocs: 2,
+    });
+
+    const page = await service.list(merchantId, staffId);
+
+    expect(page.docs[0].bank).toEqual({
+      name: 'ZENITH BANK',
+      code: '000015',
+      logo_url: '/public/bank-logos/zenith-bank.png',
+    });
+    expect(page.docs[1].bank).toBeNull();
+    expect(withdrawalModel.find).toHaveBeenCalledWith({
+      _id: { $in: [withdrawalId.toString()] },
+      merchant_id: merchantId,
+    });
   });
 });

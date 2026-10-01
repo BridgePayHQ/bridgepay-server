@@ -1,12 +1,21 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Types } from 'mongoose';
+import { Model, Types } from 'mongoose';
 import type { PaginateModel } from 'mongoose';
 import {
   MerchantNotification,
   MerchantNotificationDocument,
   MerchantNotificationType,
 } from '../schemas/merchant-notification.schema';
+import { Withdrawal, WithdrawalDocument } from '../schemas/withdrawal.schema';
+import { logoFor } from '../bank-logos';
+
+/** The bank a transfer notice is about, for its avatar in the app. */
+export interface NotificationBank {
+  name: string;
+  code: string;
+  logo_url: string | null;
+}
 
 export interface NotifyInput {
   merchantId: string;
@@ -31,6 +40,8 @@ export class MerchantNotificationsService {
   constructor(
     @InjectModel(MerchantNotification.name)
     private readonly notificationModel: PaginateModel<MerchantNotificationDocument>,
+    @InjectModel(Withdrawal.name)
+    private readonly withdrawalModel: Model<WithdrawalDocument>,
   ) {}
 
   /** Creates a notification; logs rather than throws so callers stay simple. */
@@ -63,7 +74,17 @@ export class MerchantNotificationsService {
         sort: { created_at: -1 },
       },
     );
-    return { ...result, docs: result.docs.map((n) => this.toView(n)) };
+    const banks = await this.banksFor(merchantId, result.docs);
+    return {
+      ...result,
+      docs: result.docs.map((n) => ({
+        ...this.toView(n),
+        bank:
+          n.reference_type === 'withdrawal' && n.reference_id
+            ? (banks.get(n.reference_id) ?? null)
+            : null,
+      })),
+    };
   }
 
   async unreadCount(merchantId: string, staffId: string): Promise<number> {
@@ -125,6 +146,41 @@ export class MerchantNotificationsService {
       $addToSet: { cleared_by: staffId },
     });
     return { cleared: result.modifiedCount };
+  }
+
+  /**
+   * The bank each transfer notice on the page was about, in one query. A
+   * transfer that can no longer be found simply has no bank.
+   */
+  private async banksFor(
+    merchantId: string,
+    notices: Pick<MerchantNotification, 'reference_type' | 'reference_id'>[],
+  ): Promise<Map<string, NotificationBank>> {
+    const ids = notices
+      .filter((n) => n.reference_type === 'withdrawal' && n.reference_id)
+      .map((n) => n.reference_id as string)
+      .filter((id) => Types.ObjectId.isValid(id));
+    if (ids.length === 0) return new Map();
+    const withdrawals = await this.withdrawalModel
+      .find({ _id: { $in: ids }, merchant_id: merchantId })
+      .select({ beneficiary: 1 })
+      .lean<
+        { _id: Types.ObjectId; beneficiary?: Withdrawal['beneficiary'] }[]
+      >()
+      .exec();
+    const banks = new Map<string, NotificationBank>();
+    for (const w of withdrawals) {
+      if (!w.beneficiary?.bank_name) continue;
+      banks.set(String(w._id), {
+        name: w.beneficiary.bank_name,
+        code: w.beneficiary.bank_code,
+        logo_url: logoFor({
+          code: w.beneficiary.bank_code,
+          name: w.beneficiary.bank_name,
+        }),
+      });
+    }
+    return banks;
   }
 
   /** What one staff member sees: organisation-wide plus their own, not cleared. */
