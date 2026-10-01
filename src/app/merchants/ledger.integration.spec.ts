@@ -751,6 +751,96 @@ describe('Merchant ledger (integration)', () => {
       expect(pocket!.status).toBe(PurposeStatus.ACTIVE);
     });
 
+    it('money sent back for a completed transfer is not a payment; operations reverse it once', async () => {
+      await fund(general._id, 100_000);
+      const quote = await quoteFor(general._id, 50_000);
+      const sent = await withdrawals.create(
+        STAFF_ID,
+        { quote_id: quote.quote_id, pin: '1234' },
+        'idem-rev',
+      );
+      await settle();
+      expect(sent.status).toBe('completed');
+      expect(await balanceOf(general._id)).toBe(100_000 - 52_500);
+
+      // The bank sends it back: a credit naming our transfer reference.
+      statement.push({
+        _id: 'tx-return',
+        type: 'Credit',
+        amount: 500,
+        paymentReference: 'NIP-RET-1',
+        narration: `REVERSAL|${sent.reference}`,
+      });
+      await donations.handleCreditWebhook({
+        creditAccountNumber: ACCOUNT_NUMBER,
+        amountNaira: 500,
+        reference: 'NIP-RET-1',
+      });
+      expect(await donationModel.countDocuments({})).toBe(0);
+      expect(await balanceOf(general._id)).toBe(100_000 - 52_500);
+      const held = await pendingCreditModel.findOne({ reference: 'NIP-RET-1' });
+      expect(held!.status).toBe(PendingCreditStatus.NEEDS_REVIEW);
+      expect(held!.last_error).toContain(sent.reference);
+
+      // Operations mark the transfer reversed: refunded once.
+      const done = await recovery.resolveWithdrawal(
+        sent.id,
+        'admin',
+        'reversed',
+        'Beneficiary bank returned the funds',
+      );
+      expect(done).toMatchObject({ status: 'reversed', refunded_kobo: 52_500 });
+      expect(await balanceOf(general._id)).toBe(100_000);
+      expect(
+        (await pendingCreditModel.findOne({ reference: 'NIP-RET-1' }))!.status,
+      ).toBe(PendingCreditStatus.CONFIRMED);
+      await expect(
+        recovery.resolveWithdrawal(sent.id, 'admin', 'reversed', 'again'),
+      ).rejects.toThrow('Only a completed transfer');
+      expect(await balanceOf(general._id)).toBe(100_000);
+    });
+
+    it('operations can only refund a transfer in review that SafeHaven says was not paid', async () => {
+      await fund(general._id, 100_000);
+      const quote = await quoteFor(general._id, 50_000);
+      transfers.transfer.mockResolvedValueOnce({
+        status: 'Processing',
+        reference: 'SH-W',
+        sessionId: 'sess-waiting',
+      });
+      const w = await withdrawals.create(
+        STAFF_ID,
+        { quote_id: quote.quote_id, pin: '1234' },
+        'idem-guard',
+      );
+      // Still with the bank: no refund.
+      await expect(
+        recovery.resolveWithdrawal(w.id, 'admin', 'refund', 'impatient'),
+      ).rejects.toThrow('Only a transfer in review');
+
+      await withdrawalModel.updateOne(
+        { _id: w.id },
+        { $set: { status: WithdrawalStatus.NEEDS_REVIEW } },
+      );
+      // SafeHaven says it was paid: no refund.
+      transfers.getStatus.mockResolvedValueOnce({ responseCode: '00' });
+      await expect(
+        recovery.resolveWithdrawal(w.id, 'admin', 'refund', 'looks failed'),
+      ).rejects.toThrow('SafeHaven says this transfer was paid');
+      expect(await balanceOf(general._id)).toBe(100_000 - 52_500);
+
+      // SafeHaven says it failed: refunded.
+      transfers.getStatus.mockResolvedValueOnce({ status: 'Failed' });
+      const done = await recovery.resolveWithdrawal(
+        w.id,
+        'admin',
+        'refund',
+        'SafeHaven confirmed it failed',
+      );
+      expect(done.status).toBe('failed');
+      expect(await balanceOf(general._id)).toBe(100_000);
+    });
+
     it('debits amount plus fee at creation and completes when SafeHaven completes', async () => {
       await fund(general._id, 100_000);
       const quote = await quoteFor(general._id, 50_000);

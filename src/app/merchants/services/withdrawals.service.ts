@@ -700,6 +700,38 @@ export class WithdrawalsService {
    * the purpose was actually debited: a record that never got past
    * PENDING_DEBIT has nothing to give back.
    */
+  /**
+   * The bank sent back a transfer it had completed: mark it REVERSED and
+   * return amount + fee to its purpose, once (the status claim decides).
+   */
+  async reverseCompleted(
+    withdrawal: WithdrawalDocument,
+    reason: string,
+  ): Promise<boolean> {
+    const result = await this.withdrawalModel.updateOne(
+      { _id: withdrawal._id, status: WithdrawalStatus.COMPLETED },
+      {
+        $set: {
+          status: WithdrawalStatus.REVERSED,
+          failure_reason: reason.slice(0, 500),
+        },
+      },
+    );
+    if (result.modifiedCount === 0) return false;
+    withdrawal.status = WithdrawalStatus.REVERSED;
+    await creditPurpose(
+      this.purposeModel,
+      withdrawal.purpose_id,
+      withdrawal.total_debit_kobo,
+      this.logger,
+    );
+    this.logger.warn(
+      `Withdrawal ${withdrawal.reference} reversed by the bank and refunded: ${reason}`,
+    );
+    this.notifyPayout(withdrawal, false);
+    return true;
+  }
+
   async failAndRefund(
     withdrawal: WithdrawalDocument,
     reason: string,

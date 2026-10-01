@@ -55,7 +55,7 @@ export function nextStatusCheckAt(
   return new Date(base.getTime() + STATUS_CHECK_BACKOFF_MINUTES[idx] * 60_000);
 }
 
-export type ReviewAction = 'refund' | 'complete';
+export type ReviewAction = 'refund' | 'complete' | 'reversed';
 
 export interface PurposeReconciliation {
   purpose_id: string;
@@ -251,7 +251,11 @@ export class MerchantLedgerRecoveryService {
         .find({
           merchant_id: merchantId,
           status: {
-            $in: [PendingCreditStatus.PENDING, PendingCreditStatus.UNCONFIRMED],
+            $in: [
+              PendingCreditStatus.PENDING,
+              PendingCreditStatus.UNCONFIRMED,
+              PendingCreditStatus.NEEDS_REVIEW,
+            ],
           },
         })
         .sort({ created_at: 1 })
@@ -463,6 +467,66 @@ export class MerchantLedgerRecoveryService {
       throw new NotFoundException('Withdrawal not found');
     const withdrawal = await this.withdrawalModel.findById(withdrawalId);
     if (!withdrawal) throw new NotFoundException('Withdrawal not found');
+    const note = `${action} by operations (${adminId}): ${reason}`;
+
+    if (action === 'reversed') {
+      // Money came back for a transfer the bank had completed.
+      if (withdrawal.status !== WithdrawalStatus.COMPLETED) {
+        throw new CustomException(
+          'Only a completed transfer can be marked reversed.',
+          400,
+          ErrorCodes.TRANSFER_ALREADY_CONFIRMED,
+        );
+      }
+      await this.withdrawals.reverseCompleted(withdrawal, note);
+      await this.pendingCreditModel.updateMany(
+        {
+          merchant_id: withdrawal.merchant_id,
+          status: PendingCreditStatus.NEEDS_REVIEW,
+          last_error: { $regex: withdrawal.reference },
+        },
+        {
+          $set: {
+            status: PendingCreditStatus.CONFIRMED,
+            confirmed_at: new Date(),
+          },
+        },
+      );
+      this.logger.warn(`Withdrawal ${withdrawal.reference} resolved — ${note}`);
+      return {
+        id: withdrawal._id.toString(),
+        reference: withdrawal.reference,
+        status: withdrawal.status.toLowerCase(),
+        refunded_kobo: withdrawal.total_debit_kobo,
+      };
+    }
+
+    // A refund only once a person has the case (in review), and never
+    // against SafeHaven's word that the money went.
+    if (action === 'refund') {
+      if (withdrawal.status !== WithdrawalStatus.NEEDS_REVIEW) {
+        throw new CustomException(
+          'Only a transfer in review can be refunded. One still processing may yet complete.',
+          400,
+          ErrorCodes.TRANSFER_ALREADY_CONFIRMED,
+        );
+      }
+      if (withdrawal.provider_session_id && !this.isSafeHavenMocked()) {
+        const answer = statusFromQuery(
+          await this.safeHavenService
+            .transfers()
+            .getStatus(withdrawal.provider_session_id),
+        );
+        // statusFromQuery gives SafeHaven's word as sent, or 'completed' for NIP 00.
+        if (answer.toLowerCase() === 'completed') {
+          throw new CustomException(
+            'SafeHaven says this transfer was paid. Mark it completed instead of refunding.',
+            400,
+            ErrorCodes.TRANSFER_ALREADY_CONFIRMED,
+          );
+        }
+      }
+    }
     if (!this.withdrawals.isOpen(withdrawal)) {
       throw new CustomException(
         `This withdrawal is already ${withdrawal.status.toLowerCase()}.`,
@@ -470,7 +534,6 @@ export class MerchantLedgerRecoveryService {
         ErrorCodes.TRANSFER_ALREADY_CONFIRMED,
       );
     }
-    const note = `${action} by operations (${adminId}): ${reason}`;
     if (action === 'complete') {
       await this.withdrawals.complete(withdrawal);
     } else {

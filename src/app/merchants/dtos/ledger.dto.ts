@@ -147,12 +147,12 @@ export class RepairLedgerDto {
 
 export class ResolveWithdrawalDto {
   @ApiProperty({
-    enum: ['refund', 'complete'],
+    enum: ['refund', 'complete', 'reversed'],
     description:
-      'refund: the bank confirmed nothing was paid — return amount + fee to the purpose. complete: the bank confirmed it was paid.',
+      'refund (in review only, checked with SafeHaven first): nothing was paid — return amount + fee to the purpose. complete: the bank confirmed it was paid. reversed (completed only): the bank sent a completed transfer back — refund it once.',
   })
-  @IsIn(['refund', 'complete'])
-  action: 'refund' | 'complete';
+  @IsIn(['refund', 'complete', 'reversed'])
+  action: 'refund' | 'complete' | 'reversed';
 
   @ApiProperty({
     example: 'SafeHaven support confirmed session 0001… settled on 30 Sep.',

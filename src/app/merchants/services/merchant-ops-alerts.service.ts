@@ -201,7 +201,12 @@ export class MerchantOpsAlertsService {
   private async unconfirmedCredits(): Promise<OpenGroup> {
     const kind = OpsAlertKind.CREDIT_UNCONFIRMED;
     const filter = {
-      status: PendingCreditStatus.UNCONFIRMED,
+      status: {
+        $in: [
+          PendingCreditStatus.UNCONFIRMED,
+          PendingCreditStatus.NEEDS_REVIEW,
+        ],
+      },
     };
     const [docs, total] = await Promise.all([
       this.pendingCreditModel
@@ -218,7 +223,10 @@ export class MerchantOpsAlertsService {
         kind,
         ref_id: String(c._id),
         merchant_id: c.merchant_id,
-        summary: `${naira(c.claimed_amount_kobo)} announced${c.payer_name ? ` from ${c.payer_name}` : ''} (${c.reference}), not on SafeHaven’s statement`,
+        summary:
+          c.status === PendingCreditStatus.NEEDS_REVIEW
+            ? `${naira(c.confirmed_amount_kobo ?? c.claimed_amount_kobo)} came back: ${c.last_error ?? 'a returned transfer'}`
+            : `${naira(c.claimed_amount_kobo)} announced${c.payer_name ? ` from ${c.payer_name}` : ''} (${c.reference}), not on SafeHaven’s statement`,
       })),
     };
   }

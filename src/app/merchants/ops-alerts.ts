@@ -130,7 +130,9 @@ export function buildOpsDigest(
 }
 
 /** MERCHANT_OPS_ALERT_EMAILS: comma- or space-separated addresses. */
-export function parseAlertRecipients(value: string | undefined | null): string[] {
+export function parseAlertRecipients(
+  value: string | undefined | null,
+): string[] {
   return (value ?? '')
     .split(/[\s,;]+/)
     .map((s) => s.trim())

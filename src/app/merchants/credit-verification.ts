@@ -55,6 +55,8 @@ export function matchStatementCredit(
 
 /** A gift made in the BridgePay app: `BPD-` and a ULID. */
 const GIFT_REFERENCE = /^BPD-[0-9A-HJKMNP-TV-Z]{26}$/;
+/** One of our own payouts or fee sweeps: `BPW-`/`BPS-` and a ULID. */
+const OWN_TRANSFER_REFERENCE = /^BP[WS]-[0-9A-HJKMNP-TV-Z]{26}$/;
 
 /**
  * How a matched statement line is booked. A webhook's own reference is
@@ -67,6 +69,8 @@ const GIFT_REFERENCE = /^BPD-[0-9A-HJKMNP-TV-Z]{26}$/;
 export function statementBooking(entry: StatementEntry): {
   bookingKey: string;
   giftReference: string | null;
+  /** Money coming back from one of our transfers: never a payment. */
+  returnedTransfer: string | null;
 } {
   const candidates = [
     entry.paymentReference,
@@ -75,6 +79,8 @@ export function statementBooking(entry: StatementEntry): {
   return {
     bookingKey: `SH:${entry._id}`,
     giftReference: candidates.find((p) => GIFT_REFERENCE.test(p)) ?? null,
+    returnedTransfer:
+      candidates.find((p) => OWN_TRANSFER_REFERENCE.test(p)) ?? null,
   };
 }
 

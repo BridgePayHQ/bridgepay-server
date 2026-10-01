@@ -11,6 +11,12 @@ export enum PendingCreditStatus {
   CONFIRMED = 'confirmed',
   /** Never appeared on the statement in 24 hours: nothing was credited. */
   UNCONFIRMED = 'unconfirmed',
+  /**
+   * On the statement, but it is money coming back from one of our own
+   * transfers (a reversal), not a payment: nothing was booked. Operations
+   * settle the transfer (resolve "reversed") instead.
+   */
+  NEEDS_REVIEW = 'needs_review',
 }
 
 /**

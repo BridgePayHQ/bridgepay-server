@@ -32,7 +32,13 @@ export class MerchantDeviceCredential {
   @Prop({ type: Date, required: false, nullable: true, default: null })
   last_used_at: Date | null;
 
-  @Prop({ type: Date, required: false, nullable: true, default: null, index: true })
+  @Prop({
+    type: Date,
+    required: false,
+    nullable: true,
+    default: null,
+    index: true,
+  })
   revoked_at: Date | null;
 
   @Prop({ type: String, required: false, nullable: true, default: null })

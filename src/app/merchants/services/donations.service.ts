@@ -341,7 +341,26 @@ export class DonationsService {
               `Credit ${pending.reference} for merchant ${pending.merchant_id}: webhook claimed ${pending.claimed_amount_kobo} kobo, SafeHaven shows ${amountKobo}; booking SafeHaven's amount`,
             );
           }
-          const { bookingKey, giftReference } = statementBooking(match);
+          const { bookingKey, giftReference, returnedTransfer } =
+            statementBooking(match);
+          if (returnedTransfer) {
+            // A bank sending back one of our own transfers: booking it as a
+            // payment would count it twice (it may also be refunded).
+            await this.pendingCreditModel.updateOne(
+              { _id: pending._id, status: PendingCreditStatus.PENDING },
+              {
+                $set: {
+                  status: PendingCreditStatus.NEEDS_REVIEW,
+                  confirmed_amount_kobo: amountKobo,
+                  last_error: `Money returned for our transfer ${returnedTransfer}; nothing was booked. Mark that transfer reversed in the admin ledger.`,
+                },
+              },
+            );
+            this.logger.warn(
+              `Credit ${pending.reference} for merchant ${pending.merchant_id} is ${returnedTransfer} coming back; held for operations`,
+            );
+            return PendingCreditStatus.NEEDS_REVIEW;
+          }
           if (!giftReference) {
             // Everything comes from SafeHaven's line, nothing from the
             // webhook: the purpose tag, the narration and the booking key.

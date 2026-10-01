@@ -484,7 +484,9 @@ describe('MerchantAuthService', () => {
       it('drops the oldest phone beyond five', async () => {
         const ids = [1, 2, 3, 4, 5].map((n) => ({ _id: `c${n}` }));
         deviceCredentials.find.mockReturnValue({
-          sort: () => ({ select: () => ({ lean: () => Promise.resolve(ids) }) }),
+          sort: () => ({
+            select: () => ({ lean: () => Promise.resolve(ids) }),
+          }),
         });
 
         await service.enableDeviceCredential(staffId.toString());
@@ -598,7 +600,10 @@ describe('MerchantAuthService', () => {
     });
 
     it('a password reset switches every phone off', async () => {
-      await service.revokeDeviceCredentials(staffId.toString(), 'password reset');
+      await service.revokeDeviceCredentials(
+        staffId.toString(),
+        'password reset',
+      );
       expect(deviceCredentials.updateMany).toHaveBeenCalledWith(
         { staff_id: staffId.toString(), revoked_at: null },
         {
