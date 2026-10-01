@@ -99,6 +99,52 @@ export class MerchantUser {
   @Prop({ default: false })
   is_deactivated: boolean;
 
+  /** When the person deleted their account (or their organisation closed). */
+  @Prop({ type: Date, required: false, nullable: true, default: null })
+  deleted_at: Date | null;
+
+  /**
+   * End of the grace period: until then operations can restore the login;
+   * after it the email is released (kept in archived_email).
+   */
+  @Prop({
+    type: Date,
+    required: false,
+    nullable: true,
+    default: null,
+    index: true,
+  })
+  deletion_scheduled_for: Date | null;
+
+  /** The email the person signed up with, kept after it was released. */
+  @Prop({
+    type: String,
+    required: false,
+    nullable: true,
+    default: null,
+    select: false,
+  })
+  archived_email: string | null;
+
+  @Prop({ type: Date, required: false, nullable: true, default: null })
+  login_released_at: Date | null;
+
+  /**
+   * When the identity details (name, phone, BVN/NIN, date of birth) are
+   * anonymised: the end of the AML record-keeping period after deletion.
+   */
+  @Prop({
+    type: Date,
+    required: false,
+    nullable: true,
+    default: null,
+    index: true,
+  })
+  records_purge_after: Date | null;
+
+  @Prop({ type: Date, required: false, nullable: true, default: null })
+  purged_at: Date | null;
+
   // ─── Transaction passcode (MER-23) ──────────────────────────────────────────
 
   /** bcrypt hash of the 4-digit passcode that confirms withdrawals. */

@@ -1148,6 +1148,14 @@ A credential bound to one phone. The server stores only the SHA-256 of its secre
 - **Sign in** `POST /merchant/auth/biometric/login` (no auth), body `{ "credential_id", "secret": "<64 hex>" }` → the same session as `/merchant/auth/login` (sets the `refresh_token` cookie) plus `biometric: { "credential_id", "secret" }`. The secret sent is replaced: store the new one. A wrong secret switches the credential off; so do a password reset, removal from the team and turning it off. Refusals are `401` ("Sign in with your password").
 - **Turn off** `POST /merchant/auth/biometric/disable` (no auth), body `{ "credential_id" }` — used by "Switch account".
 
+### Merchant: Delete Account
+
+Settings → Delete account (App Store 5.1.1(v), Google Play).
+
+- **Staff member** (any role but owner): `POST /merchant/account/delete` `{ "password", "reason"? }` → `{ "outcome": "deleted", "deletion_scheduled_for" }`. Their login is switched off at once (signed out everywhere, fingerprint sign-in and pushes off) and the owner is told. Operations can restore it until `deletion_scheduled_for` (`ACCOUNT_DELETION_GRACE_DAYS`, 30 by default); then the email is released for a new sign-up (the original kept in `archived_email`). Name, phone, BVN/NIN and date of birth are **kept for the AML record-keeping period** (`MERCHANT_RECORD_RETENTION_DAYS`, never under 1,826 days / 5 years) for the CBN, NFIU and law enforcement, then anonymised. Payments, transfers and the ledger are never deleted.
+- **Owner**: the same call asks BridgePay to close the organisation → `{ "outcome": "closure_requested", "closure_requested_at" }`. Refused (409) while any pocket holds money, a transfer is in progress or a received payment is still being confirmed. The organisation works as normal until operations confirm (`POST /admin/merchants/:id/closure/confirm`: DEACTIVATED, every login closed as above) or decline (`POST /admin/merchants/:id/closure/decline` `{ "reason" }`, shown to the organisation). `DELETE /merchant/account/closure` cancels the request. Requests appear in the operations alerts.
+- **Before confirming**: `GET /merchant/account/deletion` → `{ "kind": "delete_login" | "close_organisation", "grace_days", "closure_requested_at", "blockers": [ "Move out the money first: …" ] }`.
+
 ### Merchant Transfers: Saved Recipients
 
 Every transfer that leaves the organisation's account saves its recipient (one per bank + account number, shared by the organisation's staff). The account is still confirmed by name enquiry on every transfer.

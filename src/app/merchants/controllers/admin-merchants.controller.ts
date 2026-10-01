@@ -22,6 +22,8 @@ import { MerchantLedgerRecoveryService } from '../services/merchant-ledger-recov
 import { MerchantFeeSweepService } from '../services/merchant-fee-sweep.service';
 import { MerchantOpsAlertsService } from '../services/merchant-ops-alerts.service';
 import { MerchantDocumentsService } from '../services/merchant-documents.service';
+import { MerchantAccountClosureService } from '../services/merchant-account-closure.service';
+import { DeclineClosureDto } from '../dtos/account-closure.dto';
 import {
   AdminMerchantsQueryDto,
   ApproveMerchantDto,
@@ -45,6 +47,7 @@ export class AdminMerchantsController {
     private readonly feeSweeps: MerchantFeeSweepService,
     private readonly opsAlerts: MerchantOpsAlertsService,
     private readonly documents: MerchantDocumentsService,
+    private readonly closure: MerchantAccountClosureService,
   ) {}
 
   @Patch('withdrawals/:withdrawalId/resolve')
@@ -158,6 +161,32 @@ export class AdminMerchantsController {
   @ResponseMessage('Documents retrieved')
   async documentsFor(@Param('id') id: string) {
     return this.documents.adminList(id);
+  }
+
+  @Post(':id/closure/confirm')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Close an organisation that asked to (every pocket must be ₦0, nothing in flight)',
+  })
+  @ResponseMessage('Organisation closed')
+  async confirmClosure(
+    @Param('id') id: string,
+    @CurrentUser('id') adminId: string,
+  ) {
+    return this.closure.confirmClosure(id, adminId);
+  }
+
+  @Post(':id/closure/decline')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Decline a closure request; the reason is shown to the organisation' })
+  @ResponseMessage('Closure request declined')
+  async declineClosure(
+    @Param('id') id: string,
+    @CurrentUser('id') adminId: string,
+    @Body() dto: DeclineClosureDto,
+  ) {
+    return this.closure.declineClosure(id, adminId, dto.reason);
   }
 
   @Post(':id/fee-sweep')

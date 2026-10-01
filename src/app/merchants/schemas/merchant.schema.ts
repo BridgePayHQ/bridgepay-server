@@ -202,6 +202,20 @@ export class Merchant {
   @Prop({ type: Date, required: false, nullable: true, default: null })
   approved_at: Date | null;
 
+  /** The owner asked to close the organisation (Settings → Delete account). */
+  @Prop({ type: Date, required: false, nullable: true, default: null })
+  closure_requested_at: Date | null;
+
+  @Prop({ type: String, required: false, nullable: true, default: null })
+  closure_requested_by: string | null;
+
+  @Prop({ type: String, required: false, nullable: true, default: null })
+  closure_reason: string | null;
+
+  /** Operations confirmed the closure; the organisation is DEACTIVATED. */
+  @Prop({ type: Date, required: false, nullable: true, default: null })
+  closed_at: Date | null;
+
   created_at: Date;
   updated_at: Date;
 }

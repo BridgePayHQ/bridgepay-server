@@ -176,6 +176,7 @@ describe('MerchantOpsAlertsService (integration)', () => {
       [OpsAlertKind.GIFT_REVIEW]: 1,
       [OpsAlertKind.ORGANISATION_PENDING]: 1,
       [OpsAlertKind.DOCUMENT_REVIEW]: 0,
+      [OpsAlertKind.CLOSURE_REQUESTED]: 0,
     });
     expect(
       open.items.find((i) => i.kind === OpsAlertKind.ORGANISATION_PENDING),

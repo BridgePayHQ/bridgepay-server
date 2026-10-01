@@ -44,6 +44,8 @@ import { MerchantDocumentsService } from './services/merchant-documents.service'
 import { MerchantBeneficiariesService } from './services/merchant-beneficiaries.service';
 import { MerchantLogoService } from './services/merchant-logo.service';
 import { MerchantLogoController } from './controllers/merchant-logo.controller';
+import { MerchantAccountClosureService } from './services/merchant-account-closure.service';
+import { MerchantAccountController } from './controllers/merchant-account.controller';
 import {
   MerchantBeneficiary,
   MerchantBeneficiarySchema,
@@ -131,6 +133,7 @@ import { OrganisationTypesController } from './controllers/organisation-types.co
     MerchantBiometricController,
     MerchantDocumentsController,
     MerchantLogoController,
+    MerchantAccountController,
     PurposesController,
     DonationsController,
     WithdrawalsController,
@@ -149,6 +152,7 @@ import { OrganisationTypesController } from './controllers/organisation-types.co
     MerchantDocumentsService,
     MerchantBeneficiariesService,
     MerchantLogoService,
+    MerchantAccountClosureService,
     MerchantDocumentStore,
     MerchantsService,
     MerchantActivityService,

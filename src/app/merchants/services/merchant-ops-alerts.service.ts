@@ -165,6 +165,7 @@ export class MerchantOpsAlertsService {
       this.giftsInReview(),
       this.organisationsPending(),
       this.documentsToCheck(),
+      this.closureRequests(),
     ]);
     const totals = Object.fromEntries(
       groups.map((g) => [g.kind, g.total]),
@@ -321,6 +322,30 @@ export class MerchantOpsAlertsService {
         ref_id: String(d._id),
         merchant_id: d.merchant_id,
         summary: `${titles.get(d.kind) ?? d.kind} uploaded`,
+      })),
+    };
+  }
+
+  private async closureRequests(): Promise<OpenGroup> {
+    const kind = OpsAlertKind.CLOSURE_REQUESTED;
+    const filter = { closure_requested_at: { $ne: null }, closed_at: null };
+    const [docs, total] = await Promise.all([
+      this.merchantModel
+        .find(filter)
+        .sort({ closure_requested_at: 1 })
+        .limit(PER_KIND)
+        .lean(),
+      this.merchantModel.countDocuments(filter),
+    ]);
+    return {
+      kind,
+      total,
+      items: docs.map((m) => ({
+        // One alert per request: a new request after a decline is new.
+        kind,
+        ref_id: `${String(m._id)}:${m.closure_requested_at?.toISOString() ?? ''}`,
+        merchant_id: String(m._id),
+        summary: `asked to close${m.closure_reason ? `: ${m.closure_reason}` : ''}`,
       })),
     };
   }

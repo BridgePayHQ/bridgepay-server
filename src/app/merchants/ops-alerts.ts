@@ -11,6 +11,7 @@ export enum OpsAlertKind {
   FEE_SWEEP_REVIEW = 'fee_sweep_review',
   GIFT_REVIEW = 'gift_review',
   DOCUMENT_REVIEW = 'document_review',
+  CLOSURE_REQUESTED = 'closure_requested',
 }
 
 /** Headings in the email, in this order. */
@@ -21,6 +22,7 @@ export const OPS_ALERT_HEADINGS: Record<OpsAlertKind, string> = {
   [OpsAlertKind.GIFT_REVIEW]: 'Payments received that need checking',
   [OpsAlertKind.ORGANISATION_PENDING]: 'Organisations waiting for approval',
   [OpsAlertKind.DOCUMENT_REVIEW]: 'Documents to check',
+  [OpsAlertKind.CLOSURE_REQUESTED]: 'Organisations asking to close',
 };
 
 export interface OpsAlertItem {

@@ -207,11 +207,15 @@ export class MerchantsService implements OnModuleInit {
    * Wrong passwords count towards the same lockout as signing in, so this
    * is no easier a way to guess a password. The staff member is told.
    */
-  async resetPasscode(
+  /**
+   * Confirms the signed-in staff member's password before a sensitive change
+   * (passcode reset, deleting the account). Wrong passwords count towards
+   * the same lockout as sign-in: five, then 15 minutes.
+   */
+  async verifyPassword(
     staffId: string,
     password: string,
-    newPin: string,
-  ): Promise<void> {
+  ): Promise<MerchantUserDocument> {
     const staff = await this.merchantUserModel
       .findById(staffId)
       .select('+password +failed_login_attempts +login_locked_until');
@@ -251,7 +255,15 @@ export class MerchantsService implements OnModuleInit {
         ErrorCodes.INVALID_CREDENTIALS,
       );
     }
+    return staff;
+  }
 
+  async resetPasscode(
+    staffId: string,
+    password: string,
+    newPin: string,
+  ): Promise<void> {
+    const staff = await this.verifyPassword(staffId, password);
     const hashed = await bcrypt.hash(newPin, this.BCRYPT_ROUNDS);
     await this.merchantUserModel.updateOne(
       { _id: staff._id },
