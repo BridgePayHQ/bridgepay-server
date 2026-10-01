@@ -8,6 +8,7 @@ import { TierService } from '../../master/kyc/services/tier.service';
 import { TierLevel } from '../../master/kyc/schemas/tier.schema';
 import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
 import { Merchant, MerchantDocument } from '../schemas/merchant.schema';
+import { safeHavenLevel, stricter } from '../safehaven-kyc';
 import {
   Withdrawal,
   WithdrawalDocument,
@@ -91,9 +92,10 @@ const KYC_LEVEL_TTL_MS = 24 * 60 * 60 * 1_000;
 /**
  * Caps on what an organisation may send to other accounts, whatever its
  * type, following its KYC level at SafeHaven: level 1, 2 or 3 uses the
- * Business Level 1, 2 or 3 tier. SafeHaven doesn't publish the amounts,
- * so they live in the tiers collection, where operations can change them
- * without a deploy. An unknown level uses Level 1, the strictest.
+ * Business Level 1, 2 or 3 tier from the tiers collection, never above
+ * what Safe Haven allows at that level (safehaven-kyc.ts: ₦10k/₦50k,
+ * ₦100k/₦200k, ₦1M/₦10M per transfer/day). An unknown level uses Level 1,
+ * the strictest.
  */
 @Injectable()
 export class MerchantTransferLimitsService {
@@ -177,17 +179,25 @@ export class MerchantTransferLimitsService {
         const level = i + 1;
         const label = /\(([^)]+)\)/.exec(tier.name)?.[1] ?? null;
         const balance = tier.limits.max_balance || null;
+        const safeHaven = safeHavenLevel(level);
         return [
           {
             level,
             title: `Level ${level}`,
             label,
             description: tier.description,
-            single_limit_kobo: tier.limits.single_limit || null,
-            daily_limit_kobo: tier.limits.daily_limit || null,
+            single_limit_kobo: stricter(
+              tier.limits.single_limit || null,
+              safeHaven.single_limit_kobo,
+            ),
+            daily_limit_kobo: stricter(
+              tier.limits.daily_limit || null,
+              safeHaven.daily_limit_kobo,
+            ),
             max_balance_kobo:
               balance && balance < NO_BALANCE_CAP_KOBO ? balance : null,
-            requirements: (tier.requirements ?? []).map((r) => r.label),
+            // What Safe Haven asks for at this level.
+            requirements: safeHaven.requirements,
             is_current: level === effective,
           },
         ];
@@ -212,9 +222,17 @@ export class MerchantTransferLimitsService {
         ErrorCodes.TIER_LIMIT_EXCEEDED,
       );
     }
-    // 0 means "no cap", as it does for consumer tiers.
-    const single = tier.limits.single_limit || null;
-    const daily = tier.limits.daily_limit || null;
+    // 0 means "no cap", as it does for consumer tiers. Never more than
+    // Safe Haven allows at this KYC level (safehaven-kyc.ts).
+    const safeHaven = safeHavenLevel(kycLevel);
+    const single = stricter(
+      tier.limits.single_limit || null,
+      safeHaven.single_limit_kobo,
+    );
+    const daily = stricter(
+      tier.limits.daily_limit || null,
+      safeHaven.daily_limit_kobo,
+    );
 
     const [row] = await this.withdrawalModel.aggregate<{ total: number }>([
       {

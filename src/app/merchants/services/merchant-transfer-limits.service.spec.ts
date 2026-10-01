@@ -72,22 +72,39 @@ describe('MerchantTransferLimitsService', () => {
     );
   });
 
-  it('treats a zero limit as no cap', async () => {
+  it('a tier with no cap still stops at what Safe Haven allows', async () => {
     tierService.getTier.mockResolvedValue({
       limits: { single_limit: 0, daily_limit: 0 },
     });
-    withdrawalModel.aggregate.mockResolvedValue([{ total: 900_000_000 }]);
+    stored = { safehaven_kyc_level: 3, kyc_level_checked_at: new Date() };
+    withdrawalModel.aggregate.mockResolvedValue([{ total: 0 }]);
 
+    // Safe Haven Level 3: ₦1M a transfer, ₦10M a day.
+    expect(await service.get('m1')).toMatchObject({
+      kyc_level: 3,
+      single_limit_kobo: 100_000_000,
+      daily_limit_kobo: 1_000_000_000,
+    });
     await expect(
-      service.assertWithin('m1', 900_000_000),
+      service.assertWithin('m1', 100_000_000),
     ).resolves.toBeUndefined();
-    expect(await service.get('m1')).toEqual({
-      kyc_level: null,
-      tier_name: undefined,
-      single_limit_kobo: null,
-      daily_limit_kobo: null,
-      used_today_kobo: 900_000_000,
-      daily_remaining_kobo: null,
+    await expect(service.assertWithin('m1', 100_000_100)).rejects.toThrow(
+      'The most you can send in one transfer is ₦1,000,000',
+    );
+  });
+
+  it('never goes above Safe Haven even when the tier allows more', async () => {
+    // The seeded Business Level 3 tier: ₦5M a transfer, ₦100M a day.
+    tierService.getTier.mockResolvedValue({
+      name: 'Business — Level 3 (Enterprise)',
+      limits: { single_limit: 500_000_000, daily_limit: 10_000_000_000 },
+    });
+    stored = { safehaven_kyc_level: 3, kyc_level_checked_at: new Date() };
+    withdrawalModel.aggregate.mockResolvedValue([]);
+    expect(await service.get('m1')).toMatchObject({
+      single_limit_kobo: 100_000_000,
+      daily_limit_kobo: 1_000_000_000,
+      daily_remaining_kobo: 1_000_000_000,
     });
   });
 
@@ -205,11 +222,16 @@ describe('MerchantTransferLimitsService', () => {
           ['Level 3', 'Enterprise', false],
         ],
       );
+      // Safe Haven Level 2: ₦100k a transfer, ₦200k a day, and its requirements.
       expect(result.tiers[1]).toMatchObject({
-        single_limit_kobo: 200_000_000,
-        daily_limit_kobo: 1_000_000_000,
+        single_limit_kobo: 10_000_000,
+        daily_limit_kobo: 20_000_000,
         max_balance_kobo: 5_000_000_000,
-        requirements: ['TIN'],
+        requirements: ['Everything for Level 1', 'NIN slip', 'Utility bill'],
+      });
+      expect(result.tiers[2]).toMatchObject({
+        single_limit_kobo: 100_000_000,
+        daily_limit_kobo: 1_000_000_000,
       });
       // The seeded "999,999,999.99" balance means no cap.
       expect(result.tiers[0].max_balance_kobo).toBeNull();
