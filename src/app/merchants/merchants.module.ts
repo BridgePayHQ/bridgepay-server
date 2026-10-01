@@ -37,6 +37,11 @@ import {
 import { MerchantRegistrationService } from './services/merchant-registration.service';
 import { MerchantAuthService } from './services/merchant-auth.service';
 import { MerchantStaffService } from './services/merchant-staff.service';
+import { MerchantFeeSweepService } from './services/merchant-fee-sweep.service';
+import {
+  MerchantFeeSweep,
+  MerchantFeeSweepSchema,
+} from './schemas/merchant-fee-sweep.schema';
 import { MerchantStaffController } from './controllers/merchant-staff.controller';
 import { MerchantsService } from './services/merchants.service';
 import { MerchantActivityService } from './services/merchant-activity.service';
@@ -75,6 +80,7 @@ import { OrganisationTypesController } from './controllers/organisation-types.co
       { name: MerchantNotification.name, schema: MerchantNotificationSchema },
       { name: Withdrawal.name, schema: WithdrawalSchema },
       { name: MerchantPendingCredit.name, schema: MerchantPendingCreditSchema },
+      { name: MerchantFeeSweep.name, schema: MerchantFeeSweepSchema },
       { name: WithdrawalQuote.name, schema: WithdrawalQuoteSchema },
       { name: PurposeMove.name, schema: PurposeMoveSchema },
       // Shared with consumer registration so its session guard works here.
@@ -102,6 +108,7 @@ import { OrganisationTypesController } from './controllers/organisation-types.co
     MerchantRegistrationService,
     MerchantAuthService,
     MerchantStaffService,
+    MerchantFeeSweepService,
     MerchantsService,
     MerchantActivityService,
     PurposesService,

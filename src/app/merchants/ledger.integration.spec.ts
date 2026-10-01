@@ -80,6 +80,12 @@ import {
   PendingCreditStatus,
 } from './schemas/merchant-pending-credit.schema';
 import type { StatementEntry } from '@common/http/safehaven/resources/accounts/accounts.resource';
+import { MerchantFeeSweepService } from './services/merchant-fee-sweep.service';
+import {
+  FeeSweepStatus,
+  MerchantFeeSweep,
+  MerchantFeeSweepSchema,
+} from './schemas/merchant-fee-sweep.schema';
 
 jest.setTimeout(120_000);
 
@@ -127,6 +133,8 @@ describe('Merchant ledger (integration)', () => {
   const statement: StatementEntry[] = [];
   const accounts = {
     getStatement: jest.fn(() => Promise.resolve([...statement])),
+    /** What SafeHaven says the sub-account holds, in naira. */
+    getAccount: jest.fn(() => Promise.resolve({ accountBalance: 0 })),
   };
   type CreditPayload = Parameters<DonationsService['handleCreditWebhook']>[0];
   /** A real credit: on the statement, then announced by webhook. */
@@ -148,6 +156,8 @@ describe('Merchant ledger (integration)', () => {
   const config: Record<string, string> = {
     SAFEHAVEN_BANK_CODE: BRIDGEPAY_BANK_CODE,
     SAFEHAVEN_MOCK_ENABLED: 'false',
+    MERCHANT_FEE_SWEEP_ENABLED: 'true',
+    SAFEHAVEN_REVENUE_ACCOUNT: '0119999999',
     MERCHANT_DONATION_FEE_BPS: '150',
     MERCHANT_DONATION_FEE_CAP_KOBO: '200000',
   };
@@ -173,6 +183,7 @@ describe('Merchant ledger (integration)', () => {
             name: MerchantPendingCredit.name,
             schema: MerchantPendingCreditSchema,
           },
+          { name: MerchantFeeSweep.name, schema: MerchantFeeSweepSchema },
         ]),
       ],
       providers: [
@@ -183,6 +194,7 @@ describe('Merchant ledger (integration)', () => {
         AdminMerchantsService,
         MerchantLedgerRecoveryService,
         MerchantTransfersService,
+        MerchantFeeSweepService,
         MerchantTransferLimitsService,
         PurposeMovesService,
         PurposesService,
@@ -1115,6 +1127,114 @@ describe('Merchant ledger (integration)', () => {
         200_000 - 100_000 - PAYOUT_FEE_KOBO,
       );
       expect(await reconciled()).toBe(true);
+    });
+  });
+
+  // ─── Fee sweep: BridgePay's fees out of the sub-account ────────────────────
+
+  describe('fee sweep', () => {
+    let sweeps: MerchantFeeSweepService;
+    beforeAll(() => {
+      sweeps = moduleRef.get(MerchantFeeSweepService);
+    });
+    const holds = (naira: number) =>
+      accounts.getAccount.mockResolvedValue({ accountBalance: naira });
+
+    it('moves exactly the earned fees to the revenue account, and leaves unannounced money', async () => {
+      // A ₦100,000 gift: ₦1,500 fee (1.5%), ₦98,500 to the purpose.
+      await creditViaWebhook({
+        creditAccountNumber: ACCOUNT_NUMBER,
+        amountNaira: 100_000,
+        reference: 'sweep-gift-1',
+      });
+      // SafeHaven also holds ₦10 that never had a webhook.
+      holds(100_010);
+      transfers.nameEnquiry.mockResolvedValue({
+        sessionId: 'sess-rev',
+        accountName: 'BRIDGEPAY REVENUE',
+      });
+      transfers.transfer.mockResolvedValue({
+        status: 'Completed',
+        sessionId: 'sess-sweep-1',
+      });
+
+      const outcome = await sweeps.sweepOne(merchant._id.toString());
+
+      expect(outcome).toMatchObject({
+        swept: true,
+        amount_kobo: 150_000,
+        status: FeeSweepStatus.COMPLETED,
+      });
+      const [sent] = transfers.transfer.mock.calls[0] as [
+        {
+          debitAccountNumber: string;
+          beneficiaryAccountNumber: string;
+          amount: number;
+          paymentReference: string;
+        },
+      ];
+      expect(sent).toMatchObject({
+        debitAccountNumber: ACCOUNT_NUMBER,
+        beneficiaryAccountNumber: '0119999999',
+        amount: 1_500,
+      });
+      expect(sent.paymentReference).toMatch(/^BPS-/);
+      // The purposes are untouched: the fee was never theirs.
+      expect(await balanceOf(general._id)).toBe(9_850_000);
+
+      // Nothing more is owed, so nothing more moves.
+      holds(98_510);
+      transfers.transfer.mockClear();
+      expect(await sweeps.sweepOne(merchant._id.toString())).toMatchObject({
+        swept: false,
+        reason: 'below the minimum',
+      });
+      expect(transfers.transfer).not.toHaveBeenCalled();
+    });
+
+    it('never takes more than is spare, and holds an unanswered sweep for review', async () => {
+      await creditViaWebhook({
+        creditAccountNumber: ACCOUNT_NUMBER,
+        amountNaira: 100_000,
+        reference: 'sweep-gift-2',
+      });
+      // ₦1,500 earned, but only ₦1,200 beyond what the purpose is owed.
+      holds(98_500 + 1_200);
+      transfers.nameEnquiry.mockResolvedValue({
+        sessionId: 'sess-rev',
+        accountName: 'BRIDGEPAY REVENUE',
+      });
+      transfers.transfer.mockRejectedValueOnce(new Error('socket hang up'));
+
+      const outcome = await sweeps.sweepOne(merchant._id.toString());
+
+      expect(outcome).toMatchObject({
+        swept: true,
+        amount_kobo: 120_000,
+        status: FeeSweepStatus.NEEDS_REVIEW,
+      });
+      // Held as possibly taken: the next run doesn't take it again.
+      holds(98_500 + 1_200);
+      const again = await sweeps.sweepOne(merchant._id.toString());
+      expect(again.swept).toBe(false);
+      const summary = await sweeps.summary(merchant._id.toString());
+      expect(summary).toMatchObject({
+        fees_earned_kobo: 150_000,
+        fees_swept_kobo: 120_000,
+        fees_unswept_kobo: 30_000,
+      });
+    });
+
+    it('does nothing when switched off', async () => {
+      config.MERCHANT_FEE_SWEEP_ENABLED = 'false';
+      try {
+        expect(await sweeps.sweepOne(merchant._id.toString())).toEqual({
+          swept: false,
+          reason: 'sweeping is off',
+        });
+      } finally {
+        config.MERCHANT_FEE_SWEEP_ENABLED = 'true';
+      }
     });
   });
 

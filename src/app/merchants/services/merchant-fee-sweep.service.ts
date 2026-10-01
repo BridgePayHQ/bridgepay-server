@@ -1,0 +1,400 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { InjectModel } from '@nestjs/mongoose';
+import { Cron, CronExpression } from '@nestjs/schedule';
+import { Model } from 'mongoose';
+import { ulid } from 'ulid';
+import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
+import {
+  Merchant,
+  MerchantDocument,
+  MerchantStatus,
+} from '../schemas/merchant.schema';
+import { Purpose, PurposeDocument } from '../schemas/purpose.schema';
+import { Donation, DonationDocument } from '../schemas/donation.schema';
+import {
+  Withdrawal,
+  WithdrawalDocument,
+  WithdrawalStatus,
+} from '../schemas/withdrawal.schema';
+import {
+  FeeSweepStatus,
+  MerchantFeeSweep,
+  MerchantFeeSweepDocument,
+} from '../schemas/merchant-fee-sweep.schema';
+import {
+  MIN_SWEEP_KOBO,
+  bridgepayShareOfFee,
+  sweepableKobo,
+} from '../fee-sweep';
+import { classifyProviderFailure, statusFromQuery } from '../provider-outcome';
+
+/** Sweeps that took, or may have taken, money: they count as swept. */
+const TAKEN = [
+  FeeSweepStatus.PENDING,
+  FeeSweepStatus.PROCESSING,
+  FeeSweepStatus.COMPLETED,
+  FeeSweepStatus.NEEDS_REVIEW,
+];
+/** A sweep still open blocks the next one for that organisation. */
+const OPEN = [FeeSweepStatus.PENDING, FeeSweepStatus.PROCESSING];
+/** Transfers that have left a purpose but maybe not the account yet. */
+const IN_FLIGHT = [WithdrawalStatus.PROCESSING, WithdrawalStatus.NEEDS_REVIEW];
+/** A processing sweep with no answer after this goes to review. */
+const REVIEW_AFTER_MS = 24 * 60 * 60 * 1_000;
+
+export type SweepOutcome =
+  | { swept: false; reason: string; amount_kobo?: number }
+  | {
+      swept: true;
+      amount_kobo: number;
+      status: FeeSweepStatus;
+      reference: string;
+    };
+
+/**
+ * Moves BridgePay's earned fees out of each organisation's SafeHaven
+ * sub-account into BridgePay's revenue account (SAFEHAVEN_REVENUE_ACCOUNT),
+ * once a day. Off unless MERCHANT_FEE_SWEEP_ENABLED is "true", so a deploy
+ * never starts moving money unannounced. See fee-sweep.ts for how much is
+ * taken: never more than BridgePay earned, never more than is spare.
+ */
+@Injectable()
+export class MerchantFeeSweepService {
+  private readonly logger = new Logger(MerchantFeeSweepService.name);
+
+  constructor(
+    @InjectModel(Merchant.name)
+    private readonly merchantModel: Model<MerchantDocument>,
+    @InjectModel(Purpose.name)
+    private readonly purposeModel: Model<PurposeDocument>,
+    @InjectModel(Donation.name)
+    private readonly donationModel: Model<DonationDocument>,
+    @InjectModel(Withdrawal.name)
+    private readonly withdrawalModel: Model<WithdrawalDocument>,
+    @InjectModel(MerchantFeeSweep.name)
+    private readonly sweepModel: Model<MerchantFeeSweepDocument>,
+    private readonly configService: ConfigService,
+    private readonly safeHavenService: SafeHavenService,
+  ) {}
+
+  // ─── Scheduled ────────────────────────────────────────────────────────────
+
+  /** 02:00 in Lagos, when few transfers are on their way. */
+  @Cron('0 0 2 * * *', { timeZone: 'Africa/Lagos' })
+  async sweepAll(): Promise<void> {
+    const revenueAccount = this.revenueAccount();
+    if (!revenueAccount) return;
+    const merchants = await this.merchantModel
+      .find({
+        status: MerchantStatus.ACTIVE,
+        safehaven_id: { $ne: null },
+        account_number: { $ne: null },
+      })
+      .select('_id')
+      .lean();
+    for (const m of merchants) {
+      try {
+        await this.sweepOne(m._id.toString());
+      } catch (err) {
+        this.logger.error(
+          `Fee sweep failed for merchant ${m._id.toString()}`,
+          err,
+        );
+      }
+    }
+  }
+
+  /** Chases sweeps SafeHaven hasn't given a final answer on. */
+  @Cron(CronExpression.EVERY_10_MINUTES)
+  async pollProcessing(): Promise<void> {
+    if (!this.isEnabled()) return;
+    const open = await this.sweepModel.find({
+      status: FeeSweepStatus.PROCESSING,
+    });
+    for (const sweep of open) {
+      if (Date.now() - sweep.created_at.getTime() > REVIEW_AFTER_MS) {
+        await this.settle(
+          sweep,
+          FeeSweepStatus.NEEDS_REVIEW,
+          'No final status from SafeHaven within 24 hours',
+        );
+        continue;
+      }
+      if (!sweep.provider_session_id) continue;
+      try {
+        const answer = await this.safeHavenService
+          .transfers()
+          .getStatus(sweep.provider_session_id);
+        await this.applyStatus(sweep, statusFromQuery(answer));
+      } catch (err) {
+        this.logger.warn(
+          `Status query failed for fee sweep ${sweep.reference}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      } finally {
+        await this.sweepModel.updateOne(
+          { _id: sweep._id },
+          { $inc: { status_checks: 1 } },
+        );
+      }
+    }
+  }
+
+  // ─── One organisation ─────────────────────────────────────────────────────
+
+  /** Sizes and sends one organisation's sweep, if there is one to send. */
+  async sweepOne(merchantId: string): Promise<SweepOutcome> {
+    const revenueAccount = this.revenueAccount();
+    if (!revenueAccount) return { swept: false, reason: 'sweeping is off' };
+
+    const merchant = await this.merchantModel.findById(merchantId);
+    if (!merchant?.safehaven_id || !merchant.account_number) {
+      return { swept: false, reason: 'no SafeHaven account' };
+    }
+    if (
+      await this.sweepModel.exists({
+        merchant_id: merchantId,
+        status: { $in: OPEN },
+      })
+    ) {
+      return { swept: false, reason: 'a sweep is still open' };
+    }
+    // Mid-move, one pocket is debited and the other not yet credited: the
+    // purpose total is briefly low and the spare money looks larger.
+    if (
+      await this.purposeModel.exists({
+        merchant_id: merchantId,
+        'pending_moves.0': { $exists: true },
+      })
+    ) {
+      return { swept: false, reason: 'money is moving between pockets' };
+    }
+
+    const [account, purposesKobo, inFlightKobo, earnedKobo, sweptKobo] =
+      await Promise.all([
+        this.safeHavenService.accounts().getAccount(merchant.safehaven_id),
+        this.sumPurposes(merchantId),
+        this.sumInFlight(merchantId),
+        this.earned(merchantId),
+        this.swept(merchantId),
+      ]);
+    const amountKobo = sweepableKobo({
+      accountBalanceKobo: Math.round((account.accountBalance ?? 0) * 100),
+      purposesKobo,
+      inFlightKobo,
+      earnedKobo,
+      sweptKobo,
+    });
+    if (amountKobo < MIN_SWEEP_KOBO) {
+      return {
+        swept: false,
+        reason: 'below the minimum',
+        amount_kobo: amountKobo,
+      };
+    }
+
+    // Record first: money never moves without a record of it.
+    const sweep = await this.sweepModel.create({
+      merchant_id: merchantId,
+      reference: `BPS-${ulid()}`,
+      amount_kobo: amountKobo,
+      earned_kobo: earnedKobo,
+      status: FeeSweepStatus.PENDING,
+    });
+
+    let requested = false;
+    try {
+      const bankCode =
+        this.configService.get<string>('SAFEHAVEN_BANK_CODE') ?? '';
+      const enquiry = await this.safeHavenService.transfers().nameEnquiry({
+        bankCode,
+        accountNumber: revenueAccount,
+      });
+      requested = true;
+      const response = await this.safeHavenService.transfers().transfer({
+        nameEnquiryReference: enquiry.sessionId,
+        debitAccountNumber: merchant.account_number,
+        beneficiaryBankCode: bankCode,
+        beneficiaryAccountNumber: revenueAccount,
+        beneficiaryAccountName: enquiry.accountName,
+        amount: amountKobo / 100,
+        narration: `BridgePay fees ${sweep.reference}`,
+        paymentReference: sweep.reference,
+        saveBeneficiary: false,
+      });
+      await this.sweepModel.updateOne(
+        { _id: sweep._id },
+        {
+          $set: {
+            status: FeeSweepStatus.PROCESSING,
+            provider_session_id: response.sessionId ?? null,
+          },
+        },
+      );
+      sweep.status = FeeSweepStatus.PROCESSING;
+      await this.applyStatus(sweep, response.status ?? 'pending');
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      // The name enquiry failing, or a definite refusal: nothing moved.
+      const nothingMoved =
+        !requested || classifyProviderFailure(err) !== 'unknown';
+      await this.settle(
+        sweep,
+        nothingMoved ? FeeSweepStatus.FAILED : FeeSweepStatus.NEEDS_REVIEW,
+        reason,
+      );
+      if (!nothingMoved) {
+        this.logger.error(
+          `Fee sweep ${sweep.reference} for merchant ${merchantId} got no definite answer (${reason}); held for review`,
+        );
+      }
+    }
+    const final = await this.sweepModel.findById(sweep._id).lean();
+    return {
+      swept: true,
+      amount_kobo: amountKobo,
+      status: final?.status ?? FeeSweepStatus.PENDING,
+      reference: sweep.reference,
+    };
+  }
+
+  /** For the admin ledger: recent sweeps and what is still to sweep. */
+  async summary(merchantId: string) {
+    const [sweeps, earnedKobo, sweptKobo] = await Promise.all([
+      this.sweepModel
+        .find({ merchant_id: merchantId })
+        .sort({ created_at: -1 })
+        .limit(10)
+        .lean(),
+      this.earned(merchantId),
+      this.swept(merchantId),
+    ]);
+    return {
+      fees_earned_kobo: earnedKobo,
+      fees_swept_kobo: sweptKobo,
+      fees_unswept_kobo: Math.max(0, earnedKobo - sweptKobo),
+      fee_sweeps: sweeps.map((s) => ({
+        id: String(s._id),
+        reference: s.reference,
+        amount_kobo: s.amount_kobo,
+        status: s.status,
+        failure_reason: s.failure_reason,
+        created_at: s.created_at.toISOString(),
+      })),
+    };
+  }
+
+  // ─── Ledger sums ──────────────────────────────────────────────────────────
+
+  private async sumPurposes(merchantId: string): Promise<number> {
+    const [row] = await this.purposeModel.aggregate<{ total: number }>([
+      { $match: { merchant_id: merchantId } },
+      { $group: { _id: null, total: { $sum: '$balance_kobo' } } },
+    ]);
+    return row?.total ?? 0;
+  }
+
+  private async sumInFlight(merchantId: string): Promise<number> {
+    const [row] = await this.withdrawalModel.aggregate<{ total: number }>([
+      {
+        $match: {
+          merchant_id: merchantId,
+          status: { $in: IN_FLIGHT },
+          debited_at: { $ne: null },
+        },
+      },
+      { $group: { _id: null, total: { $sum: '$total_debit_kobo' } } },
+    ]);
+    return row?.total ?? 0;
+  }
+
+  /** Gift fees on credited gifts, plus BridgePay's part of completed transfer fees. */
+  async earned(merchantId: string): Promise<number> {
+    const [gifts, payouts] = await Promise.all([
+      this.donationModel.aggregate<{ total: number }>([
+        { $match: { merchant_id: merchantId, credited_at: { $ne: null } } },
+        { $group: { _id: null, total: { $sum: '$fee_kobo' } } },
+      ]),
+      this.withdrawalModel
+        .find({ merchant_id: merchantId, status: WithdrawalStatus.COMPLETED })
+        .select('fee_kobo fee_breakdown')
+        .lean(),
+    ]);
+    const transferFees = payouts.reduce(
+      (sum, w) => sum + bridgepayShareOfFee(w),
+      0,
+    );
+    return (gifts[0]?.total ?? 0) + transferFees;
+  }
+
+  private async swept(merchantId: string): Promise<number> {
+    const [row] = await this.sweepModel.aggregate<{ total: number }>([
+      { $match: { merchant_id: merchantId, status: { $in: TAKEN } } },
+      { $group: { _id: null, total: { $sum: '$amount_kobo' } } },
+    ]);
+    return row?.total ?? 0;
+  }
+
+  // ─── Helpers ──────────────────────────────────────────────────────────────
+
+  private async applyStatus(
+    sweep: MerchantFeeSweepDocument,
+    status: string,
+  ): Promise<void> {
+    const s = status.toLowerCase();
+    if (s === 'completed') {
+      await this.settle(sweep, FeeSweepStatus.COMPLETED, null);
+    } else if (['failed', 'reversed', 'canceled', 'cancelled'].includes(s)) {
+      await this.settle(
+        sweep,
+        FeeSweepStatus.FAILED,
+        `SafeHaven reported ${status}`,
+      );
+    }
+  }
+
+  /** Moves an open sweep to a final (or review) state, once. */
+  private async settle(
+    sweep: MerchantFeeSweepDocument,
+    status: FeeSweepStatus,
+    reason: string | null,
+  ): Promise<void> {
+    await this.sweepModel.updateOne(
+      { _id: sweep._id, status: { $in: OPEN } },
+      {
+        $set: {
+          status,
+          failure_reason: reason,
+          ...(status === FeeSweepStatus.COMPLETED && {
+            completed_at: new Date(),
+          }),
+        },
+      },
+    );
+    if (status === FeeSweepStatus.COMPLETED) {
+      this.logger.log(
+        `Swept ${sweep.amount_kobo} kobo of fees from merchant ${sweep.merchant_id} (${sweep.reference})`,
+      );
+    }
+  }
+
+  private isEnabled(): boolean {
+    return (
+      this.configService.get<string>('MERCHANT_FEE_SWEEP_ENABLED') === 'true' &&
+      this.configService.get<string>('SAFEHAVEN_MOCK_ENABLED') !== 'true'
+    );
+  }
+
+  /** The revenue account, or null when sweeping is off or not set up. */
+  private revenueAccount(): string | null {
+    if (!this.isEnabled()) return null;
+    const account = this.configService.get<string>('SAFEHAVEN_REVENUE_ACCOUNT');
+    if (!account) {
+      this.logger.warn(
+        'MERCHANT_FEE_SWEEP_ENABLED is on but SAFEHAVEN_REVENUE_ACCOUNT is not set; nothing swept',
+      );
+      return null;
+    }
+    return account;
+  }
+}

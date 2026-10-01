@@ -17,6 +17,7 @@ import { JwtAuthGuard } from '@app/auth/guards/jwt-auth.guard';
 import { RolesGuard } from '@app/auth/guards/roles.guard';
 import { AdminMerchantsService } from '../services/admin-merchants.service';
 import { MerchantLedgerRecoveryService } from '../services/merchant-ledger-recovery.service';
+import { MerchantFeeSweepService } from '../services/merchant-fee-sweep.service';
 import {
   AdminMerchantsQueryDto,
   ApproveMerchantDto,
@@ -36,6 +37,7 @@ export class AdminMerchantsController {
   constructor(
     private readonly adminMerchantsService: AdminMerchantsService,
     private readonly ledgerRecovery: MerchantLedgerRecoveryService,
+    private readonly feeSweeps: MerchantFeeSweepService,
   ) {}
 
   @Patch('withdrawals/:withdrawalId/resolve')
@@ -94,7 +96,23 @@ export class AdminMerchantsController {
   @ResponseMessage('Ledger retrieved')
   async ledger(@Param('id') id: string) {
     await this.adminMerchantsService.get(id); // 404 for an unknown organisation
-    return this.ledgerRecovery.ledger(id);
+    const [ledger, fees] = await Promise.all([
+      this.ledgerRecovery.ledger(id),
+      this.feeSweeps.summary(id),
+    ]);
+    return { ...ledger, fees };
+  }
+
+  @Post(':id/fee-sweep')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      "Sweep this organisation's earned fees to the revenue account now (normally daily at 02:00)",
+  })
+  @ResponseMessage('Fee sweep run')
+  async sweepFees(@Param('id') id: string) {
+    await this.adminMerchantsService.get(id);
+    return this.feeSweeps.sweepOne(id);
   }
 
   @Post(':id/ledger/repair')

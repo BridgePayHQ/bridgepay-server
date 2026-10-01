@@ -1206,6 +1206,14 @@ The owner manages the team; everyone else gets `403` / `1004`. The team is liste
 - **Auth Required**: Yes
 - **Request Body**: `{ "current_pin": "1234", "new_pin": "4321" }`
 
+### Merchant: Reset a Forgotten Passcode
+
+- **URL**: `/merchant/passcode/reset`
+- **Method**: `POST` (5 a minute)
+- **Auth Required**: Yes
+- **Request Body**: `{ "password": "<account password>", "new_pin": "4321" }`
+- **Notes**: The account password stands in for the forgotten passcode. A wrong password answers `400` / `1002` and counts towards the sign-in lockout (5 wrong → 15 minutes, `400` / `OTP_ATTEMPTS_EXCEEDED` while locked). On success the passcode is replaced, its wrong-attempt count cleared, and the staff member gets a "Passcode reset" security notification.
+
 ### Merchant: Push Notifications
 
 - **URL**: `/merchant/settings/notifications`
@@ -1345,6 +1353,13 @@ Every organisation type (business and non-profit) can send money from a purpose 
   { "data": { "month": "2026-09", "organisations": { "total", "pending_approval", "active", "suspended", "deactivated" }, "gifts_this_month": { "count", "amount_kobo", "fee_kobo", "net_kobo" }, "gifts_all_time": { "count", "amount_kobo", "fee_kobo", "net_kobo" }, "payouts_this_month": { "count", "amount_kobo", "fee_kobo", "pending_count" }, "top_organisations": [ { "id", "name", "type", "donation_count", "raised_kobo" } ] } }
   ```
   `fee_kobo` on gifts is BridgePay's organisation-paid giving fee; `top_organisations` ranks by net raised, 5 at most. `needs_review: { withdrawals, donations }` counts money-movement records a person must settle.
+
+### Admin Merchants: Fee Sweep
+
+BridgePay's fees stay in each organisation's SafeHaven sub-account until swept to `SAFEHAVEN_REVENUE_ACCOUNT`, daily at 02:00 Lagos time, only when `MERCHANT_FEE_SWEEP_ENABLED="true"`. A sweep takes the smaller of (a) fees earned (gift fees on credited gifts + BridgePay's part of completed transfer fees, `fee_breakdown.bridgepay_fee_kobo`) less earlier sweeps, and (b) SafeHaven's balance less purpose balances less transfers still in flight; nothing under ₦1,000; skipped while a sweep is open or money is moving between pockets. Recorded (`BPS-…`) before the transfer; a definite refusal fails it, no answer holds it for review (counted as swept).
+
+- **URL**: `/admin/merchants/:id/fee-sweep` (`POST`) — run one organisation's sweep now. Returns `{ "swept": false, "reason" }` or `{ "swept": true, "amount_kobo", "status", "reference" }`.
+- The ledger below adds `fees: { "fees_earned_kobo", "fees_swept_kobo", "fees_unswept_kobo", "fee_sweeps": [ { "id", "reference", "amount_kobo", "status", "failure_reason", "created_at" } ] }` (last 10).
 
 ### Admin Merchants: Ledger & Review
 
