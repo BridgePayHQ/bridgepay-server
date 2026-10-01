@@ -829,6 +829,20 @@ describe('Merchant ledger (integration)', () => {
       const held = await pendingCreditModel.findOne({ reference: 'NIP-RET-1' });
       expect(held!.status).toBe(PendingCreditStatus.NEEDS_REVIEW);
       expect(held!.last_error).toContain(sent.reference);
+      const forOps = await recovery.ledger(merchant._id.toString());
+      expect(forOps.credits_unconfirmed).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            reference: 'NIP-RET-1',
+            status: 'needs_review',
+            returned_transfer: expect.objectContaining({
+              id: sent.id,
+              status: 'completed',
+              total_debit_kobo: 52_500,
+            }) as object,
+          }),
+        ]),
+      );
 
       // Operations mark the transfer reversed: refunded once.
       const done = await recovery.resolveWithdrawal(

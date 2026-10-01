@@ -33,6 +33,9 @@ import { MerchantNotificationsService } from './merchant-notifications.service';
 import { isSafeHavenMocked } from '../safehaven-mock';
 import { statusQueryKey } from '../status-query-key';
 
+/** One of our payout references, as written into a held credit. */
+const OWN_REFERENCE = /BPW-[0-9A-HJKMNP-TV-Z]{26}/;
+
 /** A gift younger than this may still be being credited; repair waits. */
 const REPAIR_QUIET_MS = 5 * 60 * 1_000;
 
@@ -265,6 +268,18 @@ export class MerchantLedgerRecoveryService {
         .lean(),
     ]);
     const names = new Map(purposes.map((p) => [String(p._id), p.name]));
+    // Money held as "came back": which of our transfers it returns, so
+    // operations can mark that transfer reversed in one step.
+    const returnedRefs = unconfirmedCredits
+      .map((c) => OWN_REFERENCE.exec(c.last_error ?? '')?.[0])
+      .filter((r): r is string => Boolean(r));
+    const returned = returnedRefs.length
+      ? await this.withdrawalModel
+          .find({ merchant_id: merchantId, reference: { $in: returnedRefs } })
+          .select('reference status total_debit_kobo')
+          .lean()
+      : [];
+    const byReference = new Map(returned.map((w) => [w.reference, w]));
     return {
       reconciliation,
       withdrawals_in_review: withdrawalsInReview.map((w) => ({
@@ -302,6 +317,19 @@ export class MerchantLedgerRecoveryService {
         status: c.status,
         attempts: c.attempts,
         last_error: c.last_error,
+        confirmed_amount_kobo: c.confirmed_amount_kobo ?? null,
+        returned_transfer: (() => {
+          const ref = OWN_REFERENCE.exec(c.last_error ?? '')?.[0];
+          const w = ref ? byReference.get(ref) : undefined;
+          return w
+            ? {
+                id: String(w._id),
+                reference: w.reference,
+                status: w.status.toLowerCase(),
+                total_debit_kobo: w.total_debit_kobo,
+              }
+            : null;
+        })(),
         created_at: c.created_at.toISOString(),
       })),
     };
