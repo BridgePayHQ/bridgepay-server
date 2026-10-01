@@ -127,6 +127,13 @@ export class Withdrawal {
   @Prop({ required: true, unique: true, index: true })
   idempotency_key: string;
 
+  /**
+   * The quote this payout was confirmed from. Unique: a quote pays out at
+   * most once, even if two confirmations race (absent on older records).
+   */
+  @Prop({ type: String, required: false })
+  quote_id?: string;
+
   @Prop({ type: String, required: false, nullable: true, default: null })
   failure_reason: string | null;
 
@@ -139,6 +146,7 @@ export class Withdrawal {
 
 export const WithdrawalSchema = SchemaFactory.createForClass(Withdrawal);
 WithdrawalSchema.index({ merchant_id: 1, created_at: -1 });
+WithdrawalSchema.index({ quote_id: 1 }, { unique: true, sparse: true });
 WithdrawalSchema.plugin(mongoosePaginate);
 
 /**

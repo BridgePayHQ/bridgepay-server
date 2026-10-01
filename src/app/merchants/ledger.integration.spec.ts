@@ -659,6 +659,65 @@ describe('Merchant ledger (integration)', () => {
         amount_kobo: amountKobo,
       });
 
+    it('pays a quote out once when two confirmations race with different keys', async () => {
+      await fund(general._id, 1_000_000);
+      const quote = await quoteFor(general._id, 50_000);
+      const results = await Promise.allSettled([
+        withdrawals.create(
+          STAFF_ID,
+          { quote_id: quote.quote_id, pin: '1234' },
+          'phone-a',
+        ),
+        withdrawals.create(
+          STAFF_ID,
+          { quote_id: quote.quote_id, pin: '1234' },
+          'phone-b',
+        ),
+      ]);
+      await settle();
+
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      expect(transfers.transfer).toHaveBeenCalledTimes(1);
+      expect(await withdrawalModel.countDocuments({})).toBe(1);
+      expect(await balanceOf(general._id)).toBe(
+        1_000_000 - 50_000 - PAYOUT_FEE_KOBO,
+      );
+    });
+
+    it('never refunds a transfer SafeHaven accepted when our own save then fails', async () => {
+      await fund(general._id, 100_000);
+      const quote = await quoteFor(general._id, 50_000);
+      transfers.transfer.mockResolvedValueOnce({
+        status: 'Processing',
+        reference: 'SH-OK',
+        sessionId: 'sess-accepted',
+      });
+      // The bank said yes; then our database write fails as if it went away.
+      const save = jest
+        .spyOn(withdrawalModel.prototype, 'save')
+        .mockImplementationOnce(function (this: WithdrawalDocument) {
+          return Promise.resolve(this);
+        })
+        .mockImplementationOnce(() =>
+          Promise.reject(new Error('connect ECONNREFUSED 127.0.0.1:27017')),
+        );
+      await expect(
+        withdrawals.create(
+          STAFF_ID,
+          { quote_id: quote.quote_id, pin: '1234' },
+          'idem-db-down',
+        ),
+      ).rejects.toThrow('held');
+      save.mockRestore();
+      await settle();
+
+      // Not refunded: the money stays held, and a person checks it.
+      expect(await balanceOf(general._id)).toBe(100_000 - 52_500);
+      const held = await withdrawalModel.findOne({}).lean();
+      expect(held!.status).toBe(WithdrawalStatus.NEEDS_REVIEW);
+      expect(held!.provider_session_id).toBe('sess-accepted');
+    });
+
     it('debits amount plus fee at creation and completes when SafeHaven completes', async () => {
       await fund(general._id, 100_000);
       const quote = await quoteFor(general._id, 50_000);

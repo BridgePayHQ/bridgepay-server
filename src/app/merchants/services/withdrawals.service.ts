@@ -315,6 +315,31 @@ export class WithdrawalsService {
     // Record first, debit second: money never leaves a purpose without a
     // document that says where it went. A crash between the two leaves a
     // PENDING_DEBIT record the recovery job puts under review.
+    // Claim the quote in one guarded write: of two confirmations racing
+    // (two phones, a remounted screen), only one gets it and pays out.
+    const claimed = await this.quoteModel.findOneAndUpdate(
+      {
+        _id: quote._id,
+        merchant_id: merchantId,
+        used: { $ne: true },
+        expires_at: { $gt: new Date() },
+      },
+      { $set: { used: true } },
+      { new: true },
+    );
+    if (!claimed) {
+      // The same request repeated (same key) gets the payout it made.
+      const same = await this.withdrawalModel
+        .findOne({ idempotency_key: idempotencyKey, merchant_id: merchantId })
+        .lean();
+      if (same) return this.toListItem(same, purpose);
+      throw new CustomException(
+        'This quote has already been used.',
+        400,
+        ErrorCodes.TRANSFER_ALREADY_CONFIRMED,
+      );
+    }
+
     const withdrawal = await this.withdrawalModel.create({
       merchant_id: merchantId,
       purpose_id: purpose._id.toString(),
@@ -329,6 +354,7 @@ export class WithdrawalsService {
       narration: quote.narration ?? null,
       fee_breakdown: quote.fee_breakdown ?? null,
       idempotency_key: idempotencyKey,
+      quote_id: quote._id.toString(),
     });
 
     // Debit with a balance guard so two confirmations can't overdraw.
@@ -349,8 +375,6 @@ export class WithdrawalsService {
     withdrawal.debited_at = new Date();
     withdrawal.status = WithdrawalStatus.PROCESSING;
     await withdrawal.save();
-    quote.used = true;
-    await quote.save();
 
     await this.sendTransfer(
       withdrawal,
@@ -547,6 +571,9 @@ export class WithdrawalsService {
     // True from the moment the transfer request itself goes out. Before
     // that, any failure means nothing was asked of the bank.
     let transferRequested = false;
+    // True once SafeHaven has answered the transfer request. After that, an
+    // error is ours (saving, notifying), never the bank's "no".
+    let providerAnswered = false;
     try {
       // A quote's enquiry may have expired; SafeHaven needs a live session.
       if (!payload.nameEnquiryReference) {
@@ -560,6 +587,7 @@ export class WithdrawalsService {
       const response = await this.safeHavenService
         .transfers()
         .transfer(payload);
+      providerAnswered = true;
       raw = response as unknown as Record<string, unknown>;
       outcome = response.status === 'Failed' ? 'failed' : 'success';
 
@@ -585,6 +613,42 @@ export class WithdrawalsService {
       // Pending: the webhook or the status query will finish it.
     } catch (err) {
       error = err;
+      if (
+        withdrawal.status === WithdrawalStatus.PROCESSING &&
+        providerAnswered &&
+        !(err instanceof ProviderException)
+      ) {
+        // SafeHaven took the request; what failed was our own bookkeeping.
+        // The bank may well have paid, so nothing is refunded: keep what it
+        // told us (best effort) and put it in front of a person.
+        const reason = err instanceof Error ? err.message : String(err);
+        this.logger.error(
+          `Withdrawal ${withdrawal.reference}: SafeHaven answered but saving failed (${reason}); held for review`,
+        );
+        await this.withdrawalModel
+          .updateOne(
+            { _id: withdrawal._id },
+            {
+              $set: {
+                provider_reference:
+                  (raw?.reference as string | undefined) ?? null,
+                provider_session_id:
+                  (raw?.sessionId as string | undefined) ?? null,
+              },
+            },
+          )
+          .catch(() => undefined);
+        await this.markNeedsReview(
+          withdrawal,
+          `SafeHaven answered the transfer request but recording the answer failed (${reason}). Check ${withdrawal.reference} with SafeHaven before resolving.`,
+        ).catch(() => undefined);
+        throw new ProviderException(
+          `We couldn’t confirm this transfer. The money is held from ${purpose.name} while BridgePay checks, and it will not be sent twice.`,
+          ErrorCodes.PROVIDER_ERROR,
+          'safehaven',
+          'transfers.transfer',
+        );
+      }
       if (withdrawal.status === WithdrawalStatus.PROCESSING) {
         const reason = err instanceof Error ? err.message : 'Transfer failed';
         if (transferRequested && classifyProviderFailure(err) === 'unknown') {

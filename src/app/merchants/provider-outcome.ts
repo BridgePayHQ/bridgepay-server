@@ -21,7 +21,8 @@ const NEVER_CONNECTED =
   /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH/;
 
 /** SafeHaven's answer to a payment reference it has already accepted. */
-const DUPLICATE = /duplicate/i;
+const DUPLICATE =
+  /duplicate|already (?:exists|been processed|been used|processed|submitted|used)|exists already/i;
 
 /**
  * Classifies an error thrown by the SafeHaven client (see the interceptors
@@ -49,6 +50,9 @@ export function classifyProviderFailure(err: unknown): ProviderFailure {
     if (NEVER_CONNECTED.test(original)) return 'not_sent';
     // axios: "Request failed with status code 422".
     const status = Number(/status code (\d{3})/.exec(original)?.[1]);
+    // 409 Conflict: the reference is already known — an earlier attempt
+    // may have gone through.
+    if (status === 409 || DUPLICATE.test(original)) return 'unknown';
     // 408 is a timeout in disguise; every other 4xx is a refusal.
     if (status >= 400 && status < 500 && status !== 408) return 'rejected';
     return 'unknown';

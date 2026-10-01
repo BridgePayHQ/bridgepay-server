@@ -58,7 +58,11 @@ describe('WithdrawalsService', () => {
     // Every settle is an atomic status claim; the unit stubs always win it.
     updateOne: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
   };
-  const quoteModel = { findOne: jest.fn(), create: jest.fn() };
+  const quoteModel = {
+    findOne: jest.fn(),
+    create: jest.fn(),
+    findOneAndUpdate: jest.fn(),
+  };
   const purposeModel = {
     findOne: jest.fn(),
     findById: jest.fn(),
@@ -97,6 +101,16 @@ describe('WithdrawalsService', () => {
     purposeModel.updateOne.mockResolvedValue({ modifiedCount: 1 });
     withdrawalModel.findOne.mockReturnValue({
       lean: jest.fn().mockResolvedValue(null),
+    });
+    // Like the real guarded write: an unused, unexpired quote, once.
+    quoteModel.findOneAndUpdate.mockImplementation(async () => {
+      const last = quoteModel.findOne.mock.results.at(-1)?.value as
+        Promise<{ used?: boolean; expires_at?: Date } | null> | undefined;
+      const quote = last ? await last : null;
+      if (!quote || quote.used) return null;
+      if (quote.expires_at && quote.expires_at <= new Date()) return null;
+      quote.used = true;
+      return quote;
     });
     quoteModel.create.mockImplementation((fields: Record<string, unknown>) =>
       Promise.resolve({ ...fields, _id: new Types.ObjectId() }),
