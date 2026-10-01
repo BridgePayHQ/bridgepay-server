@@ -118,7 +118,6 @@ describe('Merchant ledger (integration)', () => {
   const config: Record<string, string> = {
     SAFEHAVEN_BANK_CODE: BRIDGEPAY_BANK_CODE,
     SAFEHAVEN_MOCK_ENABLED: 'false',
-    BANK_LOGOS_URL: '',
     MERCHANT_DONATION_FEE_BPS: '150',
     MERCHANT_DONATION_FEE_CAP_KOBO: '200000',
   };
@@ -1117,12 +1116,17 @@ describe('Merchant ledger (integration)', () => {
           is_bridgepay: true,
           logo_url: null,
         },
-        { code: '000013', name: 'GTBank', is_bridgepay: false, logo_url: null },
+        {
+          code: '000013',
+          name: 'GTBank',
+          is_bridgepay: false,
+          logo_url: '/public/bank-logos/guaranty-trust-bank.png',
+        },
         {
           code: '000015',
           name: 'Zenith Bank',
           is_bridgepay: false,
-          logo_url: null,
+          logo_url: '/public/bank-logos/zenith-bank.png',
         },
       ]);
     });

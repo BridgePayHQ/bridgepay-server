@@ -7,7 +7,6 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
-import axios from 'axios';
 import { CustomException } from '@common/exceptions/custom.exception';
 import { ProviderException } from '@common/exceptions/provider.exception';
 import { ValidationException } from '@common/exceptions/validation.exception';
@@ -32,13 +31,7 @@ import {
 } from '../dtos/transfers.dto';
 import { MOCK_BANKS } from '../mock-banks';
 import { priceTransfer } from '../transfer-pricing';
-import {
-  DEFAULT_BANK_LOGOS_URL,
-  indexBankLogos,
-  logoFor,
-  type BankLogoEntry,
-  type BankLogoIndex,
-} from '../bank-logos';
+import { logoFor } from '../bank-logos';
 import { assertRole, CAN_MOVE_MONEY } from '../merchant-roles';
 import { MerchantsService } from './merchants.service';
 import { MerchantTransferLimitsService } from './merchant-transfer-limits.service';
@@ -51,18 +44,16 @@ import {
 /** The bank list changes rarely; one fetch serves six hours of pickers. */
 const BANKS_CACHE_MS = 6 * 60 * 60 * 1_000;
 const BRIDGEPAY_BANK_NAME = 'BridgePay (Safe Haven MFB)';
-/** Logos change even more rarely; a failed fetch is retried sooner. */
-const LOGOS_CACHE_MS = 24 * 60 * 60 * 1_000;
-const LOGOS_RETRY_MS = 10 * 60 * 1_000;
-const LOGOS_TIMEOUT_MS = 5_000;
-const NO_LOGOS: BankLogoIndex = { byCode: new Map(), byName: new Map() };
 
 export interface TransferBank {
   code: string;
   name: string;
   /** The bank BridgePay accounts live in; listed first in the picker. */
   is_bridgepay: boolean;
-  /** The bank's logo, or null (the app then shows its initials). */
+  /**
+   * The bank's logo as a path on this server (/public/bank-logos/…), or
+   * null: the app then shows its initials.
+   */
   logo_url: string | null;
 }
 
@@ -80,8 +71,6 @@ export class MerchantTransfersService {
     at: number;
     banks: Omit<TransferBank, 'logo_url'>[];
   } | null = null;
-  private logoCache: { at: number; ok: boolean; index: BankLogoIndex } | null =
-    null;
 
   constructor(
     @InjectModel(WithdrawalQuote.name)
@@ -317,47 +306,13 @@ export class MerchantTransfersService {
 
   /** The bank list with each bank's logo, when one is known. */
   private async loadBanks(): Promise<TransferBank[]> {
-    const [banks, logos] = await Promise.all([
-      this.loadBankList(),
-      this.loadLogos(),
-    ]);
+    const banks = await this.loadBankList();
     return banks.map((bank) => ({
       ...bank,
-      // BridgePay's own entry wears BridgePay's mark in the app.
-      logo_url: bank.is_bridgepay ? null : logoFor(bank, logos),
+      // Our own copies (public/bank-logos). BridgePay's own entry wears
+      // BridgePay's mark in the app.
+      logo_url: bank.is_bridgepay ? null : logoFor(bank),
     }));
-  }
-
-  /**
-   * The public logo directory, indexed. Never fails a request: without it
-   * the banks are listed without logos.
-   */
-  private async loadLogos(): Promise<BankLogoIndex> {
-    const url =
-      this.configService.get<string>('BANK_LOGOS_URL') ??
-      DEFAULT_BANK_LOGOS_URL;
-    if (!url) return NO_LOGOS; // switched off
-    const cached = this.logoCache;
-    if (
-      cached &&
-      Date.now() - cached.at < (cached.ok ? LOGOS_CACHE_MS : LOGOS_RETRY_MS)
-    ) {
-      return cached.index;
-    }
-    try {
-      const { data } = await axios.get<BankLogoEntry[]>(url, {
-        timeout: LOGOS_TIMEOUT_MS,
-      });
-      const index = indexBankLogos(Array.isArray(data) ? data : []);
-      this.logoCache = { at: Date.now(), ok: true, index };
-      return index;
-    } catch (err) {
-      this.logger.warn(
-        `Bank logos unavailable: ${err instanceof Error ? err.message : String(err)}`,
-      );
-      this.logoCache = { at: Date.now(), ok: false, index: NO_LOGOS };
-      return NO_LOGOS;
-    }
   }
 
   private async loadBankList(): Promise<Omit<TransferBank, 'logo_url'>[]> {

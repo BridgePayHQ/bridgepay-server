@@ -1,19 +1,17 @@
+import { BANK_LOGO_FILES, type BankLogoFile } from './bank-logos.manifest';
+
 /**
- * Bank logos for the transfer screens. SafeHaven's bank list has a
- * `logoImage` field but leaves it empty, so logos come from a public
- * directory of Nigerian banks (code, name and logo URL per bank), matched
- * to SafeHaven's banks by NIP code first and by name second. A bank with
- * no match simply has no logo; the app shows its initials instead.
+ * Bank logos for the transfer screens, hosted by BridgePay. SafeHaven's
+ * bank list has a `logoImage` field but leaves it empty, so the logos were
+ * copied from the public Nigerian banks directory into public/bank-logos/
+ * (scripts/fetch-bank-logos.js) and are served from there at
+ * /public/bank-logos/<file>. Each of SafeHaven's banks is matched to a
+ * file by NIP code, then by name, then by a short list of checked
+ * aliases. A bank with no match has no logo; the app shows its initials.
  */
 
-/** The open-source directory at https://nigerianbanks.xyz (one JSON array). */
-export const DEFAULT_BANK_LOGOS_URL = 'https://nigerianbanks.xyz';
-
-export interface BankLogoEntry {
-  name: string;
-  code: string;
-  logo: string;
-}
+/** Where the server serves public/bank-logos/ (see useStaticAssets in main.ts). */
+export const BANK_LOGOS_PATH = '/public/bank-logos/';
 
 /** Words that differ between two lists for the same bank. */
 const NOISE = new Set([
@@ -55,28 +53,38 @@ const ALIASES: Record<string, string> = {
   tajwallet: 'taj',
 };
 
+/** Code → logo path and normalised name → logo path. */
 export interface BankLogoIndex {
   byCode: Map<string, string>;
   byName: Map<string, string>;
 }
 
-export function indexBankLogos(entries: BankLogoEntry[]): BankLogoIndex {
+/** Only plain file names inside public/bank-logos/ are ever served. */
+const SAFE_FILE = /^[a-z0-9][a-z0-9._-]*\.png$/;
+
+export function indexBankLogos(files: readonly BankLogoFile[]): BankLogoIndex {
   const byCode = new Map<string, string>();
   const byName = new Map<string, string>();
-  for (const entry of entries) {
-    if (!entry?.logo || !/^https:\/\//.test(entry.logo)) continue;
-    if (entry.code && !byCode.has(entry.code))
-      byCode.set(entry.code, entry.logo);
+  for (const entry of files) {
+    if (!entry?.file || !SAFE_FILE.test(entry.file)) continue;
+    const path = BANK_LOGOS_PATH + entry.file;
+    if (entry.code && !byCode.has(entry.code)) byCode.set(entry.code, path);
     const key = normaliseBankName(entry.name ?? '');
-    if (key && !byName.has(key)) byName.set(key, entry.logo);
+    if (key && !byName.has(key)) byName.set(key, path);
   }
   return { byCode, byName };
 }
 
-/** The logo for one of SafeHaven's banks, or null when none matches. */
+/** The hosted logos, indexed once. */
+export const BANK_LOGOS: BankLogoIndex = indexBankLogos(BANK_LOGO_FILES);
+
+/**
+ * The logo path for one of SafeHaven's banks, relative to the server's
+ * origin (the app adds its API host), or null when none matches.
+ */
 export function logoFor(
   bank: { code: string; name: string },
-  index: BankLogoIndex,
+  index: BankLogoIndex = BANK_LOGOS,
 ): string | null {
   const name = normaliseBankName(bank.name);
   return (
