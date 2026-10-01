@@ -71,6 +71,13 @@ export class Donation {
   narration: string | null;
 
   /**
+   * The sending bank's code for a bank transfer, from its NIP session id, so
+   * the app can show that bank's logo. Null when unknown or for app gifts.
+   */
+  @Prop({ type: String, required: false, nullable: true, default: null })
+  payer_bank_code: string | null;
+
+  /**
    * When net_kobo was added to the purpose balance. Null for the moment
    * between the record being written and the credit landing; a null older
    * than a couple of minutes means that moment was interrupted.

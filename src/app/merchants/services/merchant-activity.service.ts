@@ -1,7 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
-import { Donation, DonationDocument } from '../schemas/donation.schema';
+import {
+  Donation,
+  DonationDocument,
+  DonationSource,
+} from '../schemas/donation.schema';
 import { Withdrawal, WithdrawalDocument } from '../schemas/withdrawal.schema';
 import { Purpose, PurposeDocument } from '../schemas/purpose.schema';
 import {
@@ -45,7 +49,12 @@ export interface ActivityItem {
    * Withdrawals and transfers: the bank paid, with its hosted logo path
    * (or null), so the app can show it as an avatar. Null otherwise.
    */
-  bank: { name: string; code: string; logo_url: string | null } | null;
+  bank: {
+    name: string;
+    code: string;
+    logo_url: string | null;
+    is_bridgepay?: boolean;
+  } | null;
 }
 
 type MoveRow = PurposeMove & { _id: Types.ObjectId };
@@ -195,7 +204,19 @@ export class MerchantActivityService {
         id: String(d._id),
         type: 'donation' as const,
         counterparty_name: d.is_anonymous ? null : d.donor_name,
-        bank: null,
+        // Where the money came from: the BridgePay app, or the sending bank
+        // (the app finds its name and logo in the bank list by code).
+        bank:
+          d.source === DonationSource.APP
+            ? {
+                name: 'BridgePay',
+                code: '',
+                logo_url: null,
+                is_bridgepay: true,
+              }
+            : d.payer_bank_code
+              ? { name: '', code: d.payer_bank_code, logo_url: null }
+              : null,
         purpose_name: names.get(d.purpose_id) ?? 'Purpose',
         amount_kobo: d.amount_kobo,
         created_at: d.created_at.toISOString(),

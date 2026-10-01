@@ -33,6 +33,7 @@ import {
   matchStatementCredit,
   nextCreditCheck,
   statementWindow,
+  payerBankCodeFrom,
 } from '../credit-verification';
 
 /** Statement lines fetched per page when confirming a credit, and pages at most. */
@@ -57,6 +58,8 @@ export interface RecordDonationInput {
   /** SafeHaven reference; makes the record idempotent. */
   providerReference?: string | null;
   narration?: string | null;
+  /** The sending bank, for a bank transfer (see payerBankCodeFrom). */
+  payerBankCode?: string | null;
 }
 
 /**
@@ -132,6 +135,7 @@ export class DonationsService {
         provider_reference: input.providerReference ?? undefined,
         source: input.source,
         narration: input.narration ?? null,
+        payer_bank_code: input.payerBankCode ?? null,
       });
     } catch (err) {
       // Two deliveries of the same webhook can both pass the pre-check above;
@@ -249,6 +253,7 @@ export class DonationsService {
         donorName: params.payerName ?? null,
         providerReference: reference,
         narration: params.narration ?? null,
+        payerBankCode: payerBankCodeFrom(params.sessionId),
       });
       return true;
     }
@@ -333,6 +338,7 @@ export class DonationsService {
             donorName: pending.payer_name,
             providerReference: pending.reference,
             narration: pending.narration,
+            payerBankCode: payerBankCodeFrom(pending.session_id),
           });
           await this.pendingCreditModel.updateOne(
             { _id: pending._id },

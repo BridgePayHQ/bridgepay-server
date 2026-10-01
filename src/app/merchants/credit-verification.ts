@@ -9,6 +9,16 @@ import type { StatementEntry } from '@common/http/safehaven/resources/accounts/a
  */
 
 /** What a credit webhook claims, as identifiers to look for. */
+/**
+ * The sending bank's institution code from a NIP session id: the first six
+ * of its 30 digits. Null for anything else (internal ids, test references).
+ */
+export function payerBankCodeFrom(
+  sessionId: string | null | undefined,
+): string | null {
+  return sessionId && /^\d{30}$/.test(sessionId) ? sessionId.slice(0, 6) : null;
+}
+
 export interface CreditClaim {
   reference?: string | null;
   sessionId?: string | null;

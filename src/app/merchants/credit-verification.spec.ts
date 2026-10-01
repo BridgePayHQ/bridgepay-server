@@ -2,6 +2,7 @@ import {
   matchStatementCredit,
   nextCreditCheck,
   statementWindow,
+  payerBankCodeFrom,
 } from './credit-verification';
 
 // Shaped like the sandbox statement rows of 30 Sep 2026.
@@ -74,5 +75,18 @@ describe('statementWindow and nextCreditCheck', () => {
     expect(minutes(nextCreditCheck(0, now))).toBe(1);
     expect(minutes(nextCreditCheck(3, now))).toBe(10);
     expect(minutes(nextCreditCheck(40, now))).toBe(60);
+  });
+});
+
+describe('payerBankCodeFrom', () => {
+  it('reads the sending bank from a NIP session id', () => {
+    expect(payerBankCodeFrom('000015261001062525582392359896')).toBe('000015');
+    expect(payerBankCodeFrom('999240261001062525582392359896')).toBe('999240');
+  });
+
+  it('is null for anything that is not a NIP session id', () => {
+    expect(payerBankCodeFrom(null)).toBeNull();
+    expect(payerBankCodeFrom('6abdfcd5c418300024ae0b20')).toBeNull();
+    expect(payerBankCodeFrom('QA-VERIFY-1790835922884')).toBeNull();
   });
 });
