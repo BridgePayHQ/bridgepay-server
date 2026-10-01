@@ -184,13 +184,27 @@ describe('DonationsService', () => {
     });
 
     it('does not credit twice for the same provider reference', async () => {
-      donationModel.findOne.mockResolvedValue({ reference: 'BPD-EXISTING' });
+      donationModel.findOne.mockResolvedValue({
+        reference: 'BPD-EXISTING',
+        merchant_id: merchantId.toString(),
+      });
       const donation = await service.record({
         ...base,
         providerReference: 'TEST-DON-0001',
       });
       expect(donation.reference).toBe('BPD-EXISTING');
       expect(donationModel.create).not.toHaveBeenCalled();
+      expect(purposeModel.updateOne).not.toHaveBeenCalled();
+    });
+
+    it('refuses a payment already booked to another organisation', async () => {
+      donationModel.findOne.mockResolvedValue({
+        reference: 'BPD-OTHER',
+        merchant_id: new Types.ObjectId().toString(),
+      });
+      await expect(
+        service.record({ ...base, providerReference: 'SH:tx-1' }),
+      ).rejects.toThrow('already booked to another organisation');
       expect(purposeModel.updateOne).not.toHaveBeenCalled();
     });
   });
@@ -276,7 +290,8 @@ describe('DonationsService', () => {
       expect(record).toHaveBeenCalledWith(
         expect.objectContaining({
           amountKobo: 200_000,
-          providerReference: 'QA-FUND-1',
+          // Keyed on SafeHaven's statement line, not the webhook's reference.
+          providerReference: 'SH:6abd21eb872464002439d7cf',
         }),
       );
       const [, query] = accounts.getStatement.mock.calls[0] as [

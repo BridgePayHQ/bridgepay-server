@@ -53,6 +53,31 @@ export function matchStatementCredit(
   return null;
 }
 
+/** A gift made in the BridgePay app: `BPD-` and a ULID. */
+const GIFT_REFERENCE = /^BPD-[0-9A-HJKMNP-TV-Z]{26}$/;
+
+/**
+ * How a matched statement line is booked. A webhook's own reference is
+ * only a claim, and several different claims can point at one line, so the
+ * booking is keyed on the line itself (SafeHaven's id): one line, one
+ * credit, however many webhooks name it. A line carrying one of our app
+ * gift references is the BridgePay app's to book (with the donor's chosen
+ * purpose and the app fee); the webhook path leaves it alone.
+ */
+export function statementBooking(entry: StatementEntry): {
+  bookingKey: string;
+  giftReference: string | null;
+} {
+  const candidates = [
+    entry.paymentReference,
+    ...(entry.narration ?? '').split('|'),
+  ].map((p) => p?.trim() ?? '');
+  return {
+    bookingKey: `SH:${entry._id}`,
+    giftReference: candidates.find((p) => GIFT_REFERENCE.test(p)) ?? null,
+  };
+}
+
 /** YYYY-MM-DD in UTC, as the statement query wants it. */
 const day = (d: Date) => d.toISOString().slice(0, 10);
 

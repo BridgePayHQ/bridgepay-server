@@ -45,6 +45,7 @@ import {
   PurposeDocument,
 } from '../schemas/purpose.schema';
 import { CompleteMerchantRegistrationDto } from '../dtos/merchant-registration.dto';
+import { isSafeHavenMocked } from '../safehaven-mock';
 
 /** The record SafeHaven's sandbox returns, used when it is mocked in dev. */
 /** Wrong email-code guesses allowed before the code is voided. */
@@ -754,12 +755,12 @@ export class MerchantRegistrationService {
 
   /** SAFEHAVEN_MOCK_ENABLED: no real SafeHaven calls anywhere in this service. */
   private isSafeHavenMocked(): boolean {
-    return this.configService.get<string>('SAFEHAVEN_MOCK_ENABLED') === 'true';
+    return isSafeHavenMocked(this.configService);
   }
 
   private isBvnBypassEnabled(): boolean {
     return (
-      this.configService.get<string>('SAFEHAVEN_MOCK_ENABLED') === 'true' &&
+      isSafeHavenMocked(this.configService) &&
       this.configService.get<string>('BVN_BYPASS') === 'true'
     );
   }

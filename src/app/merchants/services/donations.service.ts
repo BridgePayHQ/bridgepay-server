@@ -34,7 +34,9 @@ import {
   nextCreditCheck,
   statementWindow,
   payerBankCodeFrom,
+  statementBooking,
 } from '../credit-verification';
+import { isSafeHavenMocked } from '../safehaven-mock';
 
 /** Statement lines fetched per page when confirming a credit, and pages at most. */
 const STATEMENT_PAGE_SIZE = 100;
@@ -98,6 +100,16 @@ export class DonationsService {
       const existing = await this.donationModel.findOne({
         provider_reference: input.providerReference,
       });
+      if (existing && existing.merchant_id !== input.merchantId) {
+        // The same money can't belong to two organisations: refuse rather
+        // than treat another organisation's booking as this one's.
+        this.logger.error(
+          `Payment ${input.providerReference} is already booked to merchant ${existing.merchant_id}; refused for merchant ${input.merchantId}`,
+        );
+        throw new Error(
+          `Payment ${input.providerReference} is already booked to another organisation`,
+        );
+      }
       if (existing) {
         this.logger.warn(
           `Donation already recorded for ${input.providerReference} — skipping`,
@@ -326,20 +338,29 @@ export class DonationsService {
               `Credit ${pending.reference} for merchant ${pending.merchant_id}: webhook claimed ${pending.claimed_amount_kobo} kobo, SafeHaven shows ${amountKobo}; booking SafeHaven's amount`,
             );
           }
-          const narration = match.narration ?? pending.narration;
-          await this.record({
-            merchantId: pending.merchant_id,
-            purposeId:
-              (narration ?? '').match(NARRATION_PURPOSE_TAG)?.[1] ??
-              pending.narration?.match(NARRATION_PURPOSE_TAG)?.[1] ??
-              null,
-            amountKobo,
-            source: DonationSource.TRANSFER,
-            donorName: pending.payer_name,
-            providerReference: pending.reference,
-            narration: pending.narration,
-            payerBankCode: payerBankCodeFrom(pending.session_id),
-          });
+          const { bookingKey, giftReference } = statementBooking(match);
+          if (!giftReference) {
+            // Everything comes from SafeHaven's line, nothing from the
+            // webhook: the purpose tag, the narration and the booking key.
+            await this.record({
+              merchantId: pending.merchant_id,
+              purposeId:
+                (match.narration ?? '').match(NARRATION_PURPOSE_TAG)?.[1] ??
+                null,
+              amountKobo,
+              source: DonationSource.TRANSFER,
+              donorName: pending.payer_name,
+              providerReference: bookingKey,
+              narration: match.narration ?? null,
+              payerBankCode: payerBankCodeFrom(
+                match.sessionId ?? pending.session_id,
+              ),
+            });
+          } else {
+            this.logger.log(
+              `Credit ${pending.reference} is app gift ${giftReference}; booked by the gift, not the webhook`,
+            );
+          }
           await this.pendingCreditModel.updateOne(
             { _id: pending._id },
             {
@@ -428,7 +449,7 @@ export class DonationsService {
   }
 
   private isSafeHavenMocked(): boolean {
-    return this.configService.get<string>('SAFEHAVEN_MOCK_ENABLED') === 'true';
+    return isSafeHavenMocked(this.configService);
   }
 
   // ─── Reads (merchant app) ─────────────────────────────────────────────────

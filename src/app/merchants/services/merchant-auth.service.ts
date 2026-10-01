@@ -232,7 +232,10 @@ export class MerchantAuthService {
   async enableDeviceCredential(staffId: string, deviceName?: string | null) {
     const staff = await this.merchantUserModel.findById(staffId);
     if (!staff) {
-      throw new AuthException('Account not found', ErrorCodes.RESOURCE_NOT_FOUND);
+      throw new AuthException(
+        'Account not found',
+        ErrorCodes.RESOURCE_NOT_FOUND,
+      );
     }
     this.assertStaffCanSignIn(staff);
 
@@ -245,7 +248,12 @@ export class MerchantAuthService {
     if (excess > 0) {
       await this.deviceCredentialModel.updateMany(
         { _id: { $in: active.slice(0, excess).map((c) => c._id) } },
-        { $set: { revoked_at: new Date(), revoke_reason: 'replaced by a newer phone' } },
+        {
+          $set: {
+            revoked_at: new Date(),
+            revoke_reason: 'replaced by a newer phone',
+          },
+        },
       );
     }
 
@@ -326,7 +334,12 @@ export class MerchantAuthService {
         },
       },
     );
-    const session = await this.issueSession(staff, merchant, ipAddress, userAgent);
+    const session = await this.issueSession(
+      staff,
+      merchant,
+      ipAddress,
+      userAgent,
+    );
     return {
       ...session,
       biometric: { credential_id: credentialId, secret: nextSecret },
@@ -338,12 +351,20 @@ export class MerchantAuthService {
     if (!Types.ObjectId.isValid(credentialId)) return;
     await this.deviceCredentialModel.updateOne(
       { _id: credentialId, revoked_at: null },
-      { $set: { revoked_at: new Date(), revoke_reason: 'turned off on the phone' } },
+      {
+        $set: {
+          revoked_at: new Date(),
+          revoke_reason: 'turned off on the phone',
+        },
+      },
     );
   }
 
   /** Every phone of this person stops signing in by biometrics. */
-  async revokeDeviceCredentials(staffId: string, reason: string): Promise<void> {
+  async revokeDeviceCredentials(
+    staffId: string,
+    reason: string,
+  ): Promise<void> {
     await this.deviceCredentialModel.updateMany(
       { staff_id: staffId, revoked_at: null },
       { $set: { revoked_at: new Date(), revoke_reason: reason } },

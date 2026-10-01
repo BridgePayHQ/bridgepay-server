@@ -28,6 +28,7 @@ import {
   sweepableKobo,
 } from '../fee-sweep';
 import { classifyProviderFailure, statusFromQuery } from '../provider-outcome';
+import { isSafeHavenMocked } from '../safehaven-mock';
 
 /** Sweeps that took, or may have taken, money: they count as swept. */
 const TAKEN = [
@@ -381,7 +382,7 @@ export class MerchantFeeSweepService {
   private isEnabled(): boolean {
     return (
       this.configService.get<string>('MERCHANT_FEE_SWEEP_ENABLED') === 'true' &&
-      this.configService.get<string>('SAFEHAVEN_MOCK_ENABLED') !== 'true'
+      !isSafeHavenMocked(this.configService)
     );
   }
 

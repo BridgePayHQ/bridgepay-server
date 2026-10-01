@@ -25,6 +25,7 @@ import { AdminMerchantsQueryDto, ApproveMerchantDto } from '../dtos/ledger.dto';
 import { MerchantNotificationsService } from './merchant-notifications.service';
 import { MerchantActivityService } from './merchant-activity.service';
 import { MerchantNotificationType } from '../schemas/merchant-notification.schema';
+import { isSafeHavenMocked } from '../safehaven-mock';
 
 export interface MoneyTotals {
   count: number;
@@ -236,7 +237,7 @@ export class AdminMerchantsService {
     const merchant = await this.findMerchant(merchantId);
 
     let accountName = dto.account_name?.trim() ?? '';
-    if (this.configService.get<string>('SAFEHAVEN_MOCK_ENABLED') !== 'true') {
+    if (!isSafeHavenMocked(this.configService)) {
       const enquiry = await this.safeHavenService.transfers().nameEnquiry({
         bankCode: dto.bank_code,
         accountNumber: dto.account_number,

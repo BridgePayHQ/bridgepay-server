@@ -30,6 +30,7 @@ import {
   PendingCreditStatus,
 } from '../schemas/merchant-pending-credit.schema';
 import { MerchantNotificationsService } from './merchant-notifications.service';
+import { isSafeHavenMocked } from '../safehaven-mock';
 
 /**
  * Refund policy (agreed 29 Sep 2026):
@@ -488,6 +489,6 @@ export class MerchantLedgerRecoveryService {
   }
 
   private isSafeHavenMocked(): boolean {
-    return this.configService.get<string>('SAFEHAVEN_MOCK_ENABLED') === 'true';
+    return isSafeHavenMocked(this.configService);
   }
 }

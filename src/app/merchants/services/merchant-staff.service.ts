@@ -229,7 +229,12 @@ export class MerchantStaffService {
       // Their phones can't sign back in by fingerprint either.
       this.deviceCredentialModel.updateMany(
         { staff_id: memberId, revoked_at: null },
-        { $set: { revoked_at: new Date(), revoke_reason: 'removed from the team' } },
+        {
+          $set: {
+            revoked_at: new Date(),
+            revoke_reason: 'removed from the team',
+          },
+        },
       ),
     ]);
     this.logger.log(

@@ -15,6 +15,7 @@ import {
   WithdrawalKind,
   WithdrawalStatus,
 } from '../schemas/withdrawal.schema';
+import { isSafeHavenMocked } from '../safehaven-mock';
 
 /** Nigeria is UTC+1 all year, so "today" is a fixed offset from UTC. */
 const LAGOS_OFFSET_MS = 60 * 60 * 1_000;
@@ -132,7 +133,7 @@ export class MerchantTransferLimitsService {
     if (
       fresh ||
       !merchant.account_number ||
-      this.configService.get<string>('SAFEHAVEN_MOCK_ENABLED') === 'true'
+      isSafeHavenMocked(this.configService)
     ) {
       return cached;
     }

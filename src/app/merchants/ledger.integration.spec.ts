@@ -384,7 +384,8 @@ describe('Merchant ledger (integration)', () => {
         net_kobo: net(100),
         donor_name: 'Ada O.',
         source: DonationSource.TRANSFER,
-        provider_reference: 'nip-1',
+        // Booked under SafeHaven's line, not the webhook's word.
+        provider_reference: 'SH:tx-nip-1',
       });
       expect(await notificationModel.countDocuments({ type: 'donation' })).toBe(
         1,
@@ -422,7 +423,7 @@ describe('Merchant ledger (integration)', () => {
       // unique index on provider_reference is the backstop, so at most one
       // donation survives and the balance reflects only that one.
       const count = await donationModel.countDocuments({
-        provider_reference: 'nip-dup',
+        provider_reference: 'SH:tx-nip-dup',
       });
       expect(count).toBe(1);
       expect(await balanceOf(general._id)).toBe(net(100));
@@ -527,6 +528,93 @@ describe('Merchant ledger (integration)', () => {
         reference: 'forged-1',
       });
       expect(await donationModel.countDocuments({})).toBe(1);
+    });
+
+    it('books one real credit once, however many forged webhooks name it', async () => {
+      // A real ₦100,000 credit, announced honestly once.
+      statement.push({
+        _id: 'tx-real',
+        type: 'Credit',
+        amount: 100_000,
+        paymentReference: 'pay-real',
+        sessionId: '000015261001062525582392359896',
+        narration: 'Gift',
+      });
+      await donations.handleCreditWebhook({
+        creditAccountNumber: ACCOUNT_NUMBER,
+        amountNaira: 100_000,
+        reference: 'pay-real',
+        sessionId: '000015261001062525582392359896',
+      });
+      // Replays under new references, pointing at the same line by its
+      // session id (printed on the payer's receipt) or by its own id.
+      for (const forged of ['anything-1', 'anything-2']) {
+        await donations.handleCreditWebhook({
+          creditAccountNumber: ACCOUNT_NUMBER,
+          amountNaira: 100_000,
+          reference: forged,
+          sessionId: '000015261001062525582392359896',
+        });
+      }
+      await donations.handleCreditWebhook({
+        creditAccountNumber: ACCOUNT_NUMBER,
+        amountNaira: 100_000,
+        reference: 'anything-3',
+        transactionId: 'tx-real',
+      });
+
+      expect(await donationModel.countDocuments({})).toBe(1);
+      expect(await balanceOf(general._id)).toBe(net(100_000));
+    });
+
+    it('takes the purpose from SafeHaven’s narration, never the webhook’s', async () => {
+      statement.push({
+        _id: 'tx-untagged',
+        type: 'Credit',
+        amount: 300,
+        paymentReference: 'pay-untagged',
+        narration: 'Offering',
+      });
+      await donations.handleCreditWebhook({
+        creditAccountNumber: ACCOUNT_NUMBER,
+        amountNaira: 300,
+        reference: 'pay-untagged',
+        narration: `BPP:${building._id.toString()} redirect me`,
+      });
+      expect(await balanceOf(building._id)).toBe(0);
+      expect(await balanceOf(general._id)).toBe(net(300));
+    });
+
+    it('leaves a BridgePay app gift to the app, which books it to the donor’s purpose', async () => {
+      const giftRef = 'BPD-01K6XZ3M7QABCDEFGHJKMNPQRS';
+      statement.push({
+        _id: 'tx-app-gift',
+        type: 'Credit',
+        amount: 2_000,
+        paymentReference: giftRef,
+        narration: `BridgePay gift|${giftRef}`,
+      });
+      // The credit webhook arrives first: nothing is booked from it.
+      await donations.handleCreditWebhook({
+        creditAccountNumber: ACCOUNT_NUMBER,
+        amountNaira: 2_000,
+        reference: giftRef,
+      });
+      expect(await donationModel.countDocuments({})).toBe(0);
+      expect(
+        (await pendingCreditModel.findOne({ reference: giftRef }))!.status,
+      ).toBe(PendingCreditStatus.CONFIRMED);
+      // The gift itself then books it, to the purpose the donor chose.
+      await donations.record({
+        merchantId: merchant._id.toString(),
+        purposeId: building._id.toString(),
+        amountKobo: 200_000,
+        source: DonationSource.APP,
+        donorName: 'Ada Okoro',
+        providerReference: giftRef,
+      });
+      expect(await donationModel.countDocuments({})).toBe(1);
+      expect(await balanceOf(building._id)).toBe(200_000 - 500);
     });
 
     it('never counts a debit on the statement as a credit', async () => {

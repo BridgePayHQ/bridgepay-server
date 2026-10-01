@@ -371,11 +371,7 @@ export class MerchantOpsAlertsService {
       this.configService.get<string>('MERCHANT_OPS_ALERT_EMAILS'),
     );
     const env = this.configService.get<string>('NODE_ENV');
-    if (
-      recipients.length === 0 ||
-      env === 'development' ||
-      env === 'staging'
-    ) {
+    if (recipients.length === 0 || env === 'development' || env === 'staging') {
       this.logger.warn(
         `${recipients.length === 0 ? '[NO MERCHANT_OPS_ALERT_EMAILS]' : '[DEV MODE]'} ${digest.subject}\n${digest.text}`,
       );

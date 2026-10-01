@@ -43,6 +43,7 @@ import { MerchantNotificationType } from '../schemas/merchant-notification.schem
 import { assertRole, CAN_MOVE_MONEY } from '../merchant-roles';
 import { classifyProviderFailure, statusFromQuery } from '../provider-outcome';
 import type { TransferFeeBreakdown } from '../transfer-pricing';
+import { isSafeHavenMocked } from '../safehaven-mock';
 
 export const QUOTE_TTL_MS = 10 * 60 * 1_000;
 /** ₦100 — below this SafeHaven's fee would dominate the payout. */
@@ -760,7 +761,7 @@ export class WithdrawalsService {
   }
 
   private isSafeHavenMocked(): boolean {
-    return this.configService.get<string>('SAFEHAVEN_MOCK_ENABLED') === 'true';
+    return isSafeHavenMocked(this.configService);
   }
 
   private toSettlementView(merchant: MerchantDocument) {

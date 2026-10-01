@@ -42,6 +42,7 @@ import {
   QUOTE_TTL_MS,
   WithdrawalsService,
 } from './withdrawals.service';
+import { isSafeHavenMocked } from '../safehaven-mock';
 
 /** The bank list changes rarely; one fetch serves six hours of pickers. */
 const BANKS_CACHE_MS = 6 * 60 * 60 * 1_000;
@@ -379,6 +380,6 @@ export class MerchantTransfersService {
   }
 
   private isSafeHavenMocked(): boolean {
-    return this.configService.get<string>('SAFEHAVEN_MOCK_ENABLED') === 'true';
+    return isSafeHavenMocked(this.configService);
   }
 }
