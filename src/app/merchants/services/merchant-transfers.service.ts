@@ -3,6 +3,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
@@ -34,6 +35,7 @@ import { priceTransfer } from '../transfer-pricing';
 import { logoFor } from '../bank-logos';
 import { assertRole, CAN_MOVE_MONEY } from '../merchant-roles';
 import { MerchantsService } from './merchants.service';
+import { MerchantBeneficiariesService } from './merchant-beneficiaries.service';
 import { MerchantTransferLimitsService } from './merchant-transfer-limits.service';
 import {
   MIN_WITHDRAWAL_KOBO,
@@ -82,6 +84,8 @@ export class MerchantTransfersService {
     private readonly withdrawalsService: WithdrawalsService,
     private readonly limits: MerchantTransferLimitsService,
     private readonly safeHavenService: SafeHavenService,
+    @Optional()
+    private readonly beneficiaries?: MerchantBeneficiariesService,
   ) {}
 
   // ─── Banks ────────────────────────────────────────────────────────────────
@@ -206,12 +210,15 @@ export class MerchantTransfersService {
     dto: CreateWithdrawalDto,
     idempotencyKey: string,
   ) {
-    return this.withdrawalsService.create(
+    const transfer = await this.withdrawalsService.create(
       staffId,
       dto,
       idempotencyKey,
       WithdrawalKind.TRANSFER,
     );
+    // Saved for next time, so sending again starts from a tap.
+    await this.beneficiaries?.remember(transfer.id);
+    return transfer;
   }
 
   // ─── Helpers ──────────────────────────────────────────────────────────────

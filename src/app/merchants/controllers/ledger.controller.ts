@@ -81,6 +81,13 @@ export class WithdrawalsController {
     return this.withdrawalsService.getOverview(staffId);
   }
 
+  @Get(':id')
+  @ApiOperation({ summary: 'One payout or transfer, e.g. for its receipt' })
+  @ResponseMessage('Withdrawal retrieved')
+  async getOne(@CurrentUser('id') staffId: string, @Param('id') id: string) {
+    return this.withdrawalsService.get(staffId, id);
+  }
+
   @Post('quote')
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @HttpCode(HttpStatus.OK)

@@ -115,6 +115,21 @@ export class WithdrawalsService {
     };
   }
 
+  /** One of this organisation's payouts or transfers. */
+  async get(staffId: string, id: string) {
+    const { merchant } = await this.merchantsService.getContext(staffId);
+    const withdrawal = Types.ObjectId.isValid(id)
+      ? await this.withdrawalModel
+          .findOne({ _id: id, merchant_id: merchant._id.toString() })
+          .lean()
+      : null;
+    if (!withdrawal) throw new NotFoundException('Transfer not found');
+    const purpose = await this.purposeModel
+      .findById(withdrawal.purpose_id)
+      .lean();
+    return this.toListItem(withdrawal, purpose);
+  }
+
   // ─── Quote ────────────────────────────────────────────────────────────────
 
   /** Prices a payout and confirms the beneficiary by name enquiry (MER-18/19). */

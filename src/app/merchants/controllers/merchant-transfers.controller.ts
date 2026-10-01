@@ -1,10 +1,12 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Headers,
   HttpCode,
   HttpStatus,
+  Param,
   Post,
   UseGuards,
 } from '@nestjs/common';
@@ -20,6 +22,7 @@ import { CustomException } from '@common/exceptions/custom.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { MerchantTransfersService } from '../services/merchant-transfers.service';
+import { MerchantBeneficiariesService } from '../services/merchant-beneficiaries.service';
 import { CreateWithdrawalDto } from '../dtos/ledger.dto';
 import {
   QuoteTransferDto,
@@ -32,7 +35,10 @@ import {
 @UseGuards(JwtAuthGuard)
 @ApiBearerAuth()
 export class MerchantTransfersController {
-  constructor(private readonly transfersService: MerchantTransfersService) {}
+  constructor(
+    private readonly transfersService: MerchantTransfersService,
+    private readonly beneficiaries: MerchantBeneficiariesService,
+  ) {}
 
   @Get('banks')
   @ApiOperation({
@@ -41,6 +47,25 @@ export class MerchantTransfersController {
   @ResponseMessage('Banks retrieved')
   async banks(@CurrentUser('id') staffId: string) {
     return this.transfersService.getBanks(staffId);
+  }
+
+  @Get('beneficiaries')
+  @ApiOperation({
+    summary: 'Accounts this organisation has sent to, most recent first',
+  })
+  @ResponseMessage('Saved recipients retrieved')
+  async savedRecipients(@CurrentUser('id') staffId: string) {
+    return this.beneficiaries.list(staffId);
+  }
+
+  @Delete('beneficiaries/:id')
+  @ApiOperation({ summary: 'Forget a saved recipient' })
+  @ResponseMessage('Saved recipient removed')
+  async removeSavedRecipient(
+    @CurrentUser('id') staffId: string,
+    @Param('id') id: string,
+  ) {
+    return this.beneficiaries.remove(staffId, id);
   }
 
   @Post('resolve')

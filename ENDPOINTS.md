@@ -1148,6 +1148,17 @@ A credential bound to one phone. The server stores only the SHA-256 of its secre
 - **Sign in** `POST /merchant/auth/biometric/login` (no auth), body `{ "credential_id", "secret": "<64 hex>" }` → the same session as `/merchant/auth/login` (sets the `refresh_token` cookie) plus `biometric: { "credential_id", "secret" }`. The secret sent is replaced: store the new one. A wrong secret switches the credential off; so do a password reset, removal from the team and turning it off. Refusals are `401` ("Sign in with your password").
 - **Turn off** `POST /merchant/auth/biometric/disable` (no auth), body `{ "credential_id" }` — used by "Switch account".
 
+### Merchant Transfers: Saved Recipients
+
+Every transfer that leaves the organisation's account saves its recipient (one per bank + account number, shared by the organisation's staff). The account is still confirmed by name enquiry on every transfer.
+
+- **List** `GET /merchant/transfers/beneficiaries` → `[ { "id", "bank_code", "bank_name", "account_number", "account_name", "logo_url", "last_sent_at", "transfer_count" } ]`, most recent first, 50 at most.
+- **Remove** `DELETE /merchant/transfers/beneficiaries/:id` (owner, admin or treasurer) → `{ "removed": true }`. Sending to the account again saves it again.
+
+### Merchant: One Withdrawal or Transfer
+
+- **URL**: `GET /merchant/withdrawals/:id` → the same item as `recent` in the withdrawals overview (for a receipt opened from Home or a notification). 404 for another organisation's.
+
 ### Merchant: Registration Documents (KYB)
 
 What the organisation must provide depends on its type. Business: `cac_certificate`, `cac_status_report`, `proof_of_address`. Non-profit: `cac_it_certificate`, `constitution`, `proof_of_address`. Files are private (S3 `AWS_S3_BUCKET_NAME`, encrypted; never a public link); only operations can open them.
