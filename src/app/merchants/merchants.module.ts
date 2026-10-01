@@ -38,6 +38,7 @@ import { MerchantRegistrationService } from './services/merchant-registration.se
 import { MerchantAuthService } from './services/merchant-auth.service';
 import { MerchantStaffService } from './services/merchant-staff.service';
 import { MerchantFeeSweepService } from './services/merchant-fee-sweep.service';
+import { MerchantPushService } from './services/merchant-push.service';
 import {
   MerchantFeeSweep,
   MerchantFeeSweepSchema,
@@ -109,6 +110,7 @@ import { OrganisationTypesController } from './controllers/organisation-types.co
     MerchantAuthService,
     MerchantStaffService,
     MerchantFeeSweepService,
+    MerchantPushService,
     MerchantsService,
     MerchantActivityService,
     PurposesService,

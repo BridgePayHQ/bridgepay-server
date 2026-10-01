@@ -108,6 +108,10 @@ export class MerchantUser {
   @Prop({ default: 0, select: false })
   transaction_pin_attempts: number;
 
+  /** Expo push tokens of the phones this person is signed in on. */
+  @Prop({ type: [String], default: [] })
+  push_tokens: string[];
+
   // ─── Invitation (staff added by the owner) ──────────────────────────────────
 
   /** When the owner invited them; null for the director who registered. */

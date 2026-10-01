@@ -1206,6 +1206,11 @@ The owner manages the team; everyone else gets `403` / `1004`. The team is liste
 - **Auth Required**: Yes
 - **Request Body**: `{ "current_pin": "1234", "new_pin": "4321" }`
 
+### Merchant: Push Tokens
+
+- **URL**: `/merchant/notifications/push-token` (`POST`) and `/merchant/notifications/push-token/remove` (`POST`, on sign-out), body `{ "token": "ExponentPushToken[...]" }`.
+- **Notes**: Every merchant notification is also pushed (Expo) to the phones of the people it is for: organisation-wide notices to every active staff member while the organisation's `push_notifications` setting is on; a personal security notice (e.g. passcode reset, new sign-in) always. A phone belongs to one staff member at a time (registering moves the token); Expo's DeviceNotRegistered drops it. Pushes carry `data.screen = "notifications"`.
+
 ### Merchant: Reset a Forgotten Passcode
 
 - **URL**: `/merchant/passcode/reset`

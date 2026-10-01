@@ -1,4 +1,9 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import type { PaginateModel } from 'mongoose';
@@ -9,6 +14,7 @@ import {
 } from '../schemas/merchant-notification.schema';
 import { Withdrawal, WithdrawalDocument } from '../schemas/withdrawal.schema';
 import { logoFor } from '../bank-logos';
+import { MerchantPushService } from './merchant-push.service';
 
 /** The bank a transfer notice is about, for its avatar in the app. */
 export interface NotificationBank {
@@ -42,10 +48,33 @@ export class MerchantNotificationsService {
     private readonly notificationModel: PaginateModel<MerchantNotificationDocument>,
     @InjectModel(Withdrawal.name)
     private readonly withdrawalModel: Model<WithdrawalDocument>,
+    @Optional() private readonly push?: MerchantPushService,
   ) {}
 
-  /** Creates a notification; logs rather than throws so callers stay simple. */
+  /**
+   * Creates a notification and pushes it to the recipients' phones; logs
+   * rather than throws so callers stay simple. Organisation-wide notices
+   * follow the organisation's push setting; a personal security notice is
+   * always pushed.
+   */
   notify(input: NotifyInput): void {
+    void this.push?.send({
+      merchantId: input.merchantId,
+      staffId: input.staffId ?? null,
+      title: input.title,
+      body: input.message,
+      alwaysSend:
+        Boolean(input.staffId) &&
+        input.type === MerchantNotificationType.SECURITY,
+      ...(input.referenceType && input.referenceId
+        ? {
+            data: {
+              referenceType: input.referenceType,
+              referenceId: input.referenceId,
+            },
+          }
+        : {}),
+    });
     void this.notificationModel
       .create({
         merchant_id: input.merchantId,

@@ -22,6 +22,8 @@ import {
   IsArray,
   IsInt,
   IsMongoId,
+  IsString,
+  MaxLength,
   IsOptional,
   Max,
   Min,
@@ -30,6 +32,7 @@ import { CurrentUser, ResponseMessage } from '@common/decorators';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { MerchantsService } from '../services/merchants.service';
 import { MerchantNotificationsService } from '../services/merchant-notifications.service';
+import { MerchantPushService } from '../services/merchant-push.service';
 
 class NotificationsQueryDto {
   @ApiPropertyOptional({ default: 1 })
@@ -60,6 +63,13 @@ class ClearNotificationsDto {
   ids?: string[];
 }
 
+class PushTokenDto {
+  @ApiPropertyOptional({ example: 'ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]' })
+  @IsString()
+  @MaxLength(200)
+  token: string;
+}
+
 /** The bell on Home: what happened to the organisation, newest first. */
 @ApiTags('Merchant Notifications')
 @Controller('merchant/notifications')
@@ -69,7 +79,32 @@ export class MerchantNotificationsController {
   constructor(
     private readonly merchantsService: MerchantsService,
     private readonly notificationsService: MerchantNotificationsService,
+    private readonly push: MerchantPushService,
   ) {}
+
+  @Post('push-token')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Register this phone's Expo push token" })
+  @ResponseMessage('Push token saved')
+  async registerPushToken(
+    @CurrentUser('id') staffId: string,
+    @Body() body: PushTokenDto,
+  ) {
+    await this.push.registerToken(staffId, body.token);
+    return null;
+  }
+
+  @Post('push-token/remove')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Stop pushing to this phone (on sign-out)' })
+  @ResponseMessage('Push token removed')
+  async removePushToken(
+    @CurrentUser('id') staffId: string,
+    @Body() body: PushTokenDto,
+  ) {
+    await this.push.removeToken(staffId, body.token);
+    return null;
+  }
 
   @Get()
   @ApiOperation({
