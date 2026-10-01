@@ -22,6 +22,13 @@ import {
 } from '../schemas/withdrawal.schema';
 import { MerchantNotificationType } from '../schemas/merchant-notification.schema';
 import { WithdrawalsService } from './withdrawals.service';
+import { DonationsService } from './donations.service';
+import { statusFromQuery } from '../provider-outcome';
+import {
+  MerchantPendingCredit,
+  MerchantPendingCreditDocument,
+  PendingCreditStatus,
+} from '../schemas/merchant-pending-credit.schema';
 import { MerchantNotificationsService } from './merchant-notifications.service';
 
 /**
@@ -77,6 +84,9 @@ export class MerchantLedgerRecoveryService {
     private readonly configService: ConfigService,
     private readonly safeHavenService: SafeHavenService,
     private readonly withdrawals: WithdrawalsService,
+    private readonly donations: DonationsService,
+    @InjectModel(MerchantPendingCredit.name)
+    private readonly pendingCreditModel: Model<MerchantPendingCreditDocument>,
     private readonly notifications: MerchantNotificationsService,
   ) {}
 
@@ -108,6 +118,20 @@ export class MerchantLedgerRecoveryService {
   }
 
   // ─── Scheduled ────────────────────────────────────────────────────────────
+
+  /**
+   * Credits announced by a webhook but not yet seen on SafeHaven's statement
+   * (DonationsService.confirmPendingCredit): look again when each is due.
+   */
+  @Cron(CronExpression.EVERY_MINUTE)
+  async confirmPendingCredits(): Promise<void> {
+    if (this.isSafeHavenMocked()) return;
+    try {
+      await this.donations.retryPendingCredits();
+    } catch (err) {
+      this.logger.error('Confirming pending merchant credits failed', err);
+    }
+  }
 
   /** Chases every payout SafeHaven hasn't given a final answer on. */
   @Cron(CronExpression.EVERY_MINUTE)
@@ -184,7 +208,7 @@ export class MerchantLedgerRecoveryService {
         .getStatus(w.provider_session_id!);
       const outcome = await this.withdrawals.applyProviderStatus(
         w,
-        result.status,
+        statusFromQuery(result),
         'status query',
       );
       if (outcome === 'pending') await w.save();
@@ -201,22 +225,37 @@ export class MerchantLedgerRecoveryService {
 
   /** Everything operations needs to settle an organisation's ledger. */
   async ledger(merchantId: string) {
-    const [purposes, reconciliation, withdrawalsInReview, donationsInReview] =
-      await Promise.all([
-        this.purposeModel.find({ merchant_id: merchantId }).lean(),
-        this.reconcile(merchantId),
-        this.withdrawalModel
-          .find({
-            merchant_id: merchantId,
-            status: WithdrawalStatus.NEEDS_REVIEW,
-          })
-          .sort({ created_at: 1 })
-          .lean(),
-        this.donationModel
-          .find({ merchant_id: merchantId, review_reason: { $ne: null } })
-          .sort({ created_at: 1 })
-          .lean(),
-      ]);
+    const [
+      purposes,
+      reconciliation,
+      withdrawalsInReview,
+      donationsInReview,
+      unconfirmedCredits,
+    ] = await Promise.all([
+      this.purposeModel.find({ merchant_id: merchantId }).lean(),
+      this.reconcile(merchantId),
+      this.withdrawalModel
+        .find({
+          merchant_id: merchantId,
+          status: WithdrawalStatus.NEEDS_REVIEW,
+        })
+        .sort({ created_at: 1 })
+        .lean(),
+      this.donationModel
+        .find({ merchant_id: merchantId, review_reason: { $ne: null } })
+        .sort({ created_at: 1 })
+        .lean(),
+      // Webhook credits SafeHaven hasn't (yet) shown on the statement.
+      this.pendingCreditModel
+        .find({
+          merchant_id: merchantId,
+          status: {
+            $in: [PendingCreditStatus.PENDING, PendingCreditStatus.UNCONFIRMED],
+          },
+        })
+        .sort({ created_at: 1 })
+        .lean(),
+    ]);
     const names = new Map(purposes.map((p) => [String(p._id), p.name]));
     return {
       reconciliation,
@@ -245,6 +284,17 @@ export class MerchantLedgerRecoveryService {
         net_kobo: d.net_kobo,
         review_reason: d.review_reason,
         created_at: d.created_at.toISOString(),
+      })),
+      credits_unconfirmed: unconfirmedCredits.map((c) => ({
+        id: String(c._id),
+        reference: c.reference,
+        claimed_amount_kobo: c.claimed_amount_kobo,
+        payer_name: c.payer_name,
+        // "pending": still being looked for; "unconfirmed": gave up after 24h.
+        status: c.status,
+        attempts: c.attempts,
+        last_error: c.last_error,
+        created_at: c.created_at.toISOString(),
       })),
     };
   }

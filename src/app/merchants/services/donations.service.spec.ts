@@ -6,6 +6,11 @@ import { DonationsService } from './donations.service';
 import { MerchantsService } from './merchants.service';
 import { MerchantActivityService } from './merchant-activity.service';
 import { MerchantNotificationsService } from './merchant-notifications.service';
+import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
+import {
+  MerchantPendingCredit,
+  PendingCreditStatus,
+} from '../schemas/merchant-pending-credit.schema';
 import { Donation, DonationSource } from '../schemas/donation.schema';
 import { Purpose } from '../schemas/purpose.schema';
 import { Merchant } from '../schemas/merchant.schema';
@@ -51,7 +56,16 @@ describe('DonationsService', () => {
     updateOne: jest.fn(),
     create: jest.fn(),
   };
-  const merchantModel = { findOne: jest.fn() };
+  const merchantModel = { findOne: jest.fn(), findById: jest.fn() };
+  const pendingCreditModel = {
+    findOneAndUpdate: jest.fn(),
+    findOne: jest.fn(),
+    updateOne: jest.fn(),
+    find: jest.fn(),
+  };
+  const accounts = {
+    getStatement: jest.fn<Promise<unknown[]>, [string, unknown]>(),
+  };
   const config: Record<string, string | undefined> = {};
   const configService = { get: jest.fn((key: string) => config[key]) };
   const merchantsService = { getContext: jest.fn() };
@@ -99,6 +113,11 @@ describe('DonationsService', () => {
         { provide: MerchantsService, useValue: merchantsService },
         { provide: MerchantActivityService, useValue: activity },
         { provide: MerchantNotificationsService, useValue: notifications },
+        {
+          provide: getModelToken(MerchantPendingCredit.name),
+          useValue: pendingCreditModel,
+        },
+        { provide: SafeHavenService, useValue: { accounts: () => accounts } },
       ],
     }).compile();
     service = moduleRef.get(DonationsService);
@@ -181,7 +200,8 @@ describe('DonationsService', () => {
       ).toBe(false);
     });
 
-    it('converts naira to kobo and honours a BPP purpose tag in the narration', async () => {
+    it('with SafeHaven mocked, books the claim as it is: naira to kobo, BPP tag honoured', async () => {
+      config.SAFEHAVEN_MOCK_ENABLED = 'true';
       merchantModel.findOne.mockResolvedValue({ _id: merchantId });
       const record = jest
         .spyOn(service, 'record')
@@ -202,6 +222,100 @@ describe('DonationsService', () => {
           source: DonationSource.TRANSFER,
         }),
       );
+    });
+  });
+
+  describe('confirming a webhook credit with SafeHaven', () => {
+    const pending = (overrides: Record<string, unknown> = {}) => ({
+      _id: new Types.ObjectId(),
+      merchant_id: merchantId.toString(),
+      reference: 'QA-FUND-1',
+      session_id: '999240260930145123712329967197',
+      transaction_id: null,
+      claimed_amount_kobo: 500_000,
+      payer_name: 'Ada Okoro',
+      narration: 'Customer payment',
+      status: PendingCreditStatus.PENDING,
+      attempts: 0,
+      created_at: new Date(),
+      ...overrides,
+    });
+    const statementCredit = {
+      _id: '6abd21eb872464002439d7cf',
+      type: 'Credit',
+      amount: 2000,
+      paymentReference: '999240260930145123712329967197',
+      narration: 'Internal Fund Transfer|Customer payment|QA-FUND-1|PROVAREX',
+    };
+
+    beforeEach(() => {
+      merchantModel.findById.mockReturnValue({
+        select: () => ({
+          lean: () => Promise.resolve({ safehaven_id: 'sh-1' }),
+        }),
+      });
+      pendingCreditModel.updateOne.mockResolvedValue({ modifiedCount: 1 });
+    });
+
+    it('books what the statement shows, not what the webhook claimed', async () => {
+      accounts.getStatement.mockResolvedValue([statementCredit]);
+      const record = jest
+        .spyOn(service, 'record')
+        .mockResolvedValue({} as never);
+
+      const status = await service.confirmPendingCredit(pending() as never);
+
+      expect(status).toBe(PendingCreditStatus.CONFIRMED);
+      // ₦2,000 on the statement, not the ₦5,000 the webhook claimed.
+      expect(record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          amountKobo: 200_000,
+          providerReference: 'QA-FUND-1',
+        }),
+      );
+      const [, query] = accounts.getStatement.mock.calls[0] as [
+        string,
+        { type: string; fromDate: string; toDate: string },
+      ];
+      expect(query.type).toBe('Credit');
+      expect(query.fromDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    });
+
+    it('credits nothing for a credit SafeHaven does not show, and looks again later', async () => {
+      accounts.getStatement.mockResolvedValue([]);
+      const record = jest.spyOn(service, 'record');
+
+      const status = await service.confirmPendingCredit(pending() as never);
+
+      expect(status).toBe(PendingCreditStatus.PENDING);
+      expect(record).not.toHaveBeenCalled();
+      const [, update] = pendingCreditModel.updateOne.mock.calls[0] as [
+        unknown,
+        { $set: { attempts: number; last_error: string; next_check_at: Date } },
+      ];
+      expect(update.$set.attempts).toBe(1);
+      expect(update.$set.last_error).toMatch(/not on the SafeHaven statement/);
+      expect(update.$set.next_check_at.getTime()).toBeGreaterThan(Date.now());
+    });
+
+    it('gives up after 24 hours without crediting', async () => {
+      accounts.getStatement.mockRejectedValue(new Error('timeout'));
+      const record = jest.spyOn(service, 'record');
+
+      const status = await service.confirmPendingCredit(
+        pending({
+          created_at: new Date(Date.now() - 25 * 60 * 60 * 1_000),
+        }) as never,
+      );
+
+      expect(status).toBe(PendingCreditStatus.UNCONFIRMED);
+      expect(record).not.toHaveBeenCalled();
+      const [, update] = pendingCreditModel.updateOne.mock.calls[0] as [
+        unknown,
+        { $set: { status: string; last_error: string } },
+      ];
+      expect(update.$set.status).toBe(PendingCreditStatus.UNCONFIRMED);
+      expect(update.$set.last_error).toMatch(/statement unavailable: timeout/);
     });
   });
 

@@ -20,6 +20,22 @@ import { MerchantsService } from './merchants.service';
 import { IncomingTerms, incomingTerms } from '../organisation-terms';
 import { MerchantNotificationsService } from './merchant-notifications.service';
 import { MerchantNotificationType } from '../schemas/merchant-notification.schema';
+import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
+import {
+  MerchantPendingCredit,
+  MerchantPendingCreditDocument,
+  PendingCreditStatus,
+} from '../schemas/merchant-pending-credit.schema';
+import {
+  CREDIT_CONFIRM_DEADLINE_MS,
+  matchStatementCredit,
+  nextCreditCheck,
+  statementWindow,
+} from '../credit-verification';
+
+/** Statement lines fetched per page when confirming a credit, and pages at most. */
+const STATEMENT_PAGE_SIZE = 100;
+const STATEMENT_MAX_PAGES = 10;
 
 const PAGE_SIZE = 20;
 /** Prefix a payer can put in a transfer narration to target a purpose: "BPP:<purposeId>". */
@@ -60,6 +76,9 @@ export class DonationsService {
     private readonly merchantsService: MerchantsService,
     private readonly activity: MerchantActivityService,
     private readonly notifications: MerchantNotificationsService,
+    @InjectModel(MerchantPendingCredit.name)
+    private readonly pendingCreditModel: Model<MerchantPendingCreditDocument>,
+    private readonly safeHavenService: SafeHavenService,
   ) {}
 
   // ─── Writes ───────────────────────────────────────────────────────────────
@@ -171,12 +190,21 @@ export class DonationsService {
    * Called by the SafeHaven webhook for a completed credit that didn't match
    * a consumer account. Returns false when the credited account isn't an
    * organisation's either.
+   *
+   * The webhook is only a claim (SafeHaven doesn't sign webhooks): the
+   * credit is kept as pending and booked only once the sub-account's
+   * SafeHaven statement shows it, for the amount the statement shows. If
+   * the statement can't be read or doesn't show it yet, the recovery job
+   * keeps looking for 24 hours (retryPendingCredits). With SafeHaven mocked
+   * (development) the claim is booked as it is.
    */
   async handleCreditWebhook(params: {
     safehavenAccountId?: string;
     creditAccountNumber?: string;
     amountNaira?: number;
     reference?: string;
+    sessionId?: string;
+    transactionId?: string;
     payerName?: string;
     narration?: string;
   }): Promise<boolean> {
@@ -192,26 +220,201 @@ export class DonationsService {
       });
     }
     if (!merchant) return false;
+    const merchantId = merchant._id.toString();
 
-    const amountKobo = Math.round((params.amountNaira ?? 0) * 100);
-    if (amountKobo <= 0) {
+    const claimedKobo = Math.round((params.amountNaira ?? 0) * 100);
+    const reference =
+      params.reference ?? params.sessionId ?? params.transactionId ?? null;
+
+    if (this.isSafeHavenMocked()) {
+      if (claimedKobo <= 0) {
+        this.logger.warn(
+          `Merchant credit webhook with no amount for ${merchantId}`,
+        );
+        return true;
+      }
+      await this.record({
+        merchantId,
+        purposeId: params.narration?.match(NARRATION_PURPOSE_TAG)?.[1] ?? null,
+        amountKobo: claimedKobo,
+        source: DonationSource.TRANSFER,
+        donorName: params.payerName ?? null,
+        providerReference: reference,
+        narration: params.narration ?? null,
+      });
+      return true;
+    }
+
+    if (!reference) {
       this.logger.warn(
-        `Merchant credit webhook with no amount for ${merchant._id.toString()}`,
+        `Merchant credit webhook for ${merchantId} with no reference; ignored`,
       );
       return true;
     }
 
-    const tagged = params.narration?.match(NARRATION_PURPOSE_TAG)?.[1];
-    await this.record({
-      merchantId: merchant._id.toString(),
-      purposeId: tagged ?? null,
-      amountKobo,
-      source: DonationSource.TRANSFER,
-      donorName: params.payerName ?? null,
-      providerReference: params.reference ?? null,
-      narration: params.narration ?? null,
-    });
+    let pending: MerchantPendingCreditDocument | null;
+    try {
+      pending = await this.pendingCreditModel.findOneAndUpdate(
+        { merchant_id: merchantId, reference },
+        {
+          $setOnInsert: {
+            merchant_id: merchantId,
+            reference,
+            session_id: params.sessionId ?? null,
+            transaction_id: params.transactionId ?? null,
+            claimed_amount_kobo: Math.max(0, claimedKobo),
+            payer_name: params.payerName ?? null,
+            narration: params.narration ?? null,
+            status: PendingCreditStatus.PENDING,
+            attempts: 0,
+            next_check_at: new Date(),
+          },
+        },
+        { upsert: true, new: true },
+      );
+    } catch (err) {
+      // Two deliveries racing: the unique index lets one insert win.
+      if ((err as { code?: number })?.code !== 11000) throw err;
+      pending = await this.pendingCreditModel.findOne({
+        merchant_id: merchantId,
+        reference,
+      });
+    }
+    if (pending?.status === PendingCreditStatus.PENDING) {
+      await this.confirmPendingCredit(pending);
+    }
     return true;
+  }
+
+  /**
+   * Looks for one pending credit on the sub-account's SafeHaven statement.
+   * Found: books it for the statement's amount, then marks it confirmed
+   * (booking is idempotent on the reference, so a crash between the two
+   * steps can't credit twice). Not found or unreadable: tries again later,
+   * and after 24 hours gives up without crediting anything.
+   */
+  async confirmPendingCredit(
+    pending: MerchantPendingCreditDocument,
+  ): Promise<PendingCreditStatus> {
+    const merchant = await this.merchantModel
+      .findById(pending.merchant_id)
+      .select('safehaven_id')
+      .lean();
+    let problem: string;
+    try {
+      if (!merchant?.safehaven_id)
+        throw new Error('organisation has no SafeHaven account');
+      const match = await this.findOnStatement(merchant.safehaven_id, pending);
+      if (match) {
+        const amountKobo = Math.round((match.amount ?? 0) * 100);
+        if (amountKobo > 0) {
+          if (amountKobo !== pending.claimed_amount_kobo) {
+            this.logger.warn(
+              `Credit ${pending.reference} for merchant ${pending.merchant_id}: webhook claimed ${pending.claimed_amount_kobo} kobo, SafeHaven shows ${amountKobo}; booking SafeHaven's amount`,
+            );
+          }
+          const narration = match.narration ?? pending.narration;
+          await this.record({
+            merchantId: pending.merchant_id,
+            purposeId:
+              (narration ?? '').match(NARRATION_PURPOSE_TAG)?.[1] ??
+              pending.narration?.match(NARRATION_PURPOSE_TAG)?.[1] ??
+              null,
+            amountKobo,
+            source: DonationSource.TRANSFER,
+            donorName: pending.payer_name,
+            providerReference: pending.reference,
+            narration: pending.narration,
+          });
+          await this.pendingCreditModel.updateOne(
+            { _id: pending._id },
+            {
+              $set: {
+                status: PendingCreditStatus.CONFIRMED,
+                confirmed_amount_kobo: amountKobo,
+                confirmed_at: new Date(),
+                last_error: null,
+              },
+            },
+          );
+          return PendingCreditStatus.CONFIRMED;
+        }
+        problem = 'statement shows a zero amount';
+      } else {
+        problem = 'not on the SafeHaven statement yet';
+      }
+    } catch (err) {
+      problem = `statement unavailable: ${err instanceof Error ? err.message : String(err)}`;
+    }
+
+    const attempts = pending.attempts + 1;
+    const expired =
+      Date.now() - pending.created_at.getTime() > CREDIT_CONFIRM_DEADLINE_MS;
+    await this.pendingCreditModel.updateOne(
+      { _id: pending._id, status: PendingCreditStatus.PENDING },
+      {
+        $set: {
+          attempts,
+          last_error: problem,
+          next_check_at: nextCreditCheck(attempts),
+          ...(expired && { status: PendingCreditStatus.UNCONFIRMED }),
+        },
+      },
+    );
+    if (expired) {
+      this.logger.error(
+        `Credit ${pending.reference} for merchant ${pending.merchant_id} never appeared on SafeHaven's statement (${problem}); nothing was credited. Check it with SafeHaven.`,
+      );
+      return PendingCreditStatus.UNCONFIRMED;
+    }
+    return PendingCreditStatus.PENDING;
+  }
+
+  /** Every pending credit that is due another look (the recovery job, each minute). */
+  async retryPendingCredits(now = new Date()): Promise<number> {
+    const due = await this.pendingCreditModel
+      .find({
+        status: PendingCreditStatus.PENDING,
+        next_check_at: { $lte: now },
+      })
+      .sort({ next_check_at: 1 })
+      .limit(50);
+    for (const pending of due) {
+      await this.confirmPendingCredit(pending);
+    }
+    return due.length;
+  }
+
+  private async findOnStatement(
+    safehavenAccountId: string,
+    pending: Pick<
+      MerchantPendingCredit,
+      'reference' | 'session_id' | 'transaction_id' | 'created_at'
+    >,
+  ) {
+    const window = statementWindow(pending.created_at);
+    for (let page = 0; page < STATEMENT_MAX_PAGES; page++) {
+      const rows = await this.safeHavenService
+        .accounts()
+        .getStatement(safehavenAccountId, {
+          page,
+          limit: STATEMENT_PAGE_SIZE,
+          type: 'Credit',
+          ...window,
+        });
+      const match = matchStatementCredit(rows, {
+        reference: pending.reference,
+        sessionId: pending.session_id,
+        transactionId: pending.transaction_id,
+      });
+      if (match) return match;
+      if (rows.length < STATEMENT_PAGE_SIZE) return null;
+    }
+    return null;
+  }
+
+  private isSafeHavenMocked(): boolean {
+    return this.configService.get<string>('SAFEHAVEN_MOCK_ENABLED') === 'true';
   }
 
   // ─── Reads (merchant app) ─────────────────────────────────────────────────

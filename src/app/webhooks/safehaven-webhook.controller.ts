@@ -54,16 +54,15 @@ export class SafeHavenWebhookController {
     const expectedSecret = this.configService.get<string>(
       'SAFEHAVEN_WEBHOOK_SECRET',
     );
-    if (
-      !expectedSecret &&
-      this.configService.get<string>('NODE_ENV') === 'production'
-    ) {
-      // Never accept unauthenticated credit/debit events in production: an
-      // unsigned webhook could mint balances.
-      this.logger.error(
-        'SAFEHAVEN_WEBHOOK_SECRET is not set — refusing webhook in production',
+    // SafeHaven documents no webhook signature, so a missing secret is not
+    // refused here (that would drop every real webhook). Organisation
+    // credits and transfers are instead confirmed with SafeHaven's API
+    // before anything is booked (merchants module). Consumer wallet credits
+    // below still trust the payload; see the merchants ENDPOINTS note.
+    if (!expectedSecret) {
+      this.logger.debug(
+        'SAFEHAVEN_WEBHOOK_SECRET not set — webhook accepted without a shared secret',
       );
-      throw new UnauthorizedException('Webhook signature not configured');
     }
     if (expectedSecret) {
       const receivedSecret = headers['x-ibs-signature'];

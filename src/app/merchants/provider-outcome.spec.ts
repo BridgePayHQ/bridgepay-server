@@ -4,6 +4,7 @@ import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import {
   UnconfirmedTransferError,
   classifyProviderFailure,
+  statusFromQuery,
 } from './provider-outcome';
 
 /** What the SafeHaven client throws for an HTTP error it does not special-case. */
@@ -110,5 +111,20 @@ describe('UnconfirmedTransferError', () => {
     expect(err.cause).toBe(cause);
     expect(err.message).toBe('socket hang up');
     expect(err).toBeInstanceOf(Error);
+  });
+});
+
+describe('statusFromQuery', () => {
+  it('takes a status word when SafeHaven gives one', () => {
+    expect(statusFromQuery({ status: 'Reversed' })).toBe('Reversed');
+  });
+
+  it('treats NIP 00 as completed and every other code as still open', () => {
+    // The sandbox's answer for a completed transfer, 30 Sep 2026.
+    expect(statusFromQuery({ responseCode: '00' })).toBe('completed');
+    expect(statusFromQuery({ responseCode: '09' })).toBe('pending');
+    expect(statusFromQuery({ responseCode: '25' })).toBe('pending');
+    expect(statusFromQuery({})).toBe('pending');
+    expect(statusFromQuery(null)).toBe('pending');
   });
 });

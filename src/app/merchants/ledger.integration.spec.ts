@@ -74,6 +74,12 @@ import {
   moveMarkers,
 } from './schemas/purpose-move.schema';
 import { MerchantTransferLimitsService } from './services/merchant-transfer-limits.service';
+import {
+  MerchantPendingCredit,
+  MerchantPendingCreditSchema,
+  PendingCreditStatus,
+} from './schemas/merchant-pending-credit.schema';
+import type { StatementEntry } from '@common/http/safehaven/resources/accounts/accounts.resource';
 
 jest.setTimeout(120_000);
 
@@ -99,6 +105,7 @@ describe('Merchant ledger (integration)', () => {
   let merchantModel: Model<MerchantDocument>;
   let purposeModel: Model<PurposeDocument>;
   let donationModel: Model<DonationDocument>;
+  let pendingCreditModel: Model<MerchantPendingCredit>;
   let withdrawalModel: Model<WithdrawalDocument>;
   let notificationModel: Model<MerchantNotificationDocument>;
 
@@ -111,6 +118,29 @@ describe('Merchant ledger (integration)', () => {
     transfer: jest.fn(),
     getStatus: jest.fn(),
     getBanks: jest.fn(),
+  };
+  /**
+   * The organisation's SafeHaven statement. A credit webhook is booked only
+   * once its credit is on here (credit-verification.ts), so the tests put a
+   * credit on the statement before announcing it (creditViaWebhook).
+   */
+  const statement: StatementEntry[] = [];
+  const accounts = {
+    getStatement: jest.fn(() => Promise.resolve([...statement])),
+  };
+  type CreditPayload = Parameters<DonationsService['handleCreditWebhook']>[0];
+  /** A real credit: on the statement, then announced by webhook. */
+  const creditViaWebhook = (payload: CreditPayload) => {
+    if (payload.reference && (payload.amountNaira ?? 0) > 0) {
+      statement.push({
+        _id: `tx-${payload.reference}`,
+        type: 'Credit',
+        amount: payload.amountNaira,
+        paymentReference: payload.reference,
+        narration: `Internal Fund Transfer|${payload.narration ?? ''}|${payload.reference}`,
+      });
+    }
+    return donations.handleCreditWebhook(payload);
   };
   /** Business Level 1 caps, in kobo; tests shrink them to reach the edges. */
   const tierLimits = { single_limit: 50_000_000, daily_limit: 50_000_000 };
@@ -139,6 +169,10 @@ describe('Merchant ledger (integration)', () => {
             schema: MerchantNotificationSchema,
           },
           { name: MerchantUser.name, schema: MerchantUserSchema },
+          {
+            name: MerchantPendingCredit.name,
+            schema: MerchantPendingCreditSchema,
+          },
         ]),
       ],
       providers: [
@@ -173,7 +207,10 @@ describe('Merchant ledger (integration)', () => {
             calculate: () => ({ total_bridgepay: PAYOUT_FEE_KOBO / 100 }),
           },
         },
-        { provide: SafeHavenService, useValue: { transfers: () => transfers } },
+        {
+          provide: SafeHavenService,
+          useValue: { transfers: () => transfers, accounts: () => accounts },
+        },
         { provide: SafeHavenAuditLogService, useValue: { log: jest.fn() } },
       ],
     }).compile();
@@ -190,6 +227,9 @@ describe('Merchant ledger (integration)', () => {
     merchantModel = moduleRef.get(getModelToken(Merchant.name));
     purposeModel = moduleRef.get(getModelToken(Purpose.name));
     donationModel = moduleRef.get(getModelToken(Donation.name));
+    pendingCreditModel = moduleRef.get(
+      getModelToken(MerchantPendingCredit.name),
+    );
     withdrawalModel = moduleRef.get(getModelToken(Withdrawal.name));
     notificationModel = moduleRef.get(getModelToken(MerchantNotification.name));
 
@@ -204,6 +244,7 @@ describe('Merchant ledger (integration)', () => {
         withdrawalModel,
         moveModel,
         notificationModel,
+        pendingCreditModel,
       ].map((model) => (model as Model<unknown>).init()),
     );
   });
@@ -215,6 +256,10 @@ describe('Merchant ledger (integration)', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    statement.length = 0;
+    accounts.getStatement.mockImplementation(() =>
+      Promise.resolve([...statement]),
+    );
     transfers.nameEnquiry.mockResolvedValue({
       sessionId: 'sess-1',
       accountName: 'GRACE CHAPEL LAGOS',
@@ -303,7 +348,7 @@ describe('Merchant ledger (integration)', () => {
 
   describe('webhook credits', () => {
     it('credits the purpose the net of the organisation-paid fee and notifies once', async () => {
-      const handled = await donations.handleCreditWebhook({
+      const handled = await creditViaWebhook({
         creditAccountNumber: ACCOUNT_NUMBER,
         amountNaira: 100,
         reference: 'nip-1',
@@ -330,13 +375,13 @@ describe('Merchant ledger (integration)', () => {
     });
 
     it('routes a BPP-tagged narration to that purpose and ignores an unknown tag', async () => {
-      await donations.handleCreditWebhook({
+      await creditViaWebhook({
         creditAccountNumber: ACCOUNT_NUMBER,
         amountNaira: 200,
         reference: 'nip-2',
         narration: `BPP:${building._id.toString()} roof`,
       });
-      await donations.handleCreditWebhook({
+      await creditViaWebhook({
         creditAccountNumber: ACCOUNT_NUMBER,
         amountNaira: 50,
         reference: 'nip-3',
@@ -353,11 +398,8 @@ describe('Merchant ledger (integration)', () => {
         amountNaira: 100,
         reference: 'nip-dup',
       };
-      await Promise.all([
-        donations.handleCreditWebhook(payload),
-        donations.handleCreditWebhook(payload),
-      ]);
-      await donations.handleCreditWebhook(payload);
+      await Promise.all([creditViaWebhook(payload), creditViaWebhook(payload)]);
+      await creditViaWebhook(payload);
 
       // Two concurrent first deliveries can race past the pre-check; the
       // unique index on provider_reference is the backstop, so at most one
@@ -380,9 +422,77 @@ describe('Merchant ledger (integration)', () => {
       expect(await balanceOf(general._id)).toBe(100_000_000 - 200_000);
     });
 
-    it('ignores credits to accounts that are not an organisation', async () => {
+    it('credits nothing for a webhook SafeHaven does not confirm, and books it once it does', async () => {
+      // A forged (or early) webhook: nothing on the statement.
       expect(
         await donations.handleCreditWebhook({
+          creditAccountNumber: ACCOUNT_NUMBER,
+          amountNaira: 1_000_000,
+          reference: 'forged-1',
+          payerName: 'Mallory',
+        }),
+      ).toBe(true);
+      expect(await donationModel.countDocuments({})).toBe(0);
+      expect(await balanceOf(general._id)).toBe(0);
+      const held = await pendingCreditModel.findOne({ reference: 'forged-1' });
+      expect(held!.status).toBe(PendingCreditStatus.PENDING);
+      expect(held!.last_error).toMatch(/not on the SafeHaven statement/);
+      // Operations can see it, with what was claimed.
+      const forOps = await recovery.ledger(merchant._id.toString());
+      expect(forOps.credits_unconfirmed).toEqual([
+        expect.objectContaining({
+          reference: 'forged-1',
+          claimed_amount_kobo: 100_000_000,
+          status: 'pending',
+        }),
+      ]);
+
+      // Later it really arrives, for ₦100, not the ₦1,000,000 claimed.
+      statement.push({
+        _id: 'tx-forged-1',
+        type: 'Credit',
+        amount: 100,
+        paymentReference: 'forged-1',
+      });
+      await pendingCreditModel.updateOne(
+        { reference: 'forged-1' },
+        { $set: { next_check_at: new Date(0) } },
+      );
+      expect(await donations.retryPendingCredits()).toBe(1);
+
+      expect(await balanceOf(general._id)).toBe(9_850);
+      const confirmed = await pendingCreditModel.findOne({
+        reference: 'forged-1',
+      });
+      expect(confirmed!.status).toBe(PendingCreditStatus.CONFIRMED);
+      expect(confirmed!.confirmed_amount_kobo).toBe(10_000);
+      // Re-delivery after confirmation books nothing more.
+      await donations.handleCreditWebhook({
+        creditAccountNumber: ACCOUNT_NUMBER,
+        amountNaira: 100,
+        reference: 'forged-1',
+      });
+      expect(await donationModel.countDocuments({})).toBe(1);
+    });
+
+    it('never counts a debit on the statement as a credit', async () => {
+      statement.push({
+        _id: 'tx-debit',
+        type: 'Debit',
+        amount: 500,
+        paymentReference: 'looks-like-a-credit',
+      });
+      await donations.handleCreditWebhook({
+        creditAccountNumber: ACCOUNT_NUMBER,
+        amountNaira: 500,
+        reference: 'looks-like-a-credit',
+      });
+      expect(await donationModel.countDocuments({})).toBe(0);
+    });
+
+    it('ignores credits to accounts that are not an organisation', async () => {
+      expect(
+        await creditViaWebhook({
           creditAccountNumber: '0000000000',
           amountNaira: 10,
           reference: 'x',
@@ -509,7 +619,7 @@ describe('Merchant ledger (integration)', () => {
       expect(w.status).toBe(WithdrawalStatus.NEEDS_REVIEW);
     });
 
-    it('settles a held payout from the bank’s late answer, either way', async () => {
+    it('never settles a held payout on a webhook’s word alone', async () => {
       await fund(general._id, 200_000);
       const paid = await quoteFor(general._id, 50_000);
       const notPaid = await quoteFor(general._id, 50_000);
@@ -528,20 +638,51 @@ describe('Merchant ledger (integration)', () => {
         .sort({ created_at: 1 })
         .lean();
 
-      // It had gone through after all: stays debited, completed once.
+      // SafeHaven never gave these a session id, so there is nothing to
+      // ask it with: a webhook (which could be forged) settles neither.
+      // They stay held for operations to settle with SafeHaven.
       await withdrawals.applyTransferWebhook(first.reference, 'Completed');
-      // It had not: the refund happens now, on the bank's word.
       await withdrawals.applyTransferWebhook(second.reference, 'Failed');
 
-      expect(await balanceOf(general._id)).toBe(200_000 - 52_500);
+      expect(transfers.getStatus).not.toHaveBeenCalled();
+      expect(await balanceOf(general._id)).toBe(200_000 - 2 * 52_500);
       const after = await withdrawalModel
         .find({})
         .sort({ created_at: 1 })
         .lean();
       expect(after.map((w) => w.status)).toEqual([
-        WithdrawalStatus.COMPLETED,
-        WithdrawalStatus.FAILED,
+        WithdrawalStatus.NEEDS_REVIEW,
+        WithdrawalStatus.NEEDS_REVIEW,
       ]);
+    });
+
+    it('settles a pending payout from SafeHaven’s status, not the webhook’s', async () => {
+      await fund(general._id, 100_000);
+      transfers.transfer.mockResolvedValue({
+        status: 'Pending',
+        reference: 'SH-P',
+        sessionId: 'sess-pending',
+      });
+      const quote = await quoteFor(general._id, 50_000);
+      const pending = await withdrawals.create(
+        STAFF_ID,
+        { quote_id: quote.quote_id, pin: '1234' },
+        'idem-tqs',
+      );
+
+      // The webhook says completed; SafeHaven says still in progress (09).
+      transfers.getStatus.mockResolvedValueOnce({ responseCode: '09' });
+      await withdrawals.applyTransferWebhook(pending.reference, 'Completed');
+      expect(transfers.getStatus).toHaveBeenCalledWith('sess-pending');
+      let w = await withdrawalModel.findOne({ reference: pending.reference });
+      expect(w!.status).toBe(WithdrawalStatus.PROCESSING);
+
+      // A webhook claiming failure doesn't refund while SafeHaven says 00.
+      transfers.getStatus.mockResolvedValueOnce({ responseCode: '00' });
+      await withdrawals.applyTransferWebhook(pending.reference, 'Failed');
+      w = await withdrawalModel.findOne({ reference: pending.reference });
+      expect(w!.status).toBe(WithdrawalStatus.COMPLETED);
+      expect(await balanceOf(general._id)).toBe(100_000 - 52_500);
     });
 
     it('refunds when the failure came before the transfer was even requested', async () => {
@@ -680,12 +821,14 @@ describe('Merchant ledger (integration)', () => {
       expect(await balanceOf(general._id)).toBe(100_000 - 52_500);
     });
 
-    it('the transfer webhook completes or refunds a pending payout exactly once', async () => {
+    it('a confirmed reversal refunds a pending payout exactly once', async () => {
       await fund(general._id, 100_000);
       transfers.transfer.mockResolvedValue({
         status: 'Pending',
         reference: 'SH-P',
+        sessionId: 'sess-reversed',
       });
+      transfers.getStatus.mockResolvedValue({ status: 'Reversed' });
       const quote = await quoteFor(general._id, 50_000);
       const pending = await withdrawals.create(
         STAFF_ID,
@@ -697,6 +840,8 @@ describe('Merchant ledger (integration)', () => {
 
       await withdrawals.applyTransferWebhook(pending.reference, 'Reversed');
       await withdrawals.applyTransferWebhook(pending.reference, 'Reversed');
+      // Once final, a later answer changes nothing.
+      transfers.getStatus.mockResolvedValue({ responseCode: '00' });
       await withdrawals.applyTransferWebhook(pending.reference, 'Completed');
 
       expect(await balanceOf(general._id)).toBe(100_000);
@@ -719,7 +864,7 @@ describe('Merchant ledger (integration)', () => {
       );
     // Through the ledger, not a raw $set, so reconciliation stays meaningful.
     const fundGeneral = () =>
-      donations.handleCreditWebhook({
+      creditViaWebhook({
         creditAccountNumber: ACCOUNT_NUMBER,
         amountNaira: 5000,
         reference: `fund-${Date.now()}-${Math.random()}`,
@@ -977,7 +1122,7 @@ describe('Merchant ledger (integration)', () => {
 
   describe('business wording', () => {
     const credit = (reference: string) =>
-      donations.handleCreditWebhook({
+      creditViaWebhook({
         creditAccountNumber: ACCOUNT_NUMBER,
         amountNaira: 5000,
         reference,

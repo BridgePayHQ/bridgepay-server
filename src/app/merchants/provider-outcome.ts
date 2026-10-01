@@ -74,3 +74,26 @@ export class UnconfirmedTransferError extends Error {
     this.name = 'UnconfirmedTransferError';
   }
 }
+
+/** SafeHaven's transaction status query, as it answers (TQS). */
+export interface StatusQueryAnswer {
+  /** Some answers carry a status word ("Completed", "Failed", …). */
+  status?: string;
+  /** NIP response code: "00" approved; "09" still in progress; others vary. */
+  responseCode?: string;
+}
+
+/**
+ * The status to act on from a status-query answer. A status word wins;
+ * otherwise only NIP "00" (approved) settles anything, as completed. Every
+ * other code keeps the payout open: an uncertain answer never refunds,
+ * because a transfer that did go through would then be paid twice. Open
+ * payouts go to review after 24 hours.
+ */
+export function statusFromQuery(
+  answer: StatusQueryAnswer | null | undefined,
+): string {
+  if (answer?.status) return answer.status;
+  if (answer?.responseCode === '00') return 'completed';
+  return 'pending';
+}

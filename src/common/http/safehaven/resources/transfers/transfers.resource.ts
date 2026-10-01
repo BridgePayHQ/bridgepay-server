@@ -51,6 +51,9 @@ export interface TransferResponse {
   status: 'Pending' | 'Completed' | 'Failed';
   /** Present on transfer responses; the key for `getStatus` (TQS). */
   sessionId?: string;
+  /** NIP response code; what the status query (TQS) answers with ("00" = approved). */
+  responseCode?: string;
+  responseMessage?: string;
 }
 
 export class TransfersResource extends SafeHavenResourceAbstract {

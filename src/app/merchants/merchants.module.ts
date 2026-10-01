@@ -30,6 +30,10 @@ import {
   WithdrawalQuoteSchema,
   WithdrawalSchema,
 } from './schemas/withdrawal.schema';
+import {
+  MerchantPendingCredit,
+  MerchantPendingCreditSchema,
+} from './schemas/merchant-pending-credit.schema';
 import { MerchantRegistrationService } from './services/merchant-registration.service';
 import { MerchantAuthService } from './services/merchant-auth.service';
 import { MerchantStaffService } from './services/merchant-staff.service';
@@ -70,6 +74,7 @@ import { OrganisationTypesController } from './controllers/organisation-types.co
       { name: Donation.name, schema: DonationSchema },
       { name: MerchantNotification.name, schema: MerchantNotificationSchema },
       { name: Withdrawal.name, schema: WithdrawalSchema },
+      { name: MerchantPendingCredit.name, schema: MerchantPendingCreditSchema },
       { name: WithdrawalQuote.name, schema: WithdrawalQuoteSchema },
       { name: PurposeMove.name, schema: PurposeMoveSchema },
       // Shared with consumer registration so its session guard works here.

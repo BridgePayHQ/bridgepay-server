@@ -41,7 +41,7 @@ import { MerchantNotificationsService } from './merchant-notifications.service';
 import { MerchantTransferLimitsService } from './merchant-transfer-limits.service';
 import { MerchantNotificationType } from '../schemas/merchant-notification.schema';
 import { assertRole, CAN_MOVE_MONEY } from '../merchant-roles';
-import { classifyProviderFailure } from '../provider-outcome';
+import { classifyProviderFailure, statusFromQuery } from '../provider-outcome';
 import type { TransferFeeBreakdown } from '../transfer-pricing';
 
 export const QUOTE_TTL_MS = 10 * 60 * 1_000;
@@ -349,6 +349,16 @@ export class WithdrawalsService {
    * Called by the SafeHaven webhook for outward transfers carrying one of
    * our BPW- references. Completes, or fails and refunds, once.
    */
+  /**
+   * A SafeHaven webhook about one of our transfers. SafeHaven doesn't sign
+   * webhooks, so its status is not taken on trust: the webhook is only a
+   * nudge to ask SafeHaven (the transaction status query) and act on that
+   * answer. Only the session id SafeHaven gave us when the transfer was sent
+   * is used: the query's answer doesn't name the transfer, so a session id
+   * from the webhook could belong to someone else's. Without one, the
+   * payout stays held for review.
+   * With SafeHaven mocked (development) the webhook's status is used.
+   */
   async applyTransferWebhook(reference: string, status: string): Promise<void> {
     const withdrawal = await this.withdrawalModel.findOne({ reference });
     if (!withdrawal) {
@@ -357,7 +367,31 @@ export class WithdrawalsService {
     }
     // A definitive answer also settles one that timed out into review.
     if (!this.isOpen(withdrawal)) return; // already final
-    await this.applyProviderStatus(withdrawal, status, 'webhook');
+    if (this.isSafeHavenMocked()) {
+      await this.applyProviderStatus(withdrawal, status, 'webhook');
+      return;
+    }
+    if (!withdrawal.provider_session_id) {
+      this.logger.warn(
+        `Transfer webhook for ${reference} before SafeHaven gave a session id; left to the status job`,
+      );
+      return;
+    }
+    try {
+      const confirmed = await this.safeHavenService
+        .transfers()
+        .getStatus(withdrawal.provider_session_id);
+      await this.applyProviderStatus(
+        withdrawal,
+        statusFromQuery(confirmed),
+        'status query',
+      );
+    } catch (err) {
+      // The status job asks again; nothing changes on an unconfirmed claim.
+      this.logger.warn(
+        `Couldn't confirm transfer ${reference} with SafeHaven after its webhook: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   /** Completes or fails-and-refunds from a SafeHaven status, once. */

@@ -18,7 +18,10 @@ import {
 import { TransactionStatus } from '@common/schemas/status.schema';
 import { NotificationService } from '../notifications/notification.service';
 import { NotificationActivityType } from '../notifications/schemas/notification.schema';
-import { SafeHavenAuditLogService, SafeHavenOperationType } from '../audit/safehaven-audit-log.service';
+import {
+  SafeHavenAuditLogService,
+  SafeHavenOperationType,
+} from '../audit/safehaven-audit-log.service';
 import type { WalletCreditedEvent } from '../payment-requests/services/payment-requests.service';
 import { DonationsService } from '../merchants/services/donations.service';
 import { WithdrawalsService } from '../merchants/services/withdrawals.service';
@@ -178,7 +181,8 @@ export class SafeHavenWebhookService {
     const payloadData = data;
 
     // ── Idempotency / Replay Prevention ──────────────────────────────────────
-    const eventId = payloadData.paymentReference ?? payloadData.sessionId ?? payloadData._id;
+    const eventId =
+      payloadData.paymentReference ?? payloadData.sessionId ?? payloadData._id;
     const direction = isCreditEvent ? 'credit' : 'debit';
     const dedupKey = `webhook:sh:${direction}:${eventId}`;
 
@@ -205,9 +209,17 @@ export class SafeHavenWebhookService {
 
       // Deduplicate only after we are sure it's a "Completed" event.
       if (eventId) {
-        const acquired = await this.cacheService.set(dedupKey, '1', 'EX', 86_400, 'NX');
+        const acquired = await this.cacheService.set(
+          dedupKey,
+          '1',
+          'EX',
+          86_400,
+          'NX',
+        );
         if (acquired === null) {
-          this.logger.warn(`Webhook replay detected and skipped: key=${dedupKey}`);
+          this.logger.warn(
+            `Webhook replay detected and skipped: key=${dedupKey}`,
+          );
           return;
         }
       }
@@ -217,7 +229,12 @@ export class SafeHavenWebhookService {
       // Debits: SafeHaven sends status "Created" on initiation and "Completed"
       // on settlement. We deduplicate these differently or handle the state transition.
       // For debits, we can allow both but handle them idempotently in the handler.
-      const debitFailureStatuses = new Set(['failed', 'canceled', 'cancelled', 'reversed']);
+      const debitFailureStatuses = new Set([
+        'failed',
+        'canceled',
+        'cancelled',
+        'reversed',
+      ]);
       const statusLower = payloadData.status?.toLowerCase();
 
       if (payloadData.paymentReference?.startsWith('BPW-')) {
@@ -238,9 +255,17 @@ export class SafeHavenWebhookService {
         // For debits, we include the status in the key so we can process both "Created" and "Completed" if needed,
         // although handleDebitEvent is already idempotent.
         const debitDedupKey = `${dedupKey}:${statusLower}`;
-        const acquired = await this.cacheService.set(debitDedupKey, '1', 'EX', 86_400, 'NX');
+        const acquired = await this.cacheService.set(
+          debitDedupKey,
+          '1',
+          'EX',
+          86_400,
+          'NX',
+        );
         if (acquired === null) {
-          this.logger.debug(`Debit webhook status replay skipped: key=${debitDedupKey}`);
+          this.logger.debug(
+            `Debit webhook status replay skipped: key=${debitDedupKey}`,
+          );
           return;
         }
       }
@@ -290,14 +315,20 @@ export class SafeHavenWebhookService {
     }
 
     if (!account) {
-      const isMerchantCredit = await this.merchantDonations.handleCreditWebhook({
-        safehavenAccountId: eventType === 'account.credit' ? data.account : undefined,
-        creditAccountNumber: data.creditAccountNumber,
-        amountNaira: data.amount,
-        reference: data.paymentReference ?? data.sessionId ?? data._id,
-        payerName: data.debitAccountName,
-        narration: data.narration,
-      });
+      const isMerchantCredit = await this.merchantDonations.handleCreditWebhook(
+        {
+          safehavenAccountId:
+            eventType === 'account.credit' ? data.account : undefined,
+          creditAccountNumber: data.creditAccountNumber,
+          amountNaira: data.amount,
+          reference: data.paymentReference ?? data.sessionId ?? data._id,
+          // So the credit can be found on the SafeHaven statement before booking.
+          sessionId: data.sessionId,
+          transactionId: data._id,
+          payerName: data.debitAccountName,
+          narration: data.narration,
+        },
+      );
       if (isMerchantCredit) return;
 
       this.logger.warn(
@@ -370,7 +401,8 @@ export class SafeHavenWebhookService {
           credit_account_number: data.creditAccountNumber ?? null,
           sender_name: senderName,
           sender_account_number: senderAccountNumber,
-          recipient_name: account.name || data.creditAccountName || 'BridgePay User',
+          recipient_name:
+            account.name || data.creditAccountName || 'BridgePay User',
           recipient_account_number: account.account_number,
           recipient_bank_name: 'BridgePay',
           session_id: data.sessionId ?? null,
@@ -423,11 +455,15 @@ export class SafeHavenWebhookService {
     });
 
     const fmtNgn = (n: number) =>
-      n.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      n.toLocaleString('en-NG', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      });
     const netLabel = fmtNgn(netAmountNaira);
-    const feeNote = (data.fees ?? 0) > 0
-      ? ` (₦${fmtNgn(data.amount!)} received minus ₦${fmtNgn(data.fees!)} transfer fee)`
-      : '';
+    const feeNote =
+      (data.fees ?? 0) > 0
+        ? ` (₦${fmtNgn(data.amount!)} received minus ₦${fmtNgn(data.fees!)} transfer fee)`
+        : '';
 
     await this.notificationService.enqueueNotification({
       receiver_id: String(account.user_id),
@@ -442,7 +478,10 @@ export class SafeHavenWebhookService {
     });
 
     // Immediate balance update for UI refresh
-    this.notificationService.emitBalanceUpdate(String(account.user_id), updatedWallet.balance);
+    this.notificationService.emitBalanceUpdate(
+      String(account.user_id),
+      updatedWallet.balance,
+    );
 
     // Notify PaymentRequestsService so it can auto-fund any FUNDING_INITIATED request
     this.eventEmitter.emit('wallet.credited', {
@@ -503,13 +542,25 @@ export class SafeHavenWebhookService {
           );
 
           const meta = existingTx.meta as Record<string, unknown> | undefined;
-          const recipientName = typeof meta?.recipient_name === 'string' ? meta.recipient_name : 'beneficiary';
-          const amountNaira = typeof meta?.amount_naira === 'number' ? meta.amount_naira : (existingTx.amount / 100);
+          const recipientName =
+            typeof meta?.recipient_name === 'string'
+              ? meta.recipient_name
+              : 'beneficiary';
+          const amountNaira =
+            typeof meta?.amount_naira === 'number'
+              ? meta.amount_naira
+              : existingTx.amount / 100;
 
           // Get updated wallet for balance emission and metadata
-          const wallet = await this.walletModel.findOne({ user_id: account.user_id, currency_code: 'NGN' });
+          const wallet = await this.walletModel.findOne({
+            user_id: account.user_id,
+            currency_code: 'NGN',
+          });
           if (wallet) {
-            this.notificationService.emitBalanceUpdate(String(account.user_id), wallet.balance);
+            this.notificationService.emitBalanceUpdate(
+              String(account.user_id),
+              wallet.balance,
+            );
           }
 
           await this.notificationService.enqueueNotification({
@@ -604,7 +655,8 @@ export class SafeHavenWebhookService {
     }
 
     // Debit the wallet with a balance guard to prevent going negative.
-    const grossAmountNaira = data.amount! + (data.fees ?? 0) + (data.vat ?? 0) + (data.stampDuty ?? 0);
+    const grossAmountNaira =
+      data.amount! + (data.fees ?? 0) + (data.vat ?? 0) + (data.stampDuty ?? 0);
     const grossAmountInKobo = Math.round(grossAmountNaira * 100);
 
     const updatedWallet = await this.walletModel.findOneAndUpdate(
@@ -643,7 +695,10 @@ export class SafeHavenWebhookService {
     });
 
     // Immediate balance update for UI refresh
-    this.notificationService.emitBalanceUpdate(String(account.user_id), updatedWallet.balance);
+    this.notificationService.emitBalanceUpdate(
+      String(account.user_id),
+      updatedWallet.balance,
+    );
 
     this.logger.log(
       `SafeHaven external debit webhook: ₦${data.amount} debited from user ${account.user_id} (account ${account.account_number}) — new balance ${updatedWallet.balance} kobo`,

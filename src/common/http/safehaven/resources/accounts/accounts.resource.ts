@@ -1,5 +1,25 @@
 import { SafeHavenResourceAbstract } from '../resource.abstract';
 
+/** GET /accounts/:id/statement query. */
+export interface StatementQuery {
+  page: number;
+  limit: number;
+  fromDate?: string;
+  toDate?: string;
+  type?: 'Credit' | 'Debit';
+}
+
+/** One line of an account statement, as SafeHaven returns it. */
+export interface StatementEntry {
+  _id: string;
+  type?: string;
+  amount?: number;
+  paymentReference?: string;
+  sessionId?: string;
+  narration?: string;
+  transactionDate?: string;
+}
+
 // ─── Request shapes ───────────────────────────────────────────────────────────
 
 export interface CreateSubAccountInput {
@@ -135,6 +155,28 @@ export class AccountsResource extends SafeHavenResourceAbstract {
         { data?: AccountRecord } | AccountRecord
       >(`/accounts/${accountId}`);
       return this.processResponse<AccountRecord>(response);
+    } catch (error) {
+      return this.handleError(error);
+    }
+  }
+
+  /**
+   * One page of an account's statement (newest first), optionally only
+   * credits or debits and between two dates (YYYY-MM-DD). Used to confirm
+   * a webhook's transaction with SafeHaven before acting on it.
+   */
+  async getStatement(
+    accountId: string,
+    query: StatementQuery,
+  ): Promise<StatementEntry[]> {
+    try {
+      const response = await this.client.get<
+        { data?: StatementEntry[] } | StatementEntry[]
+      >(`/accounts/${accountId}/statement`, { params: query });
+      const data = this.processResponse<
+        StatementEntry[] | { docs?: StatementEntry[] }
+      >(response);
+      return Array.isArray(data) ? data : (data?.docs ?? []);
     } catch (error) {
       return this.handleError(error);
     }
