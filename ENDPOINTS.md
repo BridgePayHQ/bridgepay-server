@@ -1118,7 +1118,7 @@ Emails a single-use reset link (`MERCHANT_APP_RESET_URL?token=…`, valid 30 min
 
 ### Merchant Auth: Reset Password
 
-Consumes the link token, sets the password and signs every device out.
+Consumes the link token, sets the password and signs every device out. The same link (with `&invite=1`) is what an invited staff member receives: their first password here accepts the invitation (`status` becomes `active`) and the organisation gets a "New team member" notification.
 
 - **URL**: `/merchant/auth/reset-password`
 - **Method**: `POST`
@@ -1175,7 +1175,7 @@ Consumes the link token, sets the password and signs every device out.
   {
     "data": {
       "organisation": { "name": "...", "logo_url": null, "registration_number": "RC123456", "type": "non_profit" },
-      "me": { "id": "...", "name": "Adewole Azeez", "email": "...", "role": "owner", "is_me": true },
+      "me": { "id": "...", "name": "Adewole Azeez", "email": "...", "role": "owner", "status": "active", "is_me": true },
       "settlement_account": { "bank_name": "", "account_name": "", "account_last4": "", "verified": false },
       "staff": [ { ... } ],
       "has_passcode": false,
@@ -1184,6 +1184,16 @@ Consumes the link token, sets the password and signs every device out.
     }
   }
   ```
+
+### Merchant: Staff
+
+The owner manages the team; everyone else gets `403` / `1004`. The team is listed on `GET /merchant/settings` as `staff`, each `{ "id", "name", "email", "role", "status": "active" | "invited", "is_me" }`. Assignable roles are `admin`, `treasurer` and `approver`; nobody can change or remove themselves or an owner (`403`).
+
+- **Invite** — `POST /merchant/staff` (10 a minute), body `{ "first_name", "last_name", "email", "role" }`. Creates the staff member as `invited` and emails a link to set their password (valid 7 days; logged instead of emailed in development). `409` / `3002` if the email belongs to another organisation or is already on the team (or already invited). Someone removed earlier comes back as a fresh invitation. Returns the staff member.
+- **Resend invitation** — `POST /merchant/staff/:id/resend-invite` (5 a minute). A new 7-day link; the old one stops working. `409` / `3003` once they have joined.
+- **Change role** — `PATCH /merchant/staff/:id`, body `{ "role" }`. The member gets an "Your role changed" notification. Returns the staff member.
+- **Remove** — `DELETE /merchant/staff/:id`. Deactivates the account, clears their passcode and signs them out of every device. Returns `{ "removed": true }`.
+- Unknown or removed ids, or members of another organisation, are `404`.
 
 ### Merchant: Set / Change Passcode
 

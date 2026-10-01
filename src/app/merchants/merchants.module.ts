@@ -32,6 +32,8 @@ import {
 } from './schemas/withdrawal.schema';
 import { MerchantRegistrationService } from './services/merchant-registration.service';
 import { MerchantAuthService } from './services/merchant-auth.service';
+import { MerchantStaffService } from './services/merchant-staff.service';
+import { MerchantStaffController } from './controllers/merchant-staff.controller';
 import { MerchantsService } from './services/merchants.service';
 import { MerchantActivityService } from './services/merchant-activity.service';
 import { PurposesService } from './services/purposes.service';
@@ -82,6 +84,7 @@ import { OrganisationTypesController } from './controllers/organisation-types.co
     MerchantRegistrationController,
     MerchantAuthController,
     MerchantsController,
+    MerchantStaffController,
     PurposesController,
     DonationsController,
     WithdrawalsController,
@@ -93,6 +96,7 @@ import { OrganisationTypesController } from './controllers/organisation-types.co
   providers: [
     MerchantRegistrationService,
     MerchantAuthService,
+    MerchantStaffService,
     MerchantsService,
     MerchantActivityService,
     PurposesService,

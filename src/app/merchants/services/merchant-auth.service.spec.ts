@@ -348,6 +348,48 @@ describe('MerchantAuthService', () => {
       expect(merchantUserModel.updateOne).not.toHaveBeenCalled();
     });
 
+    it('accepts an invitation: the first password marks them joined and tells the team', async () => {
+      merchantUserModel.findOne.mockReturnValueOnce(
+        selectable(
+          staffDoc({
+            password_reset_expires_at: new Date(Date.now() + 60_000),
+            invited_at: new Date(Date.now() - 60_000),
+            invite_accepted_at: null,
+          }),
+        ),
+      );
+
+      await service.resetPassword('tok', 'NewSecret1');
+
+      const [, update] = merchantUserModel.updateOne.mock.calls[0] as [
+        unknown,
+        { $set: { invite_accepted_at?: Date } },
+      ];
+      expect(update.$set.invite_accepted_at).toBeInstanceOf(Date);
+      expect(notifications.notify).toHaveBeenCalledWith(
+        expect.objectContaining({ title: 'New team member' }),
+      );
+    });
+
+    it('an ordinary reset does not touch the invitation or tell the team', async () => {
+      merchantUserModel.findOne.mockReturnValueOnce(
+        selectable(
+          staffDoc({
+            password_reset_expires_at: new Date(Date.now() + 60_000),
+          }),
+        ),
+      );
+
+      await service.resetPassword('tok', 'NewSecret1');
+
+      const [, update] = merchantUserModel.updateOne.mock.calls[0] as [
+        unknown,
+        { $set: Record<string, unknown> },
+      ];
+      expect(update.$set).not.toHaveProperty('invite_accepted_at');
+      expect(notifications.notify).not.toHaveBeenCalled();
+    });
+
     it('sets the new password, burns the token and signs every device out', async () => {
       merchantUserModel.findOne.mockReturnValueOnce(
         selectable(

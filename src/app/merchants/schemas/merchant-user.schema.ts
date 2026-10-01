@@ -108,6 +108,23 @@ export class MerchantUser {
   @Prop({ default: 0, select: false })
   transaction_pin_attempts: number;
 
+  // ─── Invitation (staff added by the owner) ──────────────────────────────────
+
+  /** When the owner invited them; null for the director who registered. */
+  @Prop({ type: Date, required: false, nullable: true, default: null })
+  invited_at: Date | null;
+
+  /** The staff member who sent the invitation. */
+  @Prop({ type: String, required: false, nullable: true, default: null })
+  invited_by: string | null;
+
+  /**
+   * When they set their password from the invitation link. Until then they
+   * show as "Invited" and cannot sign in.
+   */
+  @Prop({ type: Date, required: false, nullable: true, default: null })
+  invite_accepted_at: Date | null;
+
   // ─── Password reset (emailed link) ──────────────────────────────────────────
 
   /** SHA-256 of the single-use token in the reset link. */

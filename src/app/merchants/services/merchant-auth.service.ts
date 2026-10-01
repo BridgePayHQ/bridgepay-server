@@ -282,6 +282,9 @@ export class MerchantAuthService {
     const staff = await this.merchantUserModel
       .findOne({ password_reset_token_hash: this.hashToken(token) })
       .select('+password_reset_token_hash +password_reset_expires_at');
+    const acceptingInvite = Boolean(
+      staff?.invited_at && !staff.invite_accepted_at,
+    );
 
     if (
       !staff ||
@@ -298,7 +301,10 @@ export class MerchantAuthService {
     await this.merchantUserModel.updateOne(
       { _id: staff._id },
       {
-        $set: { password: hashedPassword },
+        $set: {
+          password: hashedPassword,
+          ...(acceptingInvite && { invite_accepted_at: new Date() }),
+        },
         $unset: { password_reset_token_hash: 1, password_reset_expires_at: 1 },
       },
     );
@@ -310,6 +316,18 @@ export class MerchantAuthService {
       this.sessionService.revokeAllSessionsForUser(staffId),
     ]);
 
+    if (acceptingInvite) {
+      this.notifications.notify({
+        merchantId: staff.merchant_id,
+        type: MerchantNotificationType.ACCOUNT,
+        title: 'New team member',
+        message: `${staff.firstname} ${staff.lastname} accepted their invitation and can now sign in.`,
+      });
+      this.logger.log(
+        `Merchant staff ${staff.email} accepted their invitation`,
+      );
+      return;
+    }
     this.logger.log(`Password reset for merchant staff ${staff.email}`);
   }
 

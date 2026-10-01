@@ -12,6 +12,7 @@ import { ValidationException } from '@common/exceptions/validation.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { MerchantActivityService } from './merchant-activity.service';
 import { MerchantNotificationsService } from './merchant-notifications.service';
+import { staffStatus } from '../staff-status';
 import { migrateLegacyOrganisationTypes } from '../organisation-type.migration';
 import {
   Merchant,
@@ -250,7 +251,15 @@ export class MerchantsService implements OnModuleInit {
   // ─── View mappers ─────────────────────────────────────────────────────────
 
   private toStaffMember(
-    s: Pick<MerchantUser, 'email' | 'firstname' | 'lastname' | 'role'> & {
+    s: Pick<
+      MerchantUser,
+      | 'email'
+      | 'firstname'
+      | 'lastname'
+      | 'role'
+      | 'invited_at'
+      | 'invite_accepted_at'
+    > & {
       _id: unknown;
     },
     meId: string,
@@ -261,6 +270,8 @@ export class MerchantsService implements OnModuleInit {
       name: `${s.firstname} ${s.lastname}`.trim(),
       email: s.email,
       role: s.role,
+      // "invited" until they set a password from their invitation link.
+      status: staffStatus(s),
       is_me: id === meId,
     };
   }
