@@ -1171,6 +1171,28 @@ describe('Merchant ledger (integration)', () => {
       expect(await balanceOf(building._id)).toBe(200_000);
     });
 
+    it('applies a move once when its request, retries and the recovery job all race', async () => {
+      const outcomes = await Promise.allSettled([
+        move(200_000, 'move-race'),
+        move(200_000, 'move-race'),
+        move(200_000, 'move-race'),
+        moves.resumeInterrupted(new Date(Date.now() + 5 * 60_000)),
+      ]);
+      // Every request either got the move or was told it's in progress.
+      for (const o of outcomes) {
+        if (o.status === 'rejected') {
+          expect(String(o.reason)).toMatch(/still being processed/);
+        }
+      }
+      await moves.resumeInterrupted(new Date(Date.now() + 5 * 60_000));
+
+      expect(await moveModel.countDocuments({})).toBe(1);
+      expect(await balanceOf(general._id)).toBe(FUNDED - 200_000);
+      expect(await balanceOf(building._id)).toBe(200_000);
+      expect(await markersOn(general._id)).toEqual([]);
+      expect(await reconciled()).toBe(true);
+    });
+
     it('never overdraws when two moves race for the same balance', async () => {
       const results = await Promise.allSettled([
         move(300_000, 'race-1'),

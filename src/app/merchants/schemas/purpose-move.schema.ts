@@ -71,6 +71,13 @@ export class PurposeMove {
   })
   status: PurposeMoveStatus;
 
+  /**
+   * Held by whoever is applying the move's legs, so a retry or the recovery
+   * job can't apply them a second time alongside it. Expires on its own.
+   */
+  @Prop({ type: Date, required: false, nullable: true, default: null })
+  lease_until: Date | null;
+
   /** BPM-<ulid>. */
   @Prop({ required: true, unique: true, index: true })
   reference: string;

@@ -31,6 +31,9 @@ import { MovePurposeMoneyDto } from '../dtos/purposes.dto';
 import { assertRole, CAN_MOVE_MONEY } from '../merchant-roles';
 import { MerchantsService } from './merchants.service';
 
+/** How long one actor may hold a move while applying its legs. */
+const MOVE_LEASE_MS = 60 * 1_000;
+
 /** A move still open after this long was interrupted; the job finishes it. */
 export const MOVE_RESUME_AFTER_MS = 60_000;
 
@@ -202,6 +205,24 @@ export class PurposeMovesService {
     }
 
     if (move.status === PurposeMoveStatus.PENDING) {
+      // Only one actor applies the legs: the request, its retry and the
+      // recovery job race for the lease, and the others wait for its result.
+      const now = new Date();
+      const leased = await this.moveModel.findOneAndUpdate(
+        {
+          _id: move._id,
+          status: PurposeMoveStatus.PENDING,
+          $or: [
+            { lease_until: null },
+            { lease_until: { $exists: false } },
+            { lease_until: { $lt: now } },
+          ],
+        },
+        { $set: { lease_until: new Date(now.getTime() + MOVE_LEASE_MS) } },
+        { new: true },
+      );
+      if (!leased) return this.awaitOtherActor(move);
+
       // 1. Hold the destination so it cannot be deleted while money is on
       //    its way (deleting needs an empty `pending_moves`).
       const held = await this.purposeModel.updateOne(
@@ -277,6 +298,33 @@ export class PurposeMovesService {
     );
     move.status = PurposeMoveStatus.COMPLETED;
     move.completed_at = completedAt;
+  }
+
+  /**
+   * Another actor holds the lease and is applying the legs: wait for where
+   * it ends up rather than applying them again. Still going after a few
+   * seconds: say so, and the recovery job finishes it.
+   */
+  private async awaitOtherActor(move: PurposeMoveDocument): Promise<void> {
+    for (let i = 0; i < 20; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      const current = await this.moveModel
+        .findById(move._id)
+        .select('status failure_reason completed_at')
+        .lean();
+      if (current && current.status !== PurposeMoveStatus.PENDING) {
+        move.status = current.status;
+        move.failure_reason = current.failure_reason;
+        if (current.status === PurposeMoveStatus.APPLIED)
+          return this.apply(move);
+        return;
+      }
+    }
+    throw new CustomException(
+      'This move is still being processed. Check your pockets in a moment.',
+      HttpStatus.CONFLICT,
+      ErrorCodes.RESOURCE_CONFLICT,
+    );
   }
 
   private async fail(move: PurposeMoveDocument, reason: string): Promise<void> {
