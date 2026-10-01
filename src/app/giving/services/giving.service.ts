@@ -247,8 +247,9 @@ export class GivingService {
     }
     const previousBalance = wallet.balance + dto.amount_kobo;
 
+    let transfer: TransferResponse | null;
     try {
-      const transfer = await this.bookTransfer(
+      transfer = await this.bookTransfer(
         userId,
         senderAccount.account_number,
         merchant,
@@ -256,21 +257,6 @@ export class GivingService {
         description,
         reference,
       );
-      // Persisted before the ledger write so the recovery job can ask the
-      // bank what happened if that write is interrupted.
-      if (transfer) {
-        await this.transactionModel.updateOne(
-          { _id: tx._id },
-          {
-            $set: {
-              'meta.provider_reference': transfer.reference ?? null,
-              'meta.provider_session_id': transfer.sessionId ?? null,
-              'meta.share_email': Boolean(dto.share_email),
-              'meta.message': dto.message ?? null,
-            },
-          },
-        );
-      }
     } catch (err) {
       if (err instanceof UnconfirmedTransferError) {
         // The bank may have moved the money. The donor stays debited and the
@@ -306,6 +292,30 @@ export class GivingService {
         502,
         ErrorCodes.PROVIDER_ERROR,
       );
+    }
+
+    // From here the bank has the money: nothing below may refund the donor.
+    // A failure leaves the gift PROCESSING for the recovery job, which asks
+    // SafeHaven by session id or, failing that, by our reference.
+    if (transfer) {
+      try {
+        await this.transactionModel.updateOne(
+          { _id: tx._id },
+          {
+            $set: {
+              'meta.provider_reference': transfer.reference ?? null,
+              'meta.provider_session_id': transfer.sessionId ?? null,
+              'meta.share_email': Boolean(dto.share_email),
+              'meta.message': dto.message ?? null,
+            },
+          },
+        );
+      } catch (err) {
+        this.logger.error(
+          `Gift ${reference}: sent, but its SafeHaven details weren’t saved`,
+          err,
+        );
+      }
     }
 
     // The organisation's side. provider_reference = our reference, so the

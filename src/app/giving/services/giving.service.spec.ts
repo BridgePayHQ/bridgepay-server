@@ -216,6 +216,23 @@ describe('GivingService: who donors can find and give to', () => {
       expect(donationsService.record).not.toHaveBeenCalled();
     });
 
+    it('never refunds once the bank has accepted, even if saving afterwards fails', async () => {
+      bank.transfer.mockResolvedValue({
+        status: 'Completed',
+        reference: 'SH-REF-1',
+        sessionId: 'sess-transfer-1',
+      });
+      // The database goes away right after the bank took the money.
+      transactionModel.updateOne.mockRejectedValueOnce(new Error('mongo down'));
+      donationsService.record.mockRejectedValueOnce(new Error('mongo down'));
+
+      await expect(give()).rejects.toThrow('mongo down');
+
+      // Held as PROCESSING for the recovery job: no refund, no FAILED.
+      expect(walletService.atomicCredit).not.toHaveBeenCalled();
+      expect(statusWrites()).toEqual([]);
+    });
+
     it('gives the money back when the failure came before any transfer was requested', async () => {
       bank.nameEnquiry.mockRejectedValue(new Error('socket hang up'));
 

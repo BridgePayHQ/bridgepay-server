@@ -14,6 +14,8 @@ import { WalletService } from '../../wallets/services/wallet.service';
 import { NotificationService } from '../../notifications/notification.service';
 import { NotificationActivityType } from '../../notifications/schemas/notification.schema';
 import { DonationsService } from '../../merchants/services/donations.service';
+import { statusQueryKey } from '../../merchants/status-query-key';
+import { statusFromQuery } from '../../merchants/provider-outcome';
 import {
   Donation,
   DonationDocument,
@@ -82,8 +84,10 @@ export class GivingRecoveryService {
     const mocked =
       this.configService.get<string>('SAFEHAVEN_MOCK_ENABLED') === 'true';
 
-    // 2. Transfer acknowledged: ask the bank what became of it.
-    if (sessionId && !mocked) {
+    // 2. Ask the bank what became of it: by session id, or by our payment
+    //    reference when the session id was never saved (a lost answer, or a
+    //    failed write after the bank accepted).
+    if (!mocked) {
       const checks = Number(tx.meta?.status_checks ?? 0);
       const last = tx.meta?.last_status_check_at
         ? new Date(tx.meta.last_status_check_at as string)
@@ -94,15 +98,29 @@ export class GivingRecoveryService {
         status_checks: checks + 1,
         last_status_check_at: now.toISOString(),
       };
-      const result = await this.safeHavenService
-        .transfers()
-        .getStatus(sessionId);
-      if (result.status === 'Completed') {
+      let status: string | null = null;
+      try {
+        const result = await this.safeHavenService
+          .transfers()
+          .getStatus(
+            statusQueryKey({
+              provider_session_id: sessionId ?? null,
+              reference: tx.reference,
+            }),
+          );
+        // Same reading as payouts: "00" with no status word means done.
+        status = statusFromQuery(result).toLowerCase();
+      } catch (err) {
+        // No answer (or no such transfer yet): try again later, and let the
+        // 24-hour review below still apply.
+        this.logger.warn(`Gift ${tx.reference}: status check failed`, err);
+      }
+      if (status === 'completed') {
         await this.recordAndComplete(tx);
         return;
       }
-      if (result.status === 'Failed') {
-        await this.refund(tx, 'The bank reported the transfer as failed');
+      if (status && ['failed', 'reversed', 'canceled', 'cancelled'].includes(status)) {
+        await this.refund(tx, `The bank reported the transfer as ${status}`);
         return;
       }
       await tx.save(); // still pending: bookkeeping only
