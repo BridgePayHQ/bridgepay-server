@@ -37,6 +37,7 @@ import {
   statementBooking,
 } from '../credit-verification';
 import { isSafeHavenMocked } from '../safehaven-mock';
+import { creditPurpose } from '../purpose-credit';
 
 /** Statement lines fetched per page when confirming a credit, and pages at most. */
 const STATEMENT_PAGE_SIZE = 100;
@@ -163,9 +164,11 @@ export class DonationsService {
       throw err;
     }
 
-    await this.purposeModel.updateOne(
-      { _id: purpose._id },
-      { $inc: { balance_kobo: netKobo } },
+    await creditPurpose(
+      this.purposeModel,
+      purpose._id.toString(),
+      netKobo,
+      this.logger,
     );
     // Stamped after the credit; a donation left unstamped is what the
     // recovery job looks for.

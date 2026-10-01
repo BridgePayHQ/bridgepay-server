@@ -67,6 +67,11 @@ describe('WithdrawalsService', () => {
     findOne: jest.fn(),
     findById: jest.fn(),
     updateOne: jest.fn(),
+    findOneAndUpdate: jest.fn(() => ({
+      select: () => ({
+        lean: () => Promise.resolve({ status: 'active' }),
+      }),
+    })),
     find: jest.fn(),
   };
   const merchantModel = {};
@@ -336,9 +341,10 @@ describe('WithdrawalsService', () => {
         status: string;
       };
       expect(created.status).toBe(WithdrawalStatus.FAILED);
-      expect(purposeModel.updateOne).toHaveBeenLastCalledWith(
+      expect(purposeModel.findOneAndUpdate).toHaveBeenLastCalledWith(
         { _id: purposeId.toString() },
         { $inc: { balance_kobo: 101500 } },
+        { new: true },
       );
       expect(audit.log).toHaveBeenCalledWith(
         expect.objectContaining({ outcome: 'failed' }),
@@ -394,9 +400,10 @@ describe('WithdrawalsService', () => {
 
       await service.applyTransferWebhook('BPW-2', 'reversed');
       expect(withdrawal.status).toBe(WithdrawalStatus.FAILED);
-      expect(purposeModel.updateOne).toHaveBeenCalledWith(
+      expect(purposeModel.findOneAndUpdate).toHaveBeenCalledWith(
         { _id: purposeId.toString() },
         { $inc: { balance_kobo: 101500 } },
+        { new: true },
       );
     });
   });

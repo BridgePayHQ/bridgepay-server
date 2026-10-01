@@ -31,6 +31,7 @@ import {
   Purpose,
   PurposeSchema,
   PurposeDocument,
+  PurposeStatus,
 } from './schemas/purpose.schema';
 import {
   Donation,
@@ -716,6 +717,38 @@ describe('Merchant ledger (integration)', () => {
       const held = await withdrawalModel.findOne({}).lean();
       expect(held!.status).toBe(WithdrawalStatus.NEEDS_REVIEW);
       expect(held!.provider_session_id).toBe('sess-accepted');
+    });
+
+    it('a refund never disappears into a deleted pocket', async () => {
+      await fund(building._id, 52_500);
+      const quote = await quoteFor(building._id, 50_000);
+      transfers.transfer.mockResolvedValueOnce({
+        status: 'Processing',
+        reference: 'SH-P',
+        sessionId: 'sess-p',
+      });
+      await withdrawals.create(
+        STAFF_ID,
+        { quote_id: quote.quote_id, pin: '1234' },
+        'idem-pocket',
+      );
+      // Empty now, but its transfer is still open: it can't be deleted.
+      await expect(
+        purposes.remove(STAFF_ID, building._id.toString()),
+      ).rejects.toThrow('still in progress');
+
+      // Even if it was deleted by some other route, the refund restores it.
+      await purposeModel.updateOne(
+        { _id: building._id },
+        { $set: { status: PurposeStatus.DELETED } },
+      );
+      const [w] = await withdrawalModel.find({}).lean();
+      transfers.getStatus.mockResolvedValueOnce({ status: 'Failed' });
+      await withdrawals.applyTransferWebhook(w.reference, 'Failed');
+      await settle();
+      const pocket = await purposeModel.findById(building._id).lean();
+      expect(pocket!.balance_kobo).toBe(52_500);
+      expect(pocket!.status).toBe(PurposeStatus.ACTIVE);
     });
 
     it('debits amount plus fee at creation and completes when SafeHaven completes', async () => {

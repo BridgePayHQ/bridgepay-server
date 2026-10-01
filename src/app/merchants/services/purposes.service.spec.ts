@@ -8,6 +8,7 @@ import { MerchantsService } from './merchants.service';
 import { MerchantActivityService } from './merchant-activity.service';
 import { Purpose, PurposeStatus } from '../schemas/purpose.schema';
 import { MerchantRole } from '../schemas/merchant-user.schema';
+import { Withdrawal } from '../schemas/withdrawal.schema';
 
 const merchantId = new Types.ObjectId();
 const generalId = new Types.ObjectId();
@@ -36,6 +37,8 @@ function purposeDoc(overrides: Record<string, unknown> = {}) {
 }
 
 describe('PurposesService', () => {
+  // Payouts still open from a purpose (none, unless a test says so).
+  const withdrawalModel = { countDocuments: jest.fn().mockResolvedValue(0) };
   const purposeModel = {
     find: jest.fn(),
     findOne: jest.fn(),
@@ -84,6 +87,10 @@ describe('PurposesService', () => {
       providers: [
         PurposesService,
         { provide: getModelToken(Purpose.name), useValue: purposeModel },
+        {
+          provide: getModelToken(Withdrawal.name),
+          useValue: withdrawalModel,
+        },
         { provide: MerchantsService, useValue: merchantsService },
         { provide: MerchantActivityService, useValue: activity },
       ],
@@ -188,7 +195,7 @@ describe('PurposesService', () => {
       expect(filter).toMatchObject({
         _id: buildingId,
         status: PurposeStatus.ACTIVE,
-        balance_kobo: { $lte: 0 },
+        balance_kobo: 0,
       });
       expect(filter.$or).toEqual([
         { pending_moves: { $exists: false } },

@@ -14,6 +14,19 @@ import { MerchantsService } from './merchants.service';
 import { assertRole, CAN_MANAGE_PURPOSES } from '../merchant-roles';
 import { bucketTerms } from '../organisation-terms';
 import { OrganisationType } from '../schemas/merchant.schema';
+import {
+  Withdrawal,
+  WithdrawalDocument,
+  WithdrawalStatus,
+} from '../schemas/withdrawal.schema';
+
+/** Payouts that may still debit or refund their purpose. */
+const OPEN_WITHDRAWAL_STATUSES = [
+  WithdrawalStatus.PENDING_APPROVAL,
+  WithdrawalStatus.PENDING_DEBIT,
+  WithdrawalStatus.PROCESSING,
+  WithdrawalStatus.NEEDS_REVIEW,
+];
 
 const MAX_PURPOSES = 50;
 
@@ -29,6 +42,8 @@ export class PurposesService {
   constructor(
     @InjectModel(Purpose.name)
     private readonly purposeModel: Model<PurposeDocument>,
+    @InjectModel(Withdrawal.name)
+    private readonly withdrawalModel: Model<WithdrawalDocument>,
     private readonly merchantsService: MerchantsService,
     private readonly activity: MerchantActivityService,
   ) {}
@@ -121,6 +136,19 @@ export class PurposesService {
         ErrorCodes.VALIDATION_ERROR,
       );
     }
+    // A payout from this purpose that could still fail would refund into
+    // it; it can't be deleted until those are settled.
+    const open = await this.withdrawalModel.countDocuments({
+      purpose_id: purpose._id.toString(),
+      status: { $in: OPEN_WITHDRAWAL_STATUSES },
+    });
+    if (open > 0) {
+      throw new ValidationException(
+        `A transfer from this ${word.one} is still in progress. You can delete it once that transfer has finished.`,
+        { id: [`A ${word.one} with a transfer in progress can’t be deleted.`] },
+        ErrorCodes.VALIDATION_ERROR,
+      );
+    }
     // One guarded write, not check-then-save: a gift or a move landing
     // between the checks above and this line must not end up in a deleted
     // purpose. `pending_moves` is non-empty while a move is in flight.
@@ -128,7 +156,8 @@ export class PurposesService {
       {
         _id: purpose._id,
         status: PurposeStatus.ACTIVE,
-        balance_kobo: { $lte: 0 },
+        // Exactly zero: a negative balance is a shortfall to settle, not hide.
+        balance_kobo: 0,
         $or: [
           { pending_moves: { $exists: false } },
           { pending_moves: { $size: 0 } },

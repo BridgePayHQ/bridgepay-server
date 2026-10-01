@@ -44,6 +44,7 @@ import { assertRole, CAN_MOVE_MONEY } from '../merchant-roles';
 import { classifyProviderFailure, statusFromQuery } from '../provider-outcome';
 import type { TransferFeeBreakdown } from '../transfer-pricing';
 import { isSafeHavenMocked } from '../safehaven-mock';
+import { creditPurpose } from '../purpose-credit';
 
 export const QUOTE_TTL_MS = 10 * 60 * 1_000;
 /** ₦100 — below this SafeHaven's fee would dominate the payout. */
@@ -717,9 +718,11 @@ export class WithdrawalsService {
       );
       return;
     }
-    await this.purposeModel.updateOne(
-      { _id: withdrawal.purpose_id },
-      { $inc: { balance_kobo: withdrawal.total_debit_kobo } },
+    await creditPurpose(
+      this.purposeModel,
+      withdrawal.purpose_id,
+      withdrawal.total_debit_kobo,
+      this.logger,
     );
     this.logger.warn(
       `Withdrawal ${withdrawal.reference} failed and refunded: ${reason}`,

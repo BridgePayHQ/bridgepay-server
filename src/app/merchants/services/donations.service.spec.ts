@@ -55,6 +55,11 @@ describe('DonationsService', () => {
     findOne: jest.fn(),
     find: jest.fn(),
     updateOne: jest.fn(),
+    findOneAndUpdate: jest.fn(() => ({
+      select: () => ({
+        lean: () => Promise.resolve({ status: 'active' }),
+      }),
+    })),
     create: jest.fn(),
   };
   const merchantModel = { findOne: jest.fn(), findById: jest.fn() };
@@ -141,9 +146,10 @@ describe('DonationsService', () => {
       expect(donation.net_kobo).toBe(248_425);
       expect(donation.donor_name).toBe('Ada O.');
       expect(donation.reference).toMatch(/^BPD-/);
-      expect(purposeModel.updateOne).toHaveBeenCalledWith(
-        { _id: buildingId },
+      expect(purposeModel.findOneAndUpdate).toHaveBeenCalledWith(
+        { _id: buildingId.toString() },
         { $inc: { balance_kobo: 248_425 } },
+        { new: true },
       );
     });
 
@@ -194,7 +200,7 @@ describe('DonationsService', () => {
       });
       expect(donation.reference).toBe('BPD-EXISTING');
       expect(donationModel.create).not.toHaveBeenCalled();
-      expect(purposeModel.updateOne).not.toHaveBeenCalled();
+      expect(purposeModel.findOneAndUpdate).not.toHaveBeenCalled();
     });
 
     it('refuses a payment already booked to another organisation', async () => {
@@ -205,7 +211,7 @@ describe('DonationsService', () => {
       await expect(
         service.record({ ...base, providerReference: 'SH:tx-1' }),
       ).rejects.toThrow('already booked to another organisation');
-      expect(purposeModel.updateOne).not.toHaveBeenCalled();
+      expect(purposeModel.findOneAndUpdate).not.toHaveBeenCalled();
     });
   });
 
