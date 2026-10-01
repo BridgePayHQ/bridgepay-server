@@ -12,6 +12,7 @@ import { ValidationException } from '@common/exceptions/validation.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { MerchantActivityService } from './merchant-activity.service';
 import { MerchantNotificationsService } from './merchant-notifications.service';
+import { MerchantNotificationType } from '../schemas/merchant-notification.schema';
 import { staffStatus } from '../staff-status';
 import { migrateLegacyOrganisationTypes } from '../organisation-type.migration';
 import {
@@ -30,6 +31,9 @@ import {
 } from '../schemas/purpose.schema';
 
 const PASSCODE_MAX_ATTEMPTS = 5;
+/** Same rule as sign-in: five wrong passwords lock the account for 15 minutes. */
+const PASSWORD_MAX_ATTEMPTS = 5;
+const PASSWORD_LOCK_MS = 15 * 60 * 1_000;
 
 /** The signed-in staff member and their organisation, loaded together. */
 export interface MerchantContext {
@@ -196,6 +200,78 @@ export class MerchantsService implements OnModuleInit {
     this.logger.log(
       `Transaction passcode ${staff.transaction_pin ? 'changed' : 'set'} for merchant staff ${staffId}`,
     );
+  }
+
+  /**
+   * A forgotten passcode, replaced after the account password is confirmed.
+   * Wrong passwords count towards the same lockout as signing in, so this
+   * is no easier a way to guess a password. The staff member is told.
+   */
+  async resetPasscode(
+    staffId: string,
+    password: string,
+    newPin: string,
+  ): Promise<void> {
+    const staff = await this.merchantUserModel
+      .findById(staffId)
+      .select('+password +failed_login_attempts +login_locked_until');
+    if (!staff) throw new NotFoundException('Account not found');
+
+    if (staff.login_locked_until && staff.login_locked_until > new Date()) {
+      const minutes = Math.max(
+        1,
+        Math.ceil((staff.login_locked_until.getTime() - Date.now()) / 60_000),
+      );
+      throw new ValidationException(
+        `Too many incorrect passwords. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`,
+        { password: ['Too many incorrect attempts.'] },
+        ErrorCodes.OTP_ATTEMPTS_EXCEEDED,
+      );
+    }
+
+    if (!(await bcrypt.compare(password, staff.password))) {
+      const attempts = (staff.failed_login_attempts ?? 0) + 1;
+      const locked = attempts >= PASSWORD_MAX_ATTEMPTS;
+      await this.merchantUserModel.updateOne(
+        { _id: staff._id },
+        locked
+          ? {
+              $set: {
+                failed_login_attempts: 0,
+                login_locked_until: new Date(Date.now() + PASSWORD_LOCK_MS),
+              },
+            }
+          : { $set: { failed_login_attempts: attempts } },
+      );
+      throw new ValidationException(
+        locked
+          ? 'Too many incorrect passwords. Try again in 15 minutes.'
+          : 'That password is incorrect.',
+        { password: ['Incorrect password.'] },
+        ErrorCodes.INVALID_CREDENTIALS,
+      );
+    }
+
+    const hashed = await bcrypt.hash(newPin, this.BCRYPT_ROUNDS);
+    await this.merchantUserModel.updateOne(
+      { _id: staff._id },
+      {
+        $set: {
+          transaction_pin: hashed,
+          transaction_pin_attempts: 0,
+          failed_login_attempts: 0,
+        },
+      },
+    );
+    this.notifications.notify({
+      merchantId: staff.merchant_id,
+      staffId,
+      type: MerchantNotificationType.SECURITY,
+      title: 'Passcode reset',
+      message:
+        'Your transaction passcode was reset with your password. If this wasn’t you, change your password now and contact BridgePay support.',
+    });
+    this.logger.log(`Transaction passcode reset for merchant staff ${staffId}`);
   }
 
   /**

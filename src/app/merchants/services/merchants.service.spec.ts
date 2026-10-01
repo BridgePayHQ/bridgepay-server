@@ -1,3 +1,4 @@
+import * as bcrypt from 'bcrypt';
 import { Test } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
 import { Types } from 'mongoose';
@@ -27,14 +28,14 @@ function merchantDoc(overrides: Record<string, unknown> = {}) {
 
 describe('MerchantsService', () => {
   const merchantModel = { findById: jest.fn() };
-  const merchantUserModel = { findById: jest.fn() };
+  const merchantUserModel = { findById: jest.fn(), updateOne: jest.fn() };
   const purposeModel = { find: jest.fn() };
   const activity = {
     monthRange: jest.fn(),
     givingSummary: jest.fn(),
     recentActivity: jest.fn(),
   };
-  const notifications = { unreadCount: jest.fn() };
+  const notifications = { unreadCount: jest.fn(), notify: jest.fn() };
   let service: MerchantsService;
 
   beforeEach(async () => {
@@ -110,6 +111,79 @@ describe('MerchantsService', () => {
       const dashboard = await service.getDashboard(staffId.toString());
 
       expect(dashboard.collection_account).toBeNull();
+    });
+  });
+
+  describe('resetPasscode', () => {
+    let hash: string;
+    beforeAll(async () => {
+      hash = await bcrypt.hash('Secret123', 4);
+    });
+    const staffWith = (overrides: Record<string, unknown> = {}) => ({
+      _id: staffId,
+      merchant_id: merchantId.toString(),
+      password: hash,
+      failed_login_attempts: 0,
+      login_locked_until: null,
+      ...overrides,
+    });
+    const found = (doc: unknown) =>
+      merchantUserModel.findById.mockReturnValue({
+        select: () => Promise.resolve(doc),
+      });
+
+    it('sets the new passcode with the right password and tells the staff member', async () => {
+      found(staffWith());
+      await service.resetPasscode(staffId.toString(), 'Secret123', '4321');
+
+      const [, update] = merchantUserModel.updateOne.mock.calls[0] as [
+        unknown,
+        { $set: { transaction_pin: string; transaction_pin_attempts: number } },
+      ];
+      expect(await bcrypt.compare('4321', update.$set.transaction_pin)).toBe(
+        true,
+      );
+      expect(update.$set.transaction_pin_attempts).toBe(0);
+      expect(notifications.notify).toHaveBeenCalledWith(
+        expect.objectContaining({
+          staffId: staffId.toString(),
+          title: 'Passcode reset',
+        }),
+      );
+    });
+
+    it('counts a wrong password like a failed sign-in, and locks on the fifth', async () => {
+      found(staffWith({ failed_login_attempts: 1 }));
+      await expect(
+        service.resetPasscode(staffId.toString(), 'wrong', '4321'),
+      ).rejects.toThrow('That password is incorrect.');
+      expect(merchantUserModel.updateOne).toHaveBeenLastCalledWith(
+        { _id: staffId },
+        { $set: { failed_login_attempts: 2 } },
+      );
+
+      found(staffWith({ failed_login_attempts: 4 }));
+      await expect(
+        service.resetPasscode(staffId.toString(), 'wrong', '4321'),
+      ).rejects.toThrow(/Try again in 15 minutes/);
+      const [, lock] = merchantUserModel.updateOne.mock.calls.at(-1) as [
+        unknown,
+        { $set: { login_locked_until: Date } },
+      ];
+      expect(lock.$set.login_locked_until.getTime()).toBeGreaterThan(
+        Date.now(),
+      );
+      expect(notifications.notify).not.toHaveBeenCalled();
+    });
+
+    it('refuses while the account is locked, even with the right password', async () => {
+      found(
+        staffWith({ login_locked_until: new Date(Date.now() + 5 * 60_000) }),
+      );
+      await expect(
+        service.resetPasscode(staffId.toString(), 'Secret123', '4321'),
+      ).rejects.toThrow(/Try again in 5 minutes/);
+      expect(merchantUserModel.updateOne).not.toHaveBeenCalled();
     });
   });
 });

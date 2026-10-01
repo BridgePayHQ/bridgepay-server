@@ -1,4 +1,5 @@
 import {
+  Post,
   Body,
   Controller,
   Get,
@@ -8,12 +9,14 @@ import {
   Put,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, ResponseMessage } from '@common/decorators';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { MerchantsService } from '../services/merchants.service';
 import {
   SetMerchantPasscodeDto,
+  ResetMerchantPasscodeDto,
   SetPushNotificationsDto,
 } from '../dtos/merchant-auth.dto';
 
@@ -42,6 +45,25 @@ export class MerchantsController {
   @ResponseMessage('Settings retrieved')
   async getSettings(@CurrentUser('id') staffId: string) {
     return this.merchantsService.getSettings(staffId);
+  }
+
+  @Post('passcode/reset')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @ApiOperation({
+    summary: 'Reset a forgotten transaction passcode with the account password',
+  })
+  @ResponseMessage('Passcode reset')
+  async resetPasscode(
+    @CurrentUser('id') staffId: string,
+    @Body() dto: ResetMerchantPasscodeDto,
+  ): Promise<null> {
+    await this.merchantsService.resetPasscode(
+      staffId,
+      dto.password,
+      dto.new_pin,
+    );
+    return null;
   }
 
   @Put('passcode')

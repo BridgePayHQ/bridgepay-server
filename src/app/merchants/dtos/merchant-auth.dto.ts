@@ -63,6 +63,19 @@ export class SetMerchantPasscodeDto {
   new_pin: string;
 }
 
+/** A forgotten passcode: proven with the account password instead. */
+export class ResetMerchantPasscodeDto {
+  @ApiProperty({ description: 'The account password', example: 'Secret123' })
+  @IsString()
+  @MinLength(1, { message: 'Enter your password' })
+  password: string;
+
+  @ApiProperty({ example: '4321' })
+  @IsString()
+  @Matches(/^\d{4}$/, { message: 'Passcode must be 4 digits' })
+  new_pin: string;
+}
+
 export class SetPushNotificationsDto {
   @ApiProperty({ example: true })
   @IsBoolean()
