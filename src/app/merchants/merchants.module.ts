@@ -40,6 +40,13 @@ import { MerchantStaffService } from './services/merchant-staff.service';
 import { MerchantFeeSweepService } from './services/merchant-fee-sweep.service';
 import { MerchantPushService } from './services/merchant-push.service';
 import { MerchantOpsAlertsService } from './services/merchant-ops-alerts.service';
+import { MerchantDocumentsService } from './services/merchant-documents.service';
+import { MerchantDocumentStore } from './services/merchant-document-store';
+import { MerchantDocumentsController } from './controllers/merchant-documents.controller';
+import {
+  MerchantKycDocument,
+  MerchantKycDocumentSchema,
+} from './schemas/merchant-document.schema';
 import {
   MerchantOpsAlert,
   MerchantOpsAlertSchema,
@@ -93,6 +100,7 @@ import { OrganisationTypesController } from './controllers/organisation-types.co
       { name: MerchantPendingCredit.name, schema: MerchantPendingCreditSchema },
       { name: MerchantFeeSweep.name, schema: MerchantFeeSweepSchema },
       { name: MerchantOpsAlert.name, schema: MerchantOpsAlertSchema },
+      { name: MerchantKycDocument.name, schema: MerchantKycDocumentSchema },
       {
         name: MerchantDeviceCredential.name,
         schema: MerchantDeviceCredentialSchema,
@@ -113,6 +121,7 @@ import { OrganisationTypesController } from './controllers/organisation-types.co
     MerchantsController,
     MerchantStaffController,
     MerchantBiometricController,
+    MerchantDocumentsController,
     PurposesController,
     DonationsController,
     WithdrawalsController,
@@ -128,6 +137,8 @@ import { OrganisationTypesController } from './controllers/organisation-types.co
     MerchantFeeSweepService,
     MerchantPushService,
     MerchantOpsAlertsService,
+    MerchantDocumentsService,
+    MerchantDocumentStore,
     MerchantsService,
     MerchantActivityService,
     PurposesService,

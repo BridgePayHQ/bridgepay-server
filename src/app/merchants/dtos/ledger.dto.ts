@@ -170,3 +170,18 @@ export class SuspendMerchantDto {
   @MaxLength(500)
   reason?: string;
 }
+
+export class ReviewDocumentDto {
+  @ApiProperty({ enum: ['approve', 'reject'] })
+  @IsIn(['approve', 'reject'])
+  decision: 'approve' | 'reject';
+
+  @ApiPropertyOptional({
+    example: 'The address on the bill doesn’t match the registered address.',
+    description: 'Required to reject; shown to the organisation.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  reason?: string;
+}

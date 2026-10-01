@@ -1148,6 +1148,13 @@ A credential bound to one phone. The server stores only the SHA-256 of its secre
 - **Sign in** `POST /merchant/auth/biometric/login` (no auth), body `{ "credential_id", "secret": "<64 hex>" }` → the same session as `/merchant/auth/login` (sets the `refresh_token` cookie) plus `biometric: { "credential_id", "secret" }`. The secret sent is replaced: store the new one. A wrong secret switches the credential off; so do a password reset, removal from the team and turning it off. Refusals are `401` ("Sign in with your password").
 - **Turn off** `POST /merchant/auth/biometric/disable` (no auth), body `{ "credential_id" }` — used by "Switch account".
 
+### Merchant: Registration Documents (KYB)
+
+What the organisation must provide depends on its type. Business: `cac_certificate`, `cac_status_report`, `proof_of_address`. Non-profit: `cac_it_certificate`, `constitution`, `proof_of_address`. Files are private (S3 `AWS_S3_BUCKET_NAME`, encrypted; never a public link); only operations can open them.
+
+- **List** `GET /merchant/documents` (any staff) → `{ "status": "incomplete" | "in_review" | "needs_attention" | "approved", "can_upload", "documents": [ { "kind", "title", "description", "document": null | { "id", "kind", "status": "in_review" | "approved" | "rejected", "file_name", "mime_type", "size_bytes", "uploaded_at", "reviewed_at", "rejection_reason" } } ] }`
+- **Upload or replace** `POST /merchant/documents/:kind` (owner or admin), `multipart/form-data` with `file`: a PDF, JPG, PNG or WebP (judged by its bytes) up to 10 MB → the document, `in_review`. The earlier copy of that kind becomes `replaced` (kept).
+
 ### Merchant: Dashboard
 
 - **URL**: `/merchant/dashboard`
@@ -1373,6 +1380,7 @@ BridgePay's fees stay in each organisation's SafeHaven sub-account until swept t
 
 - **URL**: `/admin/merchants/:id/fee-sweep` (`POST`) — run one organisation's sweep now. Returns `{ "swept": false, "reason" }` or `{ "swept": true, "amount_kobo", "status", "reference" }`.
 - **Operations alerts**: emails `MERCHANT_OPS_ALERT_EMAILS` (links to `ADMIN_APP_URL/organisations/:id`) about transfers and fee sweeps in review, credits SafeHaven never confirmed, gifts in review and organisations waiting for approval: each new item within 15 minutes (once), and everything still open at 08:00 Lagos. `POST /admin/merchants/ops-alerts/summary` sends that summary now → `{ "open": <count> }`. Without addresses, or in development/staging, the email is only logged.
+- **Registration documents**: `GET /admin/merchants/:id/documents` → the organisation's list as above plus `history` (every upload, with `uploaded_by`, `reviewed_by`). `GET /admin/merchants/documents/:documentId/file` streams the file (`Content-Disposition: inline`). `PATCH /admin/merchants/documents/:documentId/review` `{ "decision": "approve" | "reject", "reason" }` (reason required to reject, shown to the organisation); only a document `in_review`; the organisation is notified. New uploads appear in the operations alerts ("Documents to check").
 - The ledger below adds `fees: { "fees_earned_kobo", "fees_swept_kobo", "fees_unswept_kobo", "fee_sweeps": [ { "id", "reference", "amount_kobo", "status", "failure_reason", "created_at" } ] }` (last 10).
 
 ### Admin Merchants: Ledger & Review

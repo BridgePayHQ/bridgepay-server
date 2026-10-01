@@ -26,6 +26,11 @@ import {
 } from '../schemas/merchant-fee-sweep.schema';
 import { Donation, DonationDocument } from '../schemas/donation.schema';
 import {
+  MerchantKycDocument,
+  MerchantKycDocumentDocument,
+} from '../schemas/merchant-document.schema';
+import { MerchantDocumentStatus, requirementsFor } from '../documents';
+import {
   MerchantOpsAlert,
   MerchantOpsAlertDocument,
 } from '../schemas/merchant-ops-alert.schema';
@@ -49,9 +54,10 @@ interface OpenGroup {
 /**
  * Emails operations (MERCHANT_OPS_ALERT_EMAILS) when merchant money needs
  * a person: transfers in review, credits SafeHaven never confirmed, fee
- * sweeps in review, gifts whose credit couldn't be confirmed, and new
- * organisations waiting for approval. Each item is announced once, within
- * 15 minutes; a summary of everything still open goes out at 08:00 Lagos.
+ * sweeps in review, gifts whose credit couldn't be confirmed, new
+ * organisations waiting for approval and uploaded documents to check. Each
+ * item is announced once, within 15 minutes; a summary of everything still
+ * open goes out at 08:00 Lagos.
  */
 @Injectable()
 export class MerchantOpsAlertsService {
@@ -71,6 +77,8 @@ export class MerchantOpsAlertsService {
     private readonly feeSweepModel: Model<MerchantFeeSweepDocument>,
     @InjectModel(Donation.name)
     private readonly donationModel: Model<DonationDocument>,
+    @InjectModel(MerchantKycDocument.name)
+    private readonly documentModel: Model<MerchantKycDocumentDocument>,
     private readonly mailService: MailService,
     private readonly configService: ConfigService,
   ) {}
@@ -156,6 +164,7 @@ export class MerchantOpsAlertsService {
       this.sweepsInReview(),
       this.giftsInReview(),
       this.organisationsPending(),
+      this.documentsToCheck(),
     ]);
     const totals = Object.fromEntries(
       groups.map((g) => [g.kind, g.total]),
@@ -284,6 +293,34 @@ export class MerchantOpsAlertsService {
         ref_id: String(m._id),
         merchant_id: String(m._id),
         summary: 'registered and waiting for approval',
+      })),
+    };
+  }
+
+  private async documentsToCheck(): Promise<OpenGroup> {
+    const kind = OpsAlertKind.DOCUMENT_REVIEW;
+    const filter = { status: MerchantDocumentStatus.IN_REVIEW };
+    const [docs, total] = await Promise.all([
+      this.documentModel
+        .find(filter)
+        .sort({ created_at: 1 })
+        .limit(PER_KIND)
+        .lean(),
+      this.documentModel.countDocuments(filter),
+    ]);
+    const titles = new Map(
+      [...requirementsFor('business'), ...requirementsFor('non_profit')].map(
+        (r) => [r.kind as string, r.title],
+      ),
+    );
+    return {
+      kind,
+      total,
+      items: docs.map((d) => ({
+        kind,
+        ref_id: String(d._id),
+        merchant_id: d.merchant_id,
+        summary: `${titles.get(d.kind) ?? d.kind} uploaded`,
       })),
     };
   }

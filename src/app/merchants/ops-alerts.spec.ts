@@ -37,9 +37,13 @@ describe('operations alert emails', () => {
       adminUrl: 'https://admin.bridgepay.com.ng/',
     });
 
-    expect(digest.subject).toBe('BridgePay merchants: 2 new items need attention');
+    expect(digest.subject).toBe(
+      'BridgePay merchants: 2 new items need attention',
+    );
     const transferAt = digest.text.indexOf('Transfers in review (1)');
-    const creditAt = digest.text.indexOf('Credits SafeHaven hasn’t confirmed (1)');
+    const creditAt = digest.text.indexOf(
+      'Credits SafeHaven hasn’t confirmed (1)',
+    );
     expect(transferAt).toBeGreaterThan(-1);
     expect(creditAt).toBeGreaterThan(transferAt);
     expect(digest.text).toContain(

@@ -8,8 +8,10 @@ import {
   Patch,
   Post,
   Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, ResponseMessage, Roles } from '@common/decorators';
 import { UserRole } from '@common/enums/roles.enum';
@@ -19,11 +21,13 @@ import { AdminMerchantsService } from '../services/admin-merchants.service';
 import { MerchantLedgerRecoveryService } from '../services/merchant-ledger-recovery.service';
 import { MerchantFeeSweepService } from '../services/merchant-fee-sweep.service';
 import { MerchantOpsAlertsService } from '../services/merchant-ops-alerts.service';
+import { MerchantDocumentsService } from '../services/merchant-documents.service';
 import {
   AdminMerchantsQueryDto,
   ApproveMerchantDto,
   RepairLedgerDto,
   ResolveWithdrawalDto,
+  ReviewDocumentDto,
   SuspendMerchantDto,
 } from '../dtos/ledger.dto';
 import { MonthQueryDto } from '../dtos/purposes.dto';
@@ -40,6 +44,7 @@ export class AdminMerchantsController {
     private readonly ledgerRecovery: MerchantLedgerRecoveryService,
     private readonly feeSweeps: MerchantFeeSweepService,
     private readonly opsAlerts: MerchantOpsAlertsService,
+    private readonly documents: MerchantDocumentsService,
   ) {}
 
   @Patch('withdrawals/:withdrawalId/resolve')
@@ -94,6 +99,36 @@ export class AdminMerchantsController {
     return this.opsAlerts.morningSummary();
   }
 
+  @Get('documents/:documentId/file')
+  @ApiOperation({
+    summary: 'Open an uploaded registration document (the file itself)',
+  })
+  async documentFile(
+    @Param('documentId') documentId: string,
+    @Res() res: Response,
+  ): Promise<void> {
+    const file = await this.documents.adminFile(documentId);
+    res.set({
+      'Content-Type': file.mime_type,
+      'Content-Disposition': `inline; filename="${file.file_name.replace(/"/g, '')}"`,
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.send(file.body);
+  }
+
+  @Patch('documents/:documentId/review')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Approve or reject an uploaded document' })
+  @ResponseMessage('Document reviewed')
+  async reviewDocument(
+    @Param('documentId') documentId: string,
+    @CurrentUser('id') adminId: string,
+    @Body() dto: ReviewDocumentDto,
+  ) {
+    return this.documents.review(documentId, adminId, dto.decision, dto.reason);
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'One organisation with its staff' })
   @ResponseMessage('Organisation retrieved')
@@ -114,6 +149,15 @@ export class AdminMerchantsController {
       this.feeSweeps.summary(id),
     ]);
     return { ...ledger, fees };
+  }
+
+  @Get(':id/documents')
+  @ApiOperation({
+    summary: 'The organisation’s registration documents: what is required and every upload',
+  })
+  @ResponseMessage('Documents retrieved')
+  async documentsFor(@Param('id') id: string) {
+    return this.documents.adminList(id);
   }
 
   @Post(':id/fee-sweep')

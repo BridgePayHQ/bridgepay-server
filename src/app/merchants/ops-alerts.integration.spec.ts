@@ -35,6 +35,10 @@ import {
 } from './schemas/merchant-ops-alert.schema';
 import { MerchantOpsAlertsService } from './services/merchant-ops-alerts.service';
 import { OpsAlertKind } from './ops-alerts';
+import {
+  MerchantKycDocument,
+  MerchantKycDocumentSchema,
+} from './schemas/merchant-document.schema';
 
 jest.setTimeout(60_000);
 
@@ -75,6 +79,10 @@ describe('MerchantOpsAlertsService (integration)', () => {
           { name: MerchantFeeSweep.name, schema: MerchantFeeSweepSchema },
           { name: Donation.name, schema: DonationSchema },
           { name: MerchantOpsAlert.name, schema: MerchantOpsAlertSchema },
+          {
+            name: MerchantKycDocument.name,
+            schema: MerchantKycDocumentSchema,
+          },
         ]),
       ],
       providers: [
@@ -167,6 +175,7 @@ describe('MerchantOpsAlertsService (integration)', () => {
       [OpsAlertKind.FEE_SWEEP_REVIEW]: 1,
       [OpsAlertKind.GIFT_REVIEW]: 1,
       [OpsAlertKind.ORGANISATION_PENDING]: 1,
+      [OpsAlertKind.DOCUMENT_REVIEW]: 0,
     });
     expect(
       open.items.find((i) => i.kind === OpsAlertKind.ORGANISATION_PENDING),
@@ -184,7 +193,9 @@ describe('MerchantOpsAlertsService (integration)', () => {
     expect(mail.text).toContain(
       `- Grace Chapel: ₦5,000.00 to ADA OKORO (BPW-1): No answer from SafeHaven https://admin.bridgepay.ng/organisations/${merchantId.toString()}`,
     );
-    expect(mail.text).toContain('- Ada Stores: registered and waiting for approval');
+    expect(mail.text).toContain(
+      '- Ada Stores: registered and waiting for approval',
+    );
 
     // Nothing new: no email.
     expect(await service.announceNew()).toEqual({ sent: 0 });
