@@ -250,6 +250,79 @@ export class MerchantAccountClosureService {
     };
   }
 
+  /**
+   * Undoes a deletion within the grace period: the login can sign in again
+   * (with a password reset, since tokens were revoked). After the grace
+   * period the login has been released and can't be restored.
+   */
+  async restoreStaff(staffId: string, adminId: string) {
+    const staff = await this.userModel.findById(staffId);
+    if (!staff || !staff.deleted_at) {
+      throw new NotFoundException('No deleted login with that id');
+    }
+    if (staff.login_released_at) {
+      throw new CustomException(
+        'The grace period has ended and this login was released. The person can sign up again or be invited.',
+        HttpStatus.CONFLICT,
+        ErrorCodes.RESOURCE_CONFLICT,
+      );
+    }
+    await this.userModel.updateOne(
+      { _id: staff._id },
+      {
+        $set: {
+          is_deactivated: false,
+          status: UserStatus.ACTIVE,
+          deleted_at: null,
+          deletion_scheduled_for: null,
+          records_purge_after: null,
+        },
+      },
+    );
+    this.logger.warn(`Merchant staff ${staffId} restored by admin ${adminId}`);
+    return { restored: true };
+  }
+
+  /**
+   * Reopens a closed organisation within the grace period, restoring every
+   * login that closed with it and hasn't been released.
+   */
+  async reopen(merchantId: string, adminId: string) {
+    const merchant = await this.merchantModel.findById(merchantId);
+    if (!merchant?.closed_at) {
+      throw new NotFoundException('This organisation is not closed');
+    }
+    const logins = await this.userModel.find({
+      merchant_id: merchantId,
+      deleted_at: { $gte: merchant.closed_at },
+      login_released_at: null,
+    });
+    if (logins.length === 0) {
+      throw new CustomException(
+        'The grace period has ended: the logins were released, so the organisation can’t be reopened.',
+        HttpStatus.CONFLICT,
+        ErrorCodes.RESOURCE_CONFLICT,
+      );
+    }
+    await this.merchantModel.updateOne(
+      { _id: merchant._id },
+      {
+        $set: {
+          status: MerchantStatus.ACTIVE,
+          closed_at: null,
+          closure_requested_at: null,
+          closure_requested_by: null,
+          closure_reason: null,
+        },
+      },
+    );
+    for (const login of logins) {
+      await this.restoreStaff(login._id.toString(), adminId);
+    }
+    this.logger.warn(`Merchant ${merchantId} reopened by admin ${adminId}`);
+    return { status: MerchantStatus.ACTIVE, restored_logins: logins.length };
+  }
+
   /** Declines a closure request; the organisation is told why. */
   async declineClosure(merchantId: string, adminId: string, reason: string) {
     const merchant = await this.merchantModel.findById(merchantId);

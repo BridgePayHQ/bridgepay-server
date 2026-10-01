@@ -156,7 +156,8 @@ export class AdminMerchantsController {
 
   @Get(':id/documents')
   @ApiOperation({
-    summary: 'The organisation’s registration documents: what is required and every upload',
+    summary:
+      'The organisation’s registration documents: what is required and every upload',
   })
   @ResponseMessage('Documents retrieved')
   async documentsFor(@Param('id') id: string) {
@@ -177,9 +178,35 @@ export class AdminMerchantsController {
     return this.closure.confirmClosure(id, adminId);
   }
 
+  @Post(':id/reopen')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Reopen a closed organisation within the grace period',
+  })
+  @ResponseMessage('Organisation reopened')
+  async reopen(@Param('id') id: string, @CurrentUser('id') adminId: string) {
+    return this.closure.reopen(id, adminId);
+  }
+
+  @Post('staff/:staffId/restore')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Restore a staff login deleted within the grace period',
+  })
+  @ResponseMessage('Login restored')
+  async restoreStaff(
+    @Param('staffId') staffId: string,
+    @CurrentUser('id') adminId: string,
+  ) {
+    return this.closure.restoreStaff(staffId, adminId);
+  }
+
   @Post(':id/closure/decline')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Decline a closure request; the reason is shown to the organisation' })
+  @ApiOperation({
+    summary:
+      'Decline a closure request; the reason is shown to the organisation',
+  })
   @ResponseMessage('Closure request declined')
   async declineClosure(
     @Param('id') id: string,

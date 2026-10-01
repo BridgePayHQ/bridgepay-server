@@ -264,6 +264,32 @@ describe('MerchantAccountClosureService (integration)', () => {
     );
   });
 
+  it('operations can restore within the grace period, not after', async () => {
+    await service.deleteMyAccount(staffId.toString(), 'Secret123');
+    await service.restoreStaff(staffId.toString(), 'admin1');
+    expect((await users.findById(staffId).lean())!.is_deactivated).toBe(false);
+
+    await service.deleteMyAccount(staffId.toString(), 'Secret123');
+    await service.releaseDueLogins(new Date(Date.now() + 31 * DAY));
+    await expect(
+      service.restoreStaff(staffId.toString(), 'admin1'),
+    ).rejects.toThrow('grace period has ended');
+  });
+
+  it('a closed organisation can be reopened with its team', async () => {
+    await service.deleteMyAccount(ownerId.toString(), 'Secret123');
+    await service.confirmClosure(merchantId.toString(), 'admin1');
+    const reopened = await service.reopen(merchantId.toString(), 'admin1');
+    expect(reopened).toEqual({
+      status: MerchantStatus.ACTIVE,
+      restored_logins: 2,
+    });
+    const logins = await users
+      .find({ merchant_id: merchantId.toString() })
+      .lean();
+    expect(logins.every((u) => !u.is_deactivated)).toBe(true);
+  });
+
   it('the owner can cancel, and operations can decline with a reason', async () => {
     await service.deleteMyAccount(ownerId.toString(), 'Secret123');
     await service.cancelClosure(ownerId.toString());
