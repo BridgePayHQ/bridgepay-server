@@ -1249,7 +1249,7 @@ A month of giving, in total and per purpose.
 
 - **URL**: `/merchant/purposes/:id?month=YYYY-MM`
 - **Method**: `GET`
-- **Success Response**: `{ "data": { "month", "purpose": { ...insight item }, "activity": [ { "id", "type": "donation" | "withdrawal" | "move_in" | "move_out", "counterparty_name", "purpose_name", "amount_kobo", "created_at" } ] } }`. For a move, `counterparty_name` is the pocket on the other side. Moves appear here only, not in the dashboard's `recent_activity`.
+- **Success Response**: `{ "data": { "month", "purpose": { ...insight item }, "activity": [ { "id", "type": "donation" | "withdrawal" | "move_in" | "move_out", "counterparty_name", "purpose_name", "amount_kobo", "created_at", "bank": { "name", "code", "logo_url" } | null } ] } }`. For a move, `counterparty_name` is the pocket on the other side. `bank` is set on withdrawals and transfers (the bank paid, `logo_url` a path on this server or null) and is `null` otherwise; the dashboard's `recent_activity` items carry it too. Moves appear here only, not in the dashboard's `recent_activity`.
 
 ### Merchant Donations: List
 

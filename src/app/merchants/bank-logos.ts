@@ -31,8 +31,8 @@ const NOISE = new Set([
 ]);
 
 /** "ACCESS BANK PLC" and "Access Bank" both become "access". */
-export function normaliseBankName(name: string): string {
-  return name
+export function normaliseBankName(name: string | null | undefined): string {
+  return (name ?? '')
     .toLowerCase()
     .replace(/&/g, ' and ')
     .replace(/[^a-z0-9 ]+/g, ' ')
@@ -83,13 +83,13 @@ export const BANK_LOGOS: BankLogoIndex = indexBankLogos(BANK_LOGO_FILES);
  * origin (the app adds its API host), or null when none matches.
  */
 export function logoFor(
-  bank: { code: string; name: string },
+  bank: { code?: string | null; name?: string | null },
   index: BankLogoIndex = BANK_LOGOS,
 ): string | null {
   const name = normaliseBankName(bank.name);
   return (
-    index.byCode.get(bank.code) ??
-    index.byName.get(name) ??
+    (bank.code ? index.byCode.get(bank.code) : undefined) ??
+    (name ? index.byName.get(name) : undefined) ??
     index.byName.get(ALIASES[name] ?? '') ??
     null
   );

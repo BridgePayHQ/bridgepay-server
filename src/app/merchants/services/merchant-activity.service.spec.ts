@@ -102,7 +102,11 @@ describe('MerchantActivityService', () => {
         {
           _id: new Types.ObjectId(),
           purpose_id: purposeId.toString(),
-          beneficiary: { account_name: 'GRACE CHAPEL' },
+          beneficiary: {
+            account_name: 'GRACE CHAPEL',
+            bank_name: 'ZENITH BANK',
+            bank_code: '000015',
+          },
           amount_kobo: 100000,
           created_at: new Date('2026-09-28T11:00:00Z'),
         },
@@ -112,6 +116,13 @@ describe('MerchantActivityService', () => {
       const items = await service.recentActivity('m1', { limit: 5 });
       expect(items.map((i) => i.type)).toEqual(['withdrawal', 'donation']);
       expect(items[0].counterparty_name).toBe('GRACE CHAPEL');
+      // The bank paid, with BridgePay's hosted logo, for the row's avatar.
+      expect(items[0].bank).toEqual({
+        name: 'ZENITH BANK',
+        code: '000015',
+        logo_url: '/public/bank-logos/zenith-bank.png',
+      });
+      expect(items[1].bank).toBeNull();
       expect(items[1].counterparty_name).toBeNull();
       expect(items[1].purpose_name).toBe('General');
       // The organisation-wide feed never asks for moves between purposes.

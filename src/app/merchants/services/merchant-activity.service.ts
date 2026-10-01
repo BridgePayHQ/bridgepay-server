@@ -9,6 +9,7 @@ import {
   PurposeMove,
   PurposeMoveDocument,
 } from '../schemas/purpose-move.schema';
+import { logoFor } from '../bank-logos';
 
 /** Africa/Lagos is UTC+1 all year, so a month boundary is 23:00 UTC the day before. */
 const LAGOS_OFFSET_HOURS = 1;
@@ -40,6 +41,11 @@ export interface ActivityItem {
   purpose_name: string;
   amount_kobo: number;
   created_at: string;
+  /**
+   * Withdrawals and transfers: the bank paid, with its hosted logo path
+   * (or null), so the app can show it as an avatar. Null otherwise.
+   */
+  bank: { name: string; code: string; logo_url: string | null } | null;
 }
 
 type MoveRow = PurposeMove & { _id: Types.ObjectId };
@@ -189,6 +195,7 @@ export class MerchantActivityService {
         id: String(d._id),
         type: 'donation' as const,
         counterparty_name: d.is_anonymous ? null : d.donor_name,
+        bank: null,
         purpose_name: names.get(d.purpose_id) ?? 'Purpose',
         amount_kobo: d.amount_kobo,
         created_at: d.created_at.toISOString(),
@@ -197,6 +204,14 @@ export class MerchantActivityService {
         id: String(w._id),
         type: 'withdrawal' as const,
         counterparty_name: w.beneficiary.account_name,
+        bank: {
+          name: w.beneficiary.bank_name,
+          code: w.beneficiary.bank_code,
+          logo_url: logoFor({
+            code: w.beneficiary.bank_code,
+            name: w.beneficiary.bank_name,
+          }),
+        },
         purpose_name: names.get(w.purpose_id) ?? 'Purpose',
         amount_kobo: w.amount_kobo,
         created_at: w.created_at.toISOString(),
@@ -208,6 +223,7 @@ export class MerchantActivityService {
           id: String(m._id),
           type: isOut ? ('move_out' as const) : ('move_in' as const),
           counterparty_name: names.get(other) ?? null,
+          bank: null,
           purpose_name: names.get(purposeId ?? '') ?? 'Purpose',
           amount_kobo: m.amount_kobo,
           created_at: m.created_at.toISOString(),
