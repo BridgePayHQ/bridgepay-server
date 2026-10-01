@@ -28,7 +28,6 @@ import {
 import {
   Purpose,
   PurposeDocument,
-  PurposeStatus,
 } from '../schemas/purpose.schema';
 import {
   Withdrawal,
@@ -47,6 +46,11 @@ import {
 import { MerchantNotificationType } from '../schemas/merchant-notification.schema';
 import { MerchantsService } from './merchants.service';
 import { MerchantNotificationsService } from './merchant-notifications.service';
+import {
+  FeeSweepStatus,
+  MerchantFeeSweep,
+  MerchantFeeSweepDocument,
+} from '../schemas/merchant-fee-sweep.schema';
 
 /** Same setting, and default, as the consumer app's account deletion. */
 const DEFAULT_GRACE_DAYS = 30;
@@ -103,6 +107,8 @@ export class MerchantAccountClosureService {
     private readonly pendingCreditModel: Model<MerchantPendingCreditDocument>,
     @InjectModel(MerchantDeviceCredential.name)
     private readonly deviceCredentialModel: Model<MerchantDeviceCredentialDocument>,
+    @InjectModel(MerchantFeeSweep.name)
+    private readonly feeSweepModel: Model<MerchantFeeSweepDocument>,
     private readonly merchantsService: MerchantsService,
     private readonly notifications: MerchantNotificationsService,
     private readonly refreshTokens: RefreshTokenService,
@@ -354,24 +360,42 @@ export class MerchantAccountClosureService {
   /** Why the organisation can't close yet; empty when it can. */
   async closureBlockers(merchant: MerchantDocument): Promise<string[]> {
     const merchantId = merchant._id.toString();
-    const [withMoney, inFlight, unconfirmed] = await Promise.all([
-      this.purposeModel
-        .find({
+    const [withMoney, inFlight, unconfirmed, moving, sweeping] =
+      await Promise.all([
+        // Any pocket not at exactly zero, deleted ones included: money in a
+        // deleted pocket is still the organisation's.
+        this.purposeModel
+          .find({ merchant_id: merchantId, balance_kobo: { $ne: 0 } })
+          .select('name')
+          .lean(),
+        this.withdrawalModel.countDocuments({
           merchant_id: merchantId,
-          status: PurposeStatus.ACTIVE,
-          balance_kobo: { $gt: 0 },
-        })
-        .select('name')
-        .lean(),
-      this.withdrawalModel.countDocuments({
-        merchant_id: merchantId,
-        status: { $in: OPEN_WITHDRAWAL_STATUSES },
-      }),
-      this.pendingCreditModel.countDocuments({
-        merchant_id: merchantId,
-        status: PendingCreditStatus.PENDING,
-      }),
-    ]);
+          status: { $in: OPEN_WITHDRAWAL_STATUSES },
+        }),
+        this.pendingCreditModel.countDocuments({
+          merchant_id: merchantId,
+          status: {
+            $in: [
+              PendingCreditStatus.PENDING,
+              PendingCreditStatus.NEEDS_REVIEW,
+            ],
+          },
+        }),
+        this.purposeModel.countDocuments({
+          merchant_id: merchantId,
+          'pending_moves.0': { $exists: true },
+        }),
+        this.feeSweepModel.countDocuments({
+          merchant_id: merchantId,
+          status: {
+            $in: [
+              FeeSweepStatus.PENDING,
+              FeeSweepStatus.PROCESSING,
+              FeeSweepStatus.NEEDS_REVIEW,
+            ],
+          },
+        }),
+      ]);
     const blockers: string[] = [];
     if (withMoney.length > 0) {
       blockers.push(
@@ -385,6 +409,12 @@ export class MerchantAccountClosureService {
     }
     if (unconfirmed > 0) {
       blockers.push('A payment you received is still being confirmed.');
+    }
+    if (moving > 0) {
+      blockers.push('Wait for money moving between your pockets to arrive.');
+    }
+    if (sweeping > 0) {
+      blockers.push('BridgePay is still settling fees on this account.');
     }
     return blockers;
   }

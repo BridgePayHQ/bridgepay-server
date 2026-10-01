@@ -36,6 +36,10 @@ import {
   MerchantDeviceCredentialSchema,
 } from './schemas/merchant-device-credential.schema';
 import { MerchantAccountClosureService } from './services/merchant-account-closure.service';
+import {
+  MerchantFeeSweep,
+  MerchantFeeSweepSchema,
+} from './schemas/merchant-fee-sweep.schema';
 import { MerchantsService } from './services/merchants.service';
 import { MerchantNotificationsService } from './services/merchant-notifications.service';
 
@@ -73,6 +77,7 @@ describe('MerchantAccountClosureService (integration)', () => {
             name: MerchantDeviceCredential.name,
             schema: MerchantDeviceCredentialSchema,
           },
+          { name: MerchantFeeSweep.name, schema: MerchantFeeSweepSchema },
         ]),
       ],
       providers: [
@@ -288,6 +293,26 @@ describe('MerchantAccountClosureService (integration)', () => {
       .find({ merchant_id: merchantId.toString() })
       .lean();
     expect(logins.every((u) => !u.is_deactivated)).toBe(true);
+  });
+
+  it('money left in a deleted pocket, or a move in flight, also blocks closing', async () => {
+    await purposes.collection.insertOne({
+      merchant_id: merchantId.toString(),
+      name: 'Old Fund',
+      status: PurposeStatus.DELETED,
+      balance_kobo: 2_500,
+    });
+    await purposes.updateOne(
+      { name: 'General' },
+      { $set: { pending_moves: ['m:out'] } },
+    );
+    const { blockers } = await service.status(ownerId.toString());
+    expect(blockers).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('Old Fund'),
+        expect.stringContaining('moving between your pockets'),
+      ]),
+    );
   });
 
   it('the owner can cancel, and operations can decline with a reason', async () => {
