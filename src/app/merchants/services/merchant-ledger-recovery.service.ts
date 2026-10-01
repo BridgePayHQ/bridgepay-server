@@ -31,6 +31,7 @@ import {
 } from '../schemas/merchant-pending-credit.schema';
 import { MerchantNotificationsService } from './merchant-notifications.service';
 import { isSafeHavenMocked } from '../safehaven-mock';
+import { statusQueryKey } from '../status-query-key';
 
 /** A gift younger than this may still be being credited; repair waits. */
 const REPAIR_QUIET_MS = 5 * 60 * 1_000;
@@ -153,7 +154,6 @@ export class MerchantLedgerRecoveryService {
         );
         continue;
       }
-      if (!w.provider_session_id) continue; // never acknowledged; the 24h rule above catches it
       if (
         nextStatusCheckAt(
           w.status_checks,
@@ -209,7 +209,7 @@ export class MerchantLedgerRecoveryService {
     try {
       const result = await this.safeHavenService
         .transfers()
-        .getStatus(w.provider_session_id!);
+        .getStatus(statusQueryKey(w));
       const outcome = await this.withdrawals.applyProviderStatus(
         w,
         statusFromQuery(result),
@@ -550,12 +550,29 @@ export class MerchantLedgerRecoveryService {
           ErrorCodes.TRANSFER_ALREADY_CONFIRMED,
         );
       }
-      if (withdrawal.provider_session_id && !this.isSafeHavenMocked()) {
-        const answer = statusFromQuery(
-          await this.safeHavenService
-            .transfers()
-            .getStatus(withdrawal.provider_session_id),
-        );
+      if (!this.isSafeHavenMocked()) {
+        let answer: string;
+        try {
+          answer = statusFromQuery(
+            await this.safeHavenService
+              .transfers()
+              .getStatus(statusQueryKey(withdrawal)),
+          );
+        } catch (err) {
+          // "Unable to locate record" means SafeHaven never had it; anything
+          // else (it can't be reached) means we don't know, so no refund.
+          const notFound = /unable to locate record/i.test(
+            err instanceof Error ? err.message : String(err),
+          );
+          if (!notFound) {
+            throw new CustomException(
+              'SafeHaven couldn’t be asked about this transfer just now. Try again before refunding.',
+              400,
+              ErrorCodes.TRANSFER_ALREADY_CONFIRMED,
+            );
+          }
+          answer = 'not found';
+        }
         // statusFromQuery gives SafeHaven's word as sent, or 'completed' for NIP 00.
         if (answer.toLowerCase() === 'completed') {
           throw new CustomException(

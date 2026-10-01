@@ -98,10 +98,18 @@ export class TransfersResource extends SafeHavenResourceAbstract {
   /**
    * Query transaction status (TQS)
    */
-  async getStatus(sessionId: string): Promise<TransferResponse> {
+  /**
+   * Transaction status (TQS) by session id, or by our own paymentReference
+   * when there is no session id (SafeHaven accepts either; verified on the
+   * sandbox 1 Oct 2026). Unknown → 400 "Unable to locate record".
+   */
+  async getStatus(
+    key: string | { sessionId?: string; paymentReference?: string },
+  ): Promise<TransferResponse> {
+    const body = typeof key === 'string' ? { sessionId: key } : key;
     const response = await this.client.post<TransferResponse>(
       '/transfers/tqs',
-      { sessionId },
+      body,
     );
     return this.processResponse<TransferResponse>(response);
   }

@@ -327,6 +327,8 @@ export class SafeHavenWebhookService {
           transactionId: data._id,
           payerName: data.debitAccountName,
           narration: data.narration,
+          // SafeHaven marks money coming back from a transfer.
+          isReversal: Boolean(data.isReversed || data.reversalReference),
         },
       );
       if (isMerchantCredit) return;

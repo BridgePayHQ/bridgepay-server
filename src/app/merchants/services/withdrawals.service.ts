@@ -45,6 +45,7 @@ import { classifyProviderFailure, statusFromQuery } from '../provider-outcome';
 import type { TransferFeeBreakdown } from '../transfer-pricing';
 import { isSafeHavenMocked } from '../safehaven-mock';
 import { creditPurpose } from '../purpose-credit';
+import { statusQueryKey } from '../status-query-key';
 
 export const QUOTE_TTL_MS = 10 * 60 * 1_000;
 /** ₦100 — below this SafeHaven's fee would dominate the payout. */
@@ -412,16 +413,11 @@ export class WithdrawalsService {
       await this.applyProviderStatus(withdrawal, status, 'webhook');
       return;
     }
-    if (!withdrawal.provider_session_id) {
-      this.logger.warn(
-        `Transfer webhook for ${reference} before SafeHaven gave a session id; left to the status job`,
-      );
-      return;
-    }
     try {
+      // By SafeHaven's session id, or by our reference when we have none.
       const confirmed = await this.safeHavenService
         .transfers()
-        .getStatus(withdrawal.provider_session_id);
+        .getStatus(statusQueryKey(withdrawal));
       await this.applyProviderStatus(
         withdrawal,
         statusFromQuery(confirmed),

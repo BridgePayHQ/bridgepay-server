@@ -234,6 +234,8 @@ export class DonationsService {
     transactionId?: string;
     payerName?: string;
     narration?: string;
+    /** SafeHaven flagged it as money coming back from a transfer. */
+    isReversal?: boolean;
   }): Promise<boolean> {
     let merchant: MerchantDocument | null = null;
     if (params.safehavenAccountId) {
@@ -295,6 +297,7 @@ export class DonationsService {
             narration: params.narration ?? null,
             status: PendingCreditStatus.PENDING,
             attempts: 0,
+            is_reversal: Boolean(params.isReversal),
             next_check_at: new Date(),
           },
         },
@@ -343,7 +346,7 @@ export class DonationsService {
           }
           const { bookingKey, giftReference, returnedTransfer } =
             statementBooking(match);
-          if (returnedTransfer) {
+          if (returnedTransfer || pending.is_reversal) {
             // A bank sending back one of our own transfers: booking it as a
             // payment would count it twice (it may also be refunded).
             await this.pendingCreditModel.updateOne(
@@ -352,12 +355,14 @@ export class DonationsService {
                 $set: {
                   status: PendingCreditStatus.NEEDS_REVIEW,
                   confirmed_amount_kobo: amountKobo,
-                  last_error: `Money returned for our transfer ${returnedTransfer}; nothing was booked. Mark that transfer reversed in the admin ledger.`,
+                  last_error: returnedTransfer
+                    ? `Money returned for our transfer ${returnedTransfer}; nothing was booked. Mark that transfer reversed in the admin ledger.`
+                    : 'SafeHaven marked this credit as a reversal; nothing was booked. Find the transfer it reverses and mark it reversed in the admin ledger.',
                 },
               },
             );
             this.logger.warn(
-              `Credit ${pending.reference} for merchant ${pending.merchant_id} is ${returnedTransfer} coming back; held for operations`,
+              `Credit ${pending.reference} for merchant ${pending.merchant_id} is ${returnedTransfer ?? 'a reversal'} coming back; held for operations`,
             );
             return PendingCreditStatus.NEEDS_REVIEW;
           }

@@ -274,6 +274,8 @@ describe('Merchant ledger (integration)', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    // No queued status answers carried over from an earlier test.
+    transfers.getStatus.mockReset();
     statement.length = 0;
     accounts.getStatement.mockImplementation(() =>
       Promise.resolve([...statement]),
@@ -643,6 +645,27 @@ describe('Merchant ledger (integration)', () => {
       expect(await balanceOf(building._id)).toBe(200_000 - 500);
     });
 
+    it('holds a credit SafeHaven flags as a reversal instead of booking it', async () => {
+      statement.push({
+        _id: 'tx-rev-flag',
+        type: 'Credit',
+        amount: 800,
+        paymentReference: 'pay-rev-flag',
+        narration: 'Returned',
+      });
+      await donations.handleCreditWebhook({
+        creditAccountNumber: ACCOUNT_NUMBER,
+        amountNaira: 800,
+        reference: 'pay-rev-flag',
+        isReversal: true,
+      });
+      expect(await donationModel.countDocuments({})).toBe(0);
+      const held = await pendingCreditModel.findOne({
+        reference: 'pay-rev-flag',
+      });
+      expect(held!.status).toBe(PendingCreditStatus.NEEDS_REVIEW);
+    });
+
     it('never counts a debit on the statement as a credit', async () => {
       statement.push({
         _id: 'tx-debit',
@@ -987,13 +1010,16 @@ describe('Merchant ledger (integration)', () => {
         .sort({ created_at: 1 })
         .lean();
 
-      // SafeHaven never gave these a session id, so there is nothing to
-      // ask it with: a webhook (which could be forged) settles neither.
-      // They stay held for operations to settle with SafeHaven.
+      // SafeHaven never gave these a session id, so they are looked up by
+      // our own reference. SafeHaven has no final answer yet, so a webhook
+      // (which could be forged) settles neither: they stay held.
+      transfers.getStatus.mockResolvedValue({ responseCode: '09' });
       await withdrawals.applyTransferWebhook(first.reference, 'Completed');
       await withdrawals.applyTransferWebhook(second.reference, 'Failed');
 
-      expect(transfers.getStatus).not.toHaveBeenCalled();
+      expect(transfers.getStatus).toHaveBeenCalledWith({
+        paymentReference: first.reference,
+      });
       expect(await balanceOf(general._id)).toBe(200_000 - 2 * 52_500);
       const after = await withdrawalModel
         .find({})
@@ -1022,7 +1048,9 @@ describe('Merchant ledger (integration)', () => {
       // The webhook says completed; SafeHaven says still in progress (09).
       transfers.getStatus.mockResolvedValueOnce({ responseCode: '09' });
       await withdrawals.applyTransferWebhook(pending.reference, 'Completed');
-      expect(transfers.getStatus).toHaveBeenCalledWith('sess-pending');
+      expect(transfers.getStatus).toHaveBeenCalledWith({
+        sessionId: 'sess-pending',
+      });
       let w = await withdrawalModel.findOne({ reference: pending.reference });
       expect(w!.status).toBe(WithdrawalStatus.PROCESSING);
 
@@ -2125,6 +2153,34 @@ describe('Merchant ledger (integration)', () => {
       expect((await recovery.reconcile(merchant._id.toString())).ok).toBe(true);
     });
 
+    it('a payout SafeHaven gave no session id is chased by our own reference', async () => {
+      await fund(100_000);
+      const quote = await withdrawals.quote(STAFF_ID, {
+        purpose_id: general._id.toString(),
+        amount_kobo: 20_000,
+      });
+      transfers.transfer.mockResolvedValueOnce({ status: 'Pending' });
+      const w = await withdrawals.create(
+        STAFF_ID,
+        { quote_id: quote.quote_id, pin: '1234' },
+        'no-session',
+      );
+      // Straight to the collection: Mongoose won't change created_at.
+      await withdrawalModel.collection.updateOne(
+        { _id: new Types.ObjectId(w.id) },
+        { $set: { created_at: new Date(Date.now() - 10 * 60_000) } },
+      );
+      transfers.getStatus.mockResolvedValue({ responseCode: '00' });
+      await recovery.pollProcessingWithdrawals();
+
+      expect(transfers.getStatus).toHaveBeenCalledWith({
+        paymentReference: w.reference,
+      });
+      expect((await withdrawalModel.findById(w.id).lean())!.status).toBe(
+        WithdrawalStatus.COMPLETED,
+      );
+    });
+
     it('a pending payout is chased by status query and completed when the bank confirms', async () => {
       await fund(100_000);
       transfers.transfer.mockResolvedValueOnce({
@@ -2162,7 +2218,7 @@ describe('Merchant ledger (integration)', () => {
       w = await withdrawalModel.findById(pending.id);
       expect(w!.status).toBe(WithdrawalStatus.COMPLETED);
       expect(await balanceOf(general._id)).toBe(47_500);
-      expect(transfers.getStatus).toHaveBeenCalledWith('sess-p');
+      expect(transfers.getStatus).toHaveBeenCalledWith({ sessionId: 'sess-p' });
     });
 
     it('refunds when the bank confirms failure, and parks after 24 hours without an answer', async () => {

@@ -64,6 +64,10 @@ export class MerchantPendingCredit {
   @Prop({ default: 0 })
   attempts: number;
 
+  /** SafeHaven flagged it as a reversal (isReversed / reversalReference). */
+  @Prop({ default: false })
+  is_reversal: boolean;
+
   @Prop({ type: Date, required: true, index: true })
   next_check_at: Date;
 

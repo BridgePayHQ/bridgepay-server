@@ -25,10 +25,7 @@ import {
   MerchantUser,
   MerchantUserDocument,
 } from '../schemas/merchant-user.schema';
-import {
-  Purpose,
-  PurposeDocument,
-} from '../schemas/purpose.schema';
+import { Purpose, PurposeDocument } from '../schemas/purpose.schema';
 import {
   Withdrawal,
   WithdrawalDocument,

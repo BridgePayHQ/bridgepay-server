@@ -29,6 +29,7 @@ import {
 } from '../fee-sweep';
 import { classifyProviderFailure, statusFromQuery } from '../provider-outcome';
 import { isSafeHavenMocked } from '../safehaven-mock';
+import { statusQueryKey } from '../status-query-key';
 
 /** Sweeps that took, or may have taken, money: they count as swept. */
 const TAKEN = [
@@ -138,11 +139,10 @@ export class MerchantFeeSweepService {
         );
         continue;
       }
-      if (!sweep.provider_session_id) continue;
       try {
         const answer = await this.safeHavenService
           .transfers()
-          .getStatus(sweep.provider_session_id);
+          .getStatus(statusQueryKey(sweep));
         await this.applyStatus(sweep, statusFromQuery(answer));
       } catch (err) {
         this.logger.warn(
