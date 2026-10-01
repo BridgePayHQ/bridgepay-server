@@ -1380,6 +1380,30 @@ describe('Merchant ledger (integration)', () => {
       }
     };
 
+    it('sends one sweep when two start at once (the 02:00 run and an operator)', async () => {
+      await giveSeventy('sweep-race');
+      holds(70_000);
+      transfers.nameEnquiry.mockResolvedValue({
+        sessionId: 'sess-rev',
+        accountName: 'BRIDGEPAY REVENUE',
+      });
+      transfers.transfer.mockResolvedValue({
+        status: 'Completed',
+        sessionId: 'sess-sweep-race',
+      });
+
+      const outcomes = await Promise.all([
+        sweeps.sweepOne(merchant._id.toString()),
+        sweeps.sweepOne(merchant._id.toString()),
+      ]);
+
+      expect(outcomes.filter((o) => o.swept)).toHaveLength(1);
+      expect(transfers.transfer).toHaveBeenCalledTimes(1);
+      // And the lock is released for the next run.
+      const after = await merchantModel.findById(merchant._id).lean();
+      expect(after!.fee_sweep_lock_until).toBeNull();
+    });
+
     it('moves exactly the earned fees to the revenue account, and leaves unannounced money', async () => {
       await giveSeventy('sweep-1');
       // SafeHaven holds the ₦70,000 given, plus ₦10 that never had a webhook.

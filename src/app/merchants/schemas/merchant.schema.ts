@@ -202,6 +202,13 @@ export class Merchant {
   @Prop({ type: Date, required: false, nullable: true, default: null })
   approved_at: Date | null;
 
+  /**
+   * Held while a fee sweep runs for this organisation (merchant-fee-sweep):
+   * one sweep at a time, whoever starts it. Expires on its own after a crash.
+   */
+  @Prop({ type: Date, required: false, nullable: true, default: null })
+  fee_sweep_lock_until: Date | null;
+
   /** The owner asked to close the organisation (Settings → Delete account). */
   @Prop({ type: Date, required: false, nullable: true, default: null })
   closure_requested_at: Date | null;

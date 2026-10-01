@@ -39,6 +39,8 @@ const TAKEN = [
 ];
 /** A sweep still open blocks the next one for that organisation. */
 const OPEN = [FeeSweepStatus.PENDING, FeeSweepStatus.PROCESSING];
+/** How long one organisation's sweep may hold its lock. */
+const SWEEP_LOCK_MS = 10 * 60 * 1_000;
 /** Transfers that have left a purpose but maybe not the account yet. */
 const IN_FLIGHT = [WithdrawalStatus.PROCESSING, WithdrawalStatus.NEEDS_REVIEW];
 /** A processing sweep with no answer after this goes to review. */
@@ -110,6 +112,20 @@ export class MerchantFeeSweepService {
   @Cron(CronExpression.EVERY_10_MINUTES)
   async pollProcessing(): Promise<void> {
     if (!this.isEnabled()) return;
+    // A sweep left PENDING (a crash after asking the bank, before the
+    // answer was saved) is never chased otherwise, and blocks every later
+    // sweep: a person checks it with SafeHaven.
+    const stale = await this.sweepModel.find({
+      status: FeeSweepStatus.PENDING,
+      created_at: { $lt: new Date(Date.now() - SWEEP_LOCK_MS * 3) },
+    });
+    for (const sweep of stale) {
+      await this.settle(
+        sweep,
+        FeeSweepStatus.NEEDS_REVIEW,
+        'Left pending: check with SafeHaven whether it was sent',
+      );
+    }
     const open = await this.sweepModel.find({
       status: FeeSweepStatus.PROCESSING,
     });
@@ -143,11 +159,46 @@ export class MerchantFeeSweepService {
 
   // ─── One organisation ─────────────────────────────────────────────────────
 
-  /** Sizes and sends one organisation's sweep, if there is one to send. */
+  /**
+   * Sizes and sends one organisation's sweep, if there is one to send. One
+   * at a time per organisation: the 02:00 run, an operator's "sweep now"
+   * and a second click all race for the same lock, and only the holder
+   * sizes and sends (two would size the same fees and take them twice).
+   */
   async sweepOne(merchantId: string): Promise<SweepOutcome> {
     const revenueAccount = this.revenueAccount();
     if (!revenueAccount) return { swept: false, reason: 'sweeping is off' };
 
+    const now = new Date();
+    const locked = await this.merchantModel.findOneAndUpdate(
+      {
+        _id: merchantId,
+        $or: [
+          { fee_sweep_lock_until: null },
+          { fee_sweep_lock_until: { $exists: false } },
+          { fee_sweep_lock_until: { $lt: now } },
+        ],
+      },
+      {
+        $set: { fee_sweep_lock_until: new Date(now.getTime() + SWEEP_LOCK_MS) },
+      },
+      { new: true },
+    );
+    if (!locked) return { swept: false, reason: 'a sweep is already running' };
+    try {
+      return await this.sweepLocked(merchantId, revenueAccount);
+    } finally {
+      await this.merchantModel.updateOne(
+        { _id: merchantId },
+        { $set: { fee_sweep_lock_until: null } },
+      );
+    }
+  }
+
+  private async sweepLocked(
+    merchantId: string,
+    revenueAccount: string,
+  ): Promise<SweepOutcome> {
     const merchant = await this.merchantModel.findById(merchantId);
     if (!merchant?.safehaven_id || !merchant.account_number) {
       return { swept: false, reason: 'no SafeHaven account' };
