@@ -17,7 +17,8 @@
  */
 const crypto = require('crypto');
 const bcrypt = require('bcrypt');
-const { MongoClient, ObjectId } = require('mongodb');
+// Through mongoose, which the API image always has.
+const { MongoClient, ObjectId } = require('mongoose').mongo;
 
 const BCRYPT_ROUNDS = 10;
 const email = (process.env.DEMO_EMAIL || 'appreview@bridgepay.com.ng')
