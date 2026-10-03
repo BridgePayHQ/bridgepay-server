@@ -94,7 +94,7 @@ async function main() {
     );
     console.log(`✓ SafeHaven sent a code to the phone on this ${identityType}`);
     if (started && started.providerMessage) {
-      console.log();
+      console.log(`  SafeHaven says: ${started.providerMessage}`);
     }
     console.log('  No text? Press Ctrl+C and run this again in a few minutes to send a new code.');
     let identity;
