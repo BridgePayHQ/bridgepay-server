@@ -86,13 +86,17 @@ async function main() {
     console.log('✓ Email confirmed');
 
     // 3. Identity: SafeHaven texts the phone on the BVN/NIN.
-    await call(
+    const started = await call(
       'POST',
       '/merchant/register/identity',
       { identity_type: identityType, identity_number: identityNumber },
       sessionToken,
     );
     console.log(`✓ SafeHaven sent a code to the phone on this ${identityType}`);
+    if (started && started.providerMessage) {
+      console.log();
+    }
+    console.log('  No text? Press Ctrl+C and run this again in a few minutes to send a new code.');
     let identity;
     for (;;) {
       const otp = (await rl.question('  Code from the text message: ')).trim();
