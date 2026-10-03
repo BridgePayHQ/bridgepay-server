@@ -335,8 +335,8 @@ export class MerchantStaffService {
       from: this.senderAddress(),
       to: member.email,
       subject: `You've been invited to ${merchant.name} on BridgePay`,
-      text: `Hi ${member.firstname},\n\n${inviter} has added you to ${merchant.name} on BridgePay as ${this.article(member.role)} ${role}.\n\nInstall the BridgePay Merchant app, then open this link on your phone within 7 days to set your password:\n\n${link}\n\nIf you weren't expecting this, you can ignore this email.`,
-      html: `<p>Hi ${member.firstname},</p><p>${inviter} has added you to <strong>${merchant.name}</strong> on BridgePay as ${this.article(member.role)} ${role}.</p><p>Install the BridgePay Merchant app, then open this link on your phone within 7 days to set your password:</p><p><a href="${link}">Set your password</a></p><p>If you weren't expecting this, you can ignore this email.</p>`,
+      text: `Hi ${member.firstname},\n\n${inviter} has added you to ${merchant.name} on BridgePay as ${this.article(member.role)} ${role}.\n\nInstall the BridgePay Business app, then open this link on your phone within 7 days to set your password:\n\n${link}\n\nIf you weren't expecting this, you can ignore this email.`,
+      html: `<p>Hi ${member.firstname},</p><p>${inviter} has added you to <strong>${merchant.name}</strong> on BridgePay as ${this.article(member.role)} ${role}.</p><p>Install the BridgePay Business app, then open this link on your phone within 7 days to set your password:</p><p><a href="${link}">Set your password</a></p><p>If you weren't expecting this, you can ignore this email.</p>`,
     });
   }
 
