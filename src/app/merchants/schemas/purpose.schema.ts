@@ -1,6 +1,7 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument } from 'mongoose';
 import mongoosePaginate from 'mongoose-paginate-v2';
+import { WHOLE_KOBO } from './whole-kobo';
 
 export type PurposeDocument = HydratedDocument<Purpose>;
 
@@ -82,7 +83,7 @@ export class Purpose {
    * What the purpose currently holds: money received, minus withdrawals and
    * transfers out, plus or minus moves between purposes.
    */
-  @Prop({ default: 0 })
+  @Prop({ default: 0, validate: WHOLE_KOBO })
   balance_kobo: number;
 
   /**

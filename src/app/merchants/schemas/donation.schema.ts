@@ -2,6 +2,7 @@ import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument } from 'mongoose';
 import type { TransferFeeBreakdown } from '../transfer-pricing';
 import mongoosePaginate from 'mongoose-paginate-v2';
+import { WHOLE_KOBO } from './whole-kobo';
 
 export type DonationDocument = HydratedDocument<Donation>;
 
@@ -43,13 +44,13 @@ export class Donation {
   @Prop({ default: false })
   is_anonymous: boolean;
 
-  @Prop({ required: true })
+  @Prop({ required: true, validate: WHOLE_KOBO })
   amount_kobo: number;
 
-  @Prop({ required: true, default: 0 })
+  @Prop({ required: true, default: 0, validate: WHOLE_KOBO })
   fee_kobo: number;
 
-  @Prop({ required: true })
+  @Prop({ required: true, validate: WHOLE_KOBO })
   net_kobo: number;
 
   /** BridgePay donation reference shown to both sides (SHI-13): BPD-<ulid>. */

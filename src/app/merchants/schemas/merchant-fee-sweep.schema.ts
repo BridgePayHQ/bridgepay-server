@@ -1,5 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument } from 'mongoose';
+import { WHOLE_KOBO } from './whole-kobo';
 
 export type MerchantFeeSweepDocument = HydratedDocument<MerchantFeeSweep>;
 
@@ -32,7 +33,7 @@ export class MerchantFeeSweep {
   @Prop({ required: true, unique: true })
   reference: string;
 
-  @Prop({ required: true })
+  @Prop({ required: true, validate: WHOLE_KOBO })
   amount_kobo: number;
 
   @Prop({
@@ -44,7 +45,7 @@ export class MerchantFeeSweep {
   status: FeeSweepStatus;
 
   /** What the organisation had earned BridgePay in fees when this was sized. */
-  @Prop({ required: true })
+  @Prop({ required: true, validate: WHOLE_KOBO })
   earned_kobo: number;
 
   @Prop({ type: String, required: false, nullable: true, default: null })

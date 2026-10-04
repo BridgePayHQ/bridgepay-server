@@ -1,5 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument } from 'mongoose';
+import { WHOLE_KOBO } from './whole-kobo';
 
 export type PurposeMoveDocument = HydratedDocument<PurposeMove>;
 
@@ -56,7 +57,7 @@ export class PurposeMove {
   @Prop({ required: true, index: true })
   to_purpose_id: string;
 
-  @Prop({ required: true })
+  @Prop({ required: true, validate: WHOLE_KOBO })
   amount_kobo: number;
 
   /** The staff member who asked for it. */

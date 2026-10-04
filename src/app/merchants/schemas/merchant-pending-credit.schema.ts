@@ -1,5 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument } from 'mongoose';
+import { WHOLE_KOBO } from './whole-kobo';
 
 export type MerchantPendingCreditDocument =
   HydratedDocument<MerchantPendingCredit>;
@@ -44,7 +45,7 @@ export class MerchantPendingCredit {
   transaction_id: string | null;
 
   /** What the webhook claimed; only logged against what SafeHaven shows. */
-  @Prop({ required: true })
+  @Prop({ required: true, validate: WHOLE_KOBO })
   claimed_amount_kobo: number;
 
   @Prop({ type: String, required: false, nullable: true, default: null })
@@ -75,7 +76,13 @@ export class MerchantPendingCredit {
   last_error: string | null;
 
   /** The amount booked, from the statement. */
-  @Prop({ type: Number, required: false, nullable: true, default: null })
+  @Prop({
+    type: Number,
+    required: false,
+    nullable: true,
+    default: null,
+    validate: WHOLE_KOBO,
+  })
   confirmed_amount_kobo: number | null;
 
   @Prop({ type: Date, required: false, nullable: true, default: null })

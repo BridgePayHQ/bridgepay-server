@@ -2,6 +2,7 @@ import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument } from 'mongoose';
 import mongoosePaginate from 'mongoose-paginate-v2';
 import type { TransferFeeBreakdown } from '../transfer-pricing';
+import { WHOLE_KOBO } from './whole-kobo';
 
 export type WithdrawalDocument = HydratedDocument<Withdrawal>;
 export type WithdrawalQuoteDocument = HydratedDocument<WithdrawalQuote>;
@@ -58,14 +59,14 @@ export class Withdrawal {
   @Prop({ required: true })
   initiated_by: string;
 
-  @Prop({ required: true })
+  @Prop({ required: true, validate: WHOLE_KOBO })
   amount_kobo: number;
 
-  @Prop({ required: true })
+  @Prop({ required: true, validate: WHOLE_KOBO })
   fee_kobo: number;
 
   /** amount + fee — what left the purpose. */
-  @Prop({ required: true })
+  @Prop({ required: true, validate: WHOLE_KOBO })
   total_debit_kobo: number;
 
   @Prop({
@@ -167,13 +168,13 @@ export class WithdrawalQuote {
   @Prop({ required: true })
   staff_id: string;
 
-  @Prop({ required: true })
+  @Prop({ required: true, validate: WHOLE_KOBO })
   amount_kobo: number;
 
-  @Prop({ required: true })
+  @Prop({ required: true, validate: WHOLE_KOBO })
   fee_kobo: number;
 
-  @Prop({ required: true })
+  @Prop({ required: true, validate: WHOLE_KOBO })
   total_debit_kobo: number;
 
   @Prop({ type: Object, required: true })
