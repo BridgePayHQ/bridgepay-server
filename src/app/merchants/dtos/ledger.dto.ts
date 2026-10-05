@@ -106,23 +106,31 @@ export class AdminMerchantsQueryDto {
   limit?: number = 20;
 }
 
+/**
+ * Approval needs no body. A settlement account (for withdrawals to the
+ * organisation's own bank) may still be given; then all three bank fields
+ * are required and SafeHaven verifies the account by name enquiry.
+ */
 export class ApproveMerchantDto {
-  @ApiProperty({ example: '058' })
+  @ApiPropertyOptional({ example: '058' })
+  @IsOptional()
   @IsString()
   @MinLength(3)
   @MaxLength(6)
-  bank_code: string;
+  bank_code?: string;
 
-  @ApiProperty({ example: 'Guaranty Trust Bank' })
+  @ApiPropertyOptional({ example: 'Guaranty Trust Bank' })
+  @IsOptional()
   @IsString()
   @MinLength(2)
   @MaxLength(80)
-  bank_name: string;
+  bank_name?: string;
 
-  @ApiProperty({ description: '10-digit NUBAN', example: '0123456789' })
+  @ApiPropertyOptional({ description: '10-digit NUBAN', example: '0123456789' })
+  @IsOptional()
   @IsString()
   @Matches(/^\d{10}$/, { message: 'Account number must be 10 digits' })
-  account_number: string;
+  account_number?: string;
 
   @ApiPropertyOptional({
     description:

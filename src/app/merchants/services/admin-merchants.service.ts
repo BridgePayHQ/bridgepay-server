@@ -233,8 +233,36 @@ export class AdminMerchantsService {
    * Activates an organisation with its verified settlement account. The
    * account is confirmed by SafeHaven name enquiry unless SafeHaven is mocked.
    */
-  async approve(merchantId: string, adminId: string, dto: ApproveMerchantDto) {
+  async approve(
+    merchantId: string,
+    adminId: string,
+    dto: ApproveMerchantDto = {},
+  ) {
     const merchant = await this.findMerchant(merchantId);
+
+    // No settlement account: just activate. Transfers go out from the
+    // organisation's own SafeHaven account; withdrawals to its own bank stay
+    // locked until a settlement account is added.
+    if (!dto.bank_code && !dto.bank_name && !dto.account_number) {
+      merchant.status = MerchantStatus.ACTIVE;
+      merchant.approved_at = new Date();
+      await merchant.save();
+      this.notifications.notify({
+        merchantId: merchant._id.toString(),
+        type: MerchantNotificationType.ACCOUNT,
+        title: 'Organisation approved',
+        message: `${merchant.name} is approved. You can now receive payments and send transfers.`,
+      });
+      this.logger.log(`Merchant ${merchantId} approved by admin ${adminId}`);
+      return merchant;
+    }
+    if (!dto.bank_code || !dto.bank_name || !dto.account_number) {
+      throw new ValidationException(
+        'Give the bank, its code and the account number together, or none of them.',
+        { account_number: ['Settlement account details are incomplete.'] },
+        ErrorCodes.VALIDATION_ERROR,
+      );
+    }
 
     let accountName = dto.account_name?.trim() ?? '';
     if (!isSafeHavenMocked(this.configService)) {
