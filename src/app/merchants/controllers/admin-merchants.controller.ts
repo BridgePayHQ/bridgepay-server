@@ -154,6 +154,16 @@ export class AdminMerchantsController {
     return { ...ledger, fees };
   }
 
+  @Get(':id/transactions')
+  @ApiOperation({
+    summary:
+      'One organisation’s payments received and transfers sent for a month (?month=YYYY-MM, default this month)',
+  })
+  @ResponseMessage('Transactions retrieved')
+  async transactions(@Param('id') id: string, @Query() query: MonthQueryDto) {
+    return this.adminMerchantsService.transactions(id, query.month);
+  }
+
   @Get(':id/documents')
   @ApiOperation({
     summary:

@@ -2113,6 +2113,44 @@ describe('Merchant ledger (integration)', () => {
         blocked_reason: expect.stringContaining('approved') as string,
       });
     });
+
+    it('lists payments in and transfers out for operations, newest first', async () => {
+      await fund(general._id, 1_000_000);
+      const quote = await quoteFor(50_000);
+      const sent = await send(quote.quote_id, 'admin-history-1');
+      await donations.record({
+        merchantId: merchant._id.toString(),
+        amountKobo: 100_000,
+        source: DonationSource.APP,
+        donorName: 'Ada Okoro',
+      });
+
+      const history = await admin.transactions(merchant._id.toString());
+
+      expect(history.items.map((i) => i.direction)).toEqual(['in', 'out']);
+      expect(history.items[0]).toMatchObject({
+        kind: 'payment',
+        counterparty: 'Ada O.',
+        bank: 'BridgePay',
+        amount_kobo: 100_000,
+      });
+      expect(history.items[1]).toMatchObject({
+        kind: 'transfer',
+        counterparty: 'ADA OBI VENTURES',
+        account_last4: '0001',
+        amount_kobo: 50_000,
+        fee_kobo: TRANSFER_FEE_KOBO,
+        status: 'completed',
+        reference: sent.reference,
+      });
+      expect(history.totals).toMatchObject({
+        received_kobo: 100_000,
+        received_count: 1,
+        sent_kobo: 50_000,
+        sent_count: 1,
+      });
+      expect(history.truncated).toBe(false);
+    });
   });
 
   // ─── Reporting ────────────────────────────────────────────────────────────

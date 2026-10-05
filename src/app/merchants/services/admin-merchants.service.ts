@@ -15,7 +15,11 @@ import {
   MerchantUser,
   MerchantUserDocument,
 } from '../schemas/merchant-user.schema';
-import { Donation, DonationDocument } from '../schemas/donation.schema';
+import {
+  Donation,
+  DonationDocument,
+  DonationSource,
+} from '../schemas/donation.schema';
 import {
   Withdrawal,
   WithdrawalDocument,
@@ -26,6 +30,9 @@ import { MerchantNotificationsService } from './merchant-notifications.service';
 import { MerchantActivityService } from './merchant-activity.service';
 import { MerchantNotificationType } from '../schemas/merchant-notification.schema';
 import { isSafeHavenMocked } from '../safehaven-mock';
+
+/** The most of each kind listed for one month on the admin Transactions tab. */
+const TRANSACTIONS_PER_MONTH = 500;
 
 export interface MoneyTotals {
   count: number;
@@ -311,6 +318,97 @@ export class AdminMerchantsService {
       `Merchant ${merchantId} suspended by admin ${adminId}: ${reason ?? 'no reason given'}`,
     );
     return merchant;
+  }
+
+  /**
+   * One organisation's money in and out for a month, newest first, for
+   * operations: payments received (with the BridgePay fee) and transfers
+   * and withdrawals sent (with status, reference and fee). Amounts are kobo.
+   */
+  async transactions(merchantId: string, month?: string) {
+    await this.findMerchant(merchantId);
+    const range = this.activity.monthRange(month);
+    const inMonth = {
+      merchant_id: merchantId,
+      created_at: { $gte: range.start, $lt: range.end },
+    };
+    const [donations, withdrawals] = await Promise.all([
+      this.donationModel
+        .find(inMonth)
+        .sort({ created_at: -1 })
+        .limit(TRANSACTIONS_PER_MONTH)
+        .lean(),
+      this.withdrawalModel
+        .find(inMonth)
+        .sort({ created_at: -1 })
+        .limit(TRANSACTIONS_PER_MONTH)
+        .lean(),
+    ]);
+    const names = await this.activity.purposeNames([
+      ...new Set([
+        ...donations.map((d) => d.purpose_id),
+        ...withdrawals.map((w) => w.purpose_id),
+      ]),
+    ]);
+
+    const items = [
+      ...donations.map((d) => ({
+        id: String(d._id),
+        direction: 'in' as const,
+        kind: 'payment' as const,
+        counterparty: d.is_anonymous ? 'Anonymous' : (d.donor_name ?? null),
+        bank:
+          d.source === DonationSource.APP
+            ? 'BridgePay'
+            : (d.payer_bank_code ?? null),
+        purpose: names.get(d.purpose_id) ?? 'Purpose',
+        amount_kobo: d.amount_kobo,
+        fee_kobo: d.fee_kobo,
+        net_kobo: d.net_kobo,
+        status: d.credited_at ? 'credited' : 'pending',
+        reference: d.reference,
+        narration: d.narration ?? null,
+        created_at: d.created_at,
+      })),
+      ...withdrawals.map((w) => ({
+        id: String(w._id),
+        direction: 'out' as const,
+        kind: w.kind,
+        counterparty: w.beneficiary?.account_name ?? null,
+        bank: w.beneficiary?.bank_name ?? null,
+        account_last4: w.beneficiary?.account_number?.slice(-4) ?? null,
+        purpose: names.get(w.purpose_id) ?? 'Purpose',
+        amount_kobo: w.amount_kobo,
+        fee_kobo: w.fee_kobo,
+        net_kobo: w.total_debit_kobo,
+        status: String(w.status).toLowerCase(),
+        reference: w.reference,
+        narration: null,
+        created_at: w.created_at,
+      })),
+    ].sort((a, b) => b.created_at.getTime() - a.created_at.getTime());
+
+    const sum = (rows: { amount_kobo: number }[]) =>
+      rows.reduce((t, r) => t + r.amount_kobo, 0);
+    const paidOut = withdrawals.filter((w) =>
+      ['COMPLETED', 'completed'].includes(String(w.status)),
+    );
+    return {
+      month: range.month,
+      totals: {
+        received_kobo: sum(donations),
+        received_count: donations.length,
+        sent_kobo: sum(paidOut),
+        sent_count: paidOut.length,
+        fees_kobo:
+          donations.reduce((t, d) => t + d.fee_kobo, 0) +
+          paidOut.reduce((t, w) => t + w.fee_kobo, 0),
+      },
+      truncated:
+        donations.length === TRANSACTIONS_PER_MONTH ||
+        withdrawals.length === TRANSACTIONS_PER_MONTH,
+      items,
+    };
   }
 
   private async findMerchant(merchantId: string): Promise<MerchantDocument> {
