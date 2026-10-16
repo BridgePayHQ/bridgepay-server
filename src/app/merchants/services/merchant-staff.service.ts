@@ -32,6 +32,7 @@ import {
 import type { ChangeStaffRoleDto, InviteStaffDto } from '../dtos/staff.dto';
 import { MerchantsService } from './merchants.service';
 import { MerchantNotificationsService } from './merchant-notifications.service';
+import { DEFAULT_RESET_PAGE_URL } from '../reset-page';
 
 /** An invitation link stays good for a week; a resend issues a new one. */
 export const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1_000;
@@ -316,9 +317,10 @@ export class MerchantStaffService {
       },
     );
 
+    // The https password page; email apps won't open the app's own links.
     const base = this.configService.get<string>(
-      'MERCHANT_APP_RESET_URL',
-      'bridgepaymerchant://reset-password',
+      'MERCHANT_RESET_PAGE_URL',
+      DEFAULT_RESET_PAGE_URL,
     );
     const link = `${base}?token=${token}&invite=1`;
     const env = this.configService.get<string>('NODE_ENV');

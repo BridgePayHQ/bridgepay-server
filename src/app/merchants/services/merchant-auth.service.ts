@@ -27,6 +27,7 @@ import {
   MerchantUser,
   MerchantUserDocument,
 } from '../schemas/merchant-user.schema';
+import { DEFAULT_RESET_PAGE_URL } from '../reset-page';
 
 const RESET_TOKEN_TTL_MS = 30 * 60 * 1_000;
 /** Wrong passwords before the account locks, and for how long. */
@@ -428,7 +429,10 @@ export class MerchantAuthService {
       },
     );
 
-    const link = `${this.configService.get<string>('MERCHANT_APP_RESET_URL', 'bridgepaymerchant://reset-password')}?token=${token}`;
+    // An https page, not the app's own link: email apps won't open
+    // bridgepaymerchant:// links. The page hands the token to the app or
+    // sets the password itself (public/reset-password.html).
+    const link = `${this.configService.get<string>('MERCHANT_RESET_PAGE_URL', DEFAULT_RESET_PAGE_URL)}?token=${token}`;
     const env = this.configService.get<string>('NODE_ENV');
     if (env === 'development' || env === 'staging') {
       this.logger.log(
@@ -441,8 +445,8 @@ export class MerchantAuthService {
       from: this.senderAddress(),
       to: staff.email,
       subject: 'Reset your BridgePay password',
-      text: `Hi ${staff.firstname},\n\nWe received a request to reset the password for your BridgePay merchant account. Open this link on your phone within 30 minutes to choose a new password:\n\n${link}\n\nIf you didn’t ask for this, you can ignore this email — your password won’t change.`,
-      html: `<p>Hi ${staff.firstname},</p><p>We received a request to reset the password for your BridgePay merchant account. Open this link on your phone within 30 minutes to choose a new password:</p><p><a href="${link}">Reset password</a></p><p>If you didn’t ask for this, you can ignore this email — your password won’t change.</p>`,
+      text: `Hi ${staff.firstname},\n\nWe received a request to reset the password for your BridgePay Business account. Open this link within 30 minutes to choose a new password:\n\n${link}\n\nIf you didn’t ask for this, you can ignore this email — your password won’t change.`,
+      html: `<p>Hi ${staff.firstname},</p><p>We received a request to reset the password for your BridgePay Business account. Open this link within 30 minutes to choose a new password:</p><p><a href="${link}">Reset password</a></p><p>If you didn’t ask for this, you can ignore this email — your password won’t change.</p>`,
     });
     this.logger.log(
       `Password reset link sent to merchant staff ${staff.email}`,
