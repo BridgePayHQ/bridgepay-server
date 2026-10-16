@@ -445,8 +445,8 @@ export class MerchantAuthService {
       from: this.senderAddress(),
       to: staff.email,
       subject: 'Reset your BridgePay password',
-      text: `Hi ${staff.firstname},\n\nWe received a request to reset the password for your BridgePay Business account. Open this link within 30 minutes to choose a new password:\n\n${link}\n\nIf you didn’t ask for this, you can ignore this email — your password won’t change.`,
-      html: `<p>Hi ${staff.firstname},</p><p>We received a request to reset the password for your BridgePay Business account. Open this link within 30 minutes to choose a new password:</p><p><a href="${link}">Reset password</a></p><p>If you didn’t ask for this, you can ignore this email — your password won’t change.</p>`,
+      text: `Hi ${staff.firstname},\n\nWe received a request to reset the password for your BridgePay Business account. Open this link within 30 minutes to choose a new password:\n\n${link}\n\nIf you didn’t ask for this, you can ignore this email. Your password won’t change.`,
+      html: `<p>Hi ${staff.firstname},</p><p>We received a request to reset the password for your BridgePay Business account. Open this link within 30 minutes to choose a new password:</p><p><a href="${link}">Reset password</a></p><p>If you didn’t ask for this, you can ignore this email. Your password won’t change.</p>`,
     });
     this.logger.log(
       `Password reset link sent to merchant staff ${staff.email}`,

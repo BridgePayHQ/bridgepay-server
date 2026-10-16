@@ -63,8 +63,8 @@ export class OtpService {
       from: `${senderName} <${senderEmail}>`,
       to: email,
       subject: metadata?.isNewIp
-        ? 'Security Alert: New Login — BridgePay'
-        : 'Verify Your Email — BridgePay',
+        ? 'Security Alert: New Login | BridgePay'
+        : 'Verify Your Email | BridgePay',
       html: this.buildEmailVerificationHtml(otp, metadata),
       text: this.buildEmailVerificationText(otp, metadata),
     });
@@ -204,7 +204,7 @@ export class OtpService {
     metadata?: { isNewIp?: boolean; ipAddress?: string },
   ): string {
     const lines = [
-      metadata?.isNewIp ? 'SECURITY ALERT: New Login Detected' : 'BridgePay — Email Verification',
+      metadata?.isNewIp ? 'SECURITY ALERT: New Login Detected' : 'BridgePay | Email Verification',
       '',
       metadata?.isNewIp ? `We detected a login attempt from a new device/location (IP: ${metadata.ipAddress}).` : '',
       metadata?.isNewIp ? 'If this wasn\'t you, secure your account immediately.' : '',
