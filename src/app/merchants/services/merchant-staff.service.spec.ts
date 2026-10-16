@@ -128,7 +128,8 @@ describe('MerchantStaffService', () => {
       expect(mailArgs.to).toBe('ada@gracechapel.org');
       expect(mailArgs.subject).toContain('Grace Chapel');
       expect(mailArgs.text).toMatch(
-        /reset-password\?token=[0-9a-f]{64}&invite=1/,
+        // An https page email apps can open, not the app's own link.
+        /https:\/\/\S+\/public\/reset-password\.html\?token=[0-9a-f]{64}&invite=1/,
       );
       expect(mailArgs.text).toContain('a Treasurer');
     });
