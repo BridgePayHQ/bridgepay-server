@@ -33,6 +33,7 @@ import type { ChangeStaffRoleDto, InviteStaffDto } from '../dtos/staff.dto';
 import { MerchantsService } from './merchants.service';
 import { MerchantNotificationsService } from './merchant-notifications.service';
 import { DEFAULT_RESET_PAGE_URL } from '../reset-page';
+import { emailLink, escapeHtml } from '../email-html';
 
 /** An invitation link stays good for a week; a resend issues a new one. */
 export const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1_000;
@@ -337,8 +338,8 @@ export class MerchantStaffService {
       from: this.senderAddress(),
       to: member.email,
       subject: `You've been invited to ${merchant.name} on BridgePay`,
-      text: `Hi ${member.firstname},\n\n${inviter} has added you to ${merchant.name} on BridgePay as ${this.article(member.role)} ${role}.\n\nInstall the BridgePay Business app, then open this link on your phone within 7 days to set your password:\n\n${link}\n\nIf you weren't expecting this, you can ignore this email.`,
-      html: `<p>Hi ${member.firstname},</p><p>${inviter} has added you to <strong>${merchant.name}</strong> on BridgePay as ${this.article(member.role)} ${role}.</p><p>Install the BridgePay Business app, then open this link on your phone within 7 days to set your password:</p><p><a href="${link}">Set your password</a></p><p>If you weren't expecting this, you can ignore this email.</p>`,
+      text: `Hi ${member.firstname},\n\n${inviter} has added you to ${merchant.name} on BridgePay as ${this.article(member.role)} ${role}.\n\nOpen this link within 7 days to set your password, then sign in to the BridgePay Business app:\n\n${link}\n\nIf you weren't expecting this, you can ignore this email.`,
+      html: `<p>Hi ${escapeHtml(member.firstname)},</p><p>${escapeHtml(inviter)} has added you to <strong>${escapeHtml(merchant.name)}</strong> on BridgePay as ${this.article(member.role)} ${role}.</p><p>Open this link within 7 days to set your password, then sign in to the BridgePay Business app:</p>${emailLink(link, 'Set your password')}<p>If you weren't expecting this, you can ignore this email.</p>`,
     });
   }
 

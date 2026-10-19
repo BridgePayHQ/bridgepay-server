@@ -28,6 +28,7 @@ import {
   MerchantUserDocument,
 } from '../schemas/merchant-user.schema';
 import { DEFAULT_RESET_PAGE_URL } from '../reset-page';
+import { emailLink, escapeHtml } from '../email-html';
 
 const RESET_TOKEN_TTL_MS = 30 * 60 * 1_000;
 /** Wrong passwords before the account locks, and for how long. */
@@ -446,7 +447,7 @@ export class MerchantAuthService {
       to: staff.email,
       subject: 'Reset your BridgePay password',
       text: `Hi ${staff.firstname},\n\nWe received a request to reset the password for your BridgePay Business account. Open this link within 30 minutes to choose a new password:\n\n${link}\n\nIf you didn’t ask for this, you can ignore this email. Your password won’t change.`,
-      html: `<p>Hi ${staff.firstname},</p><p>We received a request to reset the password for your BridgePay Business account. Open this link within 30 minutes to choose a new password:</p><p><a href="${link}">Reset password</a></p><p>If you didn’t ask for this, you can ignore this email. Your password won’t change.</p>`,
+      html: `<p>Hi ${escapeHtml(staff.firstname)},</p><p>We received a request to reset the password for your BridgePay Business account. Open this link within 30 minutes to choose a new password:</p>${emailLink(link, 'Reset password')}<p>If you didn’t ask for this, you can ignore this email. Your password won’t change.</p>`,
     });
     this.logger.log(
       `Password reset link sent to merchant staff ${staff.email}`,

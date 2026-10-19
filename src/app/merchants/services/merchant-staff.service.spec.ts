@@ -132,6 +132,13 @@ describe('MerchantStaffService', () => {
         /https:\/\/\S+\/public\/reset-password\.html\?token=[0-9a-f]{64}&invite=1/,
       );
       expect(mailArgs.text).toContain('a Treasurer');
+      // The link survives strict mail apps: "&" escaped in the HTML, and
+      // the address written out under the button as well.
+      expect(mailArgs.html).toMatch(
+        /href="https:\/\/\S+\/public\/reset-password\.html\?token=[0-9a-f]{64}&amp;invite=1"/,
+      );
+      expect(mailArgs.html).not.toMatch(/&invite=1/);
+      expect(mailArgs.html).toContain('If the button doesn');
     });
 
     it('only lets the owner invite', async () => {
