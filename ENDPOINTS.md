@@ -981,6 +981,57 @@ Update notification delivery preferences. All fields are optional — send only 
 
 ---
 
+### 2.42 Notifications: Register Device Push Token
+
+Registers this device's Expo push token so it can receive FCM push notifications. A user can be
+signed in on multiple devices at once — this adds to the user's set of tokens rather than
+replacing it (deduped, so re-registering the same token is a no-op).
+
+- **URL**: `/users/fcm-token`
+- **Method**: `PATCH`
+- **Auth Required**: Yes (JWT)
+- **Request Body**:
+  ```json
+  {
+    "fcmToken": "ExponentPushToken[xxxxxxxxxxxxxxxxxxxx]"
+  }
+  ```
+- **Success Response**:
+  ```json
+  {
+    "status": "success",
+    "message": "FCM token registered successfully",
+    "data": null
+  }
+  ```
+
+---
+
+### 2.43 Notifications: Remove Device Push Token
+
+Removes this device's Expo push token (e.g. on logout), without affecting tokens registered by
+the user's other devices.
+
+- **URL**: `/users/fcm-token`
+- **Method**: `DELETE`
+- **Auth Required**: Yes (JWT)
+- **Request Body**:
+  ```json
+  {
+    "fcmToken": "ExponentPushToken[xxxxxxxxxxxxxxxxxxxx]"
+  }
+  ```
+- **Success Response**:
+  ```json
+  {
+    "status": "success",
+    "message": "FCM token removed successfully",
+    "data": null
+  }
+  ```
+
+---
+
 ## 🏛️ Merchant (organisations)
 
 > **SafeHaven webhooks for organisations are not trusted on their own.** SafeHaven documents no webhook signature, so a webhook is only a nudge. A credit to an organisation's sub-account is booked only once it appears on that sub-account's SafeHaven statement (`GET /accounts/:id/statement`, matched by session id, payment reference, transaction id or narration part), for the statement's amount; until then it is a pending credit that is looked for again on a back-off for 24 hours, then left `unconfirmed` (nothing credited) for operations. A transfer webhook is settled from SafeHaven's status query (`POST /transfers/tqs`) using the session id SafeHaven returned when the transfer was sent: NIP `00` completes it, an explicit Failed/Reversed refunds it, anything else leaves it open. Consumer wallet credits are handled outside this module and still trust the payload.
@@ -2060,4 +2111,119 @@ Update an existing KYC tier by its level number.
 - **Success Response**:
   ```json
   { "status": "success", "message": "Tier updated successfully", "data": { ... } }
+  ```
+
+---
+
+## 💳 4. Payment Requests
+
+All endpoints require `Authorization: Bearer <token>`.
+
+### 4.1 Create Payment Request
+
+Submit a new payment request. Requires an idempotency key header.
+
+- **URL**: `/api/v1/payment-requests`
+- **Method**: `POST`
+- **Auth Required**: Yes (User JWT)
+- **Headers**: `X-Idempotency-Key: <uuid>`
+- **Request Body**:
+  ```json
+  {
+    "target_amount": 50,
+    "target_currency": "USD",
+    "website_name": "Netflix",
+    "website_url": "https://netflix.com/checkout",
+    "is_checkout_session": false,
+    "username": "user@example.com",
+    "password": "password123",
+    "comments": "Please use the annual plan option"
+  }
+  ```
+- **Success Response**:
+  ```json
+  { "status": "success", "message": "Payment request created successfully", "data": { "_id": "...", "status": "PENDING", "total_ngn_amount": 88800, ... } }
+  ```
+
+### 4.2 Fund Payment Request
+
+Fund a payment request via wallet (immediate) or bank transfer (async).
+
+- **URL**: `/api/v1/payment-requests/:id/fund`
+- **Method**: `POST`
+- **Auth Required**: Yes (User JWT)
+- **Request Body**:
+  ```json
+  { "funding_method": "WALLET" }
+  ```
+  or
+  ```json
+  { "funding_method": "BANK_TRANSFER" }
+  ```
+- **WALLET Response**: Request transitions to `FUNDED`.
+- **BANK_TRANSFER Response**: Returns virtual account details; request transitions to `FUNDING_INITIATED` and auto-funds on webhook credit.
+
+### 4.3 List Payment Requests
+
+Get paginated list of all payment requests for the authenticated user.
+
+- **URL**: `/api/v1/payment-requests`
+- **Method**: `GET`
+- **Auth Required**: Yes (User JWT)
+- **Query Params**: `page`, `limit`, `sort`, `status` (optional filter)
+- **Success Response**: Paginated list of payment requests.
+
+### 4.4 Get Payment Request _(deprecated)_
+
+Retrieve a single payment request by ID. **Deprecated** — use `GET /api/v1/payment-requests/:id/view` instead. Returns a `Deprecation: true` response header.
+
+- **URL**: `/api/v1/payment-requests/:id`
+- **Method**: `GET`
+- **Auth Required**: Yes (User JWT)
+
+### 4.4a Get Payment Request (v2)
+
+Retrieve a single payment request by ID. Replaces the deprecated `GET /:id` endpoint — no HATEOAS links overhead.
+
+- **URL**: `/api/v1/payment-requests/:id/view`
+- **Method**: `GET`
+- **Auth Required**: Yes (User JWT)
+- **Success Response**: Payment request object.
+
+### 4.5 Cancel Payment Request
+
+Cancel a PENDING or FUNDING_INITIATED payment request.
+
+- **URL**: `/api/v1/payment-requests/:id`
+- **Method**: `DELETE`
+- **Auth Required**: Yes (User JWT)
+- **Success Response**: Request transitions to `CANCELLED`.
+
+### 4.6 Confirm Payment Request
+
+Confirm the assistant completed the request. Releases the assistant's commission. Only requests in `AWAITING_CONFIRMATION` can be confirmed.
+
+- **URL**: `/api/v1/payment-requests/:id/confirm`
+- **Method**: `POST`
+- **Auth Required**: Yes (User JWT)
+- **Success Response**:
+  ```json
+  { "status": "success", "message": "Payment request confirmed successfully", "data": { ... } }
+  ```
+
+### 4.7 Dispute Payment Request
+
+Dispute a request the assistant marked as completed. Moves it to `DISPUTED` for admin review. Only requests in `AWAITING_CONFIRMATION` can be disputed.
+
+- **URL**: `/api/v1/payment-requests/:id/dispute`
+- **Method**: `POST`
+- **Auth Required**: Yes (User JWT)
+- **Request Body**:
+  ```json
+  { "reason": "The item I ordered was not delivered" }
+  ```
+  `reason` is required, max 500 characters.
+- **Success Response**:
+  ```json
+  { "status": "success", "message": "Dispute submitted successfully", "data": { ... } }
   ```
