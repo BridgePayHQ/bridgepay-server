@@ -1438,6 +1438,12 @@ Every organisation type (business and non-profit) can send money from a purpose 
 - **Create** — `POST /merchant/transfers` (10 a minute)
   Header `X-Idempotency-Key`; body `{ "quote_id": "...", "pin": "1234" }`. Same response as creating a withdrawal, with `"kind": "transfer"`. A quote made by `/merchant/withdrawals/quote` is refused with `404`. The recipient's statement reads `<organisation name>: <narration>`, or `Transfer from <organisation name>` without a note.
 
+### Admin: Bank Logos
+
+- **URL**: `/admin/banks/logos` (`GET`, admin roles)
+- **Success Response**: `{ "data": { "by_code": { "000013": "/public/bank-logos/guaranty-trust-bank.png", ... }, "by_name": { "guaranty trust": "/public/bank-logos/guaranty-trust-bank.png", "gtbank": "...", ... } } }`
+- The logo index the transfer bank lists use (`src/app/merchants/bank-logos.ts`), for screens that only know a bank's code or name. Look up by NIP code first, then by the name normalised as `normaliseBankName` does (lower case, `&` → `and`, punctuation removed, the words plc, limited, ltd, nigeria, nig, of, the, bank, banks, mfb, microfinance, company, co dropped). Paths are on this server: prefix them with the server origin, not `/api/v1`. No SafeHaven call.
+
 ### Admin: Merchants
 
 - **URL**: `/admin/merchants?status=&search=&page=&limit=` (`GET`), `/admin/merchants/:id` (`GET`), `/admin/merchants/overview?month=YYYY-MM` (`GET`)

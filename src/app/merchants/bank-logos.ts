@@ -94,3 +94,21 @@ export function logoFor(
     null
   );
 }
+
+/**
+ * The whole index as plain objects, for apps with no bank list of their own
+ * (the admin dashboard): code → logo path and normalised name → logo path,
+ * the checked aliases folded in. The app normalises a bank name the same way
+ * as normaliseBankName before looking it up.
+ */
+export function bankLogoDirectory(index: BankLogoIndex = BANK_LOGOS): {
+  by_code: Record<string, string>;
+  by_name: Record<string, string>;
+} {
+  const byName = Object.fromEntries(index.byName);
+  for (const [alias, target] of Object.entries(ALIASES)) {
+    const path = index.byName.get(target);
+    if (path && !(alias in byName)) byName[alias] = path;
+  }
+  return { by_code: Object.fromEntries(index.byCode), by_name: byName };
+}
