@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import { formatKobo, koboToNaira, nairaToKobo } from '@common/utils/money.util';
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ConfigService } from '@nestjs/config';
@@ -40,6 +41,7 @@ import {
 import { TierService } from '../../master/kyc/services/tier.service';
 import { TierLevel } from '../../master/kyc/schemas/tier.schema';
 import { FeeService, FeeBreakdown } from './fee.service';
+import { logoFor } from '../../merchants/bank-logos';
 
 @Injectable()
 export class TransfersService {
@@ -64,8 +66,14 @@ export class TransfersService {
 
   // ── Step 0: Bank List ────────────────────────────────────────────────────
 
+  /**
+   * SafeHaven's banks, each with `logo_url`: a path on this server
+   * (/public/bank-logos/…) or null, the same logos the merchant bank list
+   * carries. The apps prefix it with the server origin.
+   */
   async getBanks() {
-    return this.safeHavenService.transfers().getBanks();
+    const banks = await this.safeHavenService.transfers().getBanks();
+    return banks.map((bank) => ({ ...bank, logo_url: logoFor(bank) }));
   }
 
   // ── Step 1: Resolve Recipient ─────────────────────────────────────────────
@@ -220,7 +228,7 @@ export class TransfersService {
       };
     }
 
-    const amountInKobo = Math.round(dto.amount * 100);
+    const amountInKobo = nairaToKobo(dto.amount);
 
     const sender = await this.userModel.findById(senderId);
     if (!sender) {
@@ -256,7 +264,7 @@ export class TransfersService {
       type,
       dto.amount,
     );
-    const feeKobo = Math.round(fees.total_bridgepay * 100);
+    const feeKobo = nairaToKobo(fees.total_bridgepay);
 
     const senderWallet = await this.walletService.findByUserId(senderId);
     if (!senderWallet || senderWallet.balance < amountInKobo + feeKobo) {
@@ -422,9 +430,9 @@ export class TransfersService {
     const fees = this.feeService.calculate(
       sender.tier as TierLevel,
       pendingTx.type,
-      amount / 100,
+      koboToNaira(amount),
     );
-    const feeKobo = Math.round(fees.total_bridgepay * 100);
+    const feeKobo = nairaToKobo(fees.total_bridgepay);
     const totalDebit = amount + feeKobo;
 
     // 5. Balance sufficiency check — fail fast before any external calls
@@ -463,7 +471,7 @@ export class TransfersService {
     fees: FeeBreakdown,
   ): Promise<Record<string, unknown>> {
     // Step A: Debit sender atomically — amount + BridgePay fee (in kobo)
-    const feeKobo = Math.round(fees.total_bridgepay * 100);
+    const feeKobo = nairaToKobo(fees.total_bridgepay);
     const debitResult = await this.walletService.atomicDebit(
       senderId,
       amount + feeKobo,
@@ -507,9 +515,7 @@ export class TransfersService {
             outcome: 'success',
             reference: senderAccount.safehaven_id,
           });
-          const shBalanceKobo = Math.round(
-            (shAccount.accountBalance ?? 0) * 100,
-          );
+          const shBalanceKobo = nairaToKobo(shAccount.accountBalance ?? 0);
           if (shBalanceKobo < amount) {
             throw new CustomException(
               'Your virtual account balance at SafeHaven is insufficient for this transfer. ' +
@@ -598,8 +604,12 @@ export class TransfersService {
       const shFeesNaira = (shResp.fees as number) ?? 0;
       const shVatNaira = (shResp.vat as number) ?? 0;
       const shStampDutyNaira = (shResp.stampDuty as number) ?? 0;
-      const shTotalChargesNaira = shFeesNaira + shVatNaira + shStampDutyNaira;
-      const shTotalChargesKobo = Math.round(shTotalChargesNaira * 100);
+      // Convert each component to kobo before summing — float naira sums
+      // (e.g. 10.75 + 0.81) can drift before rounding.
+      const shTotalChargesKobo =
+        nairaToKobo(shFeesNaira) +
+        nairaToKobo(shVatNaira) +
+        nairaToKobo(shStampDutyNaira);
 
       let finalBalanceKobo = debitResult.balance;
       if (shTotalChargesKobo > 0) {
@@ -660,7 +670,7 @@ export class TransfersService {
         reference_id: pendingTx._id.toString(),
         reference_type: 'transaction',
         metadata: {
-          balance: `₦${(pendingTx.balance / 100).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+          balance: `₦${formatKobo(pendingTx.balance)}`,
         },
       });
 
@@ -670,7 +680,7 @@ export class TransfersService {
       return this.formatTxResponse(pendingTx);
     } catch (error) {
       // Re-credit the full debited amount (transfer + fee)
-      const feeKobo = Math.round(fees.total_bridgepay * 100);
+      const feeKobo = nairaToKobo(fees.total_bridgepay);
       await this.walletService.atomicCredit(senderId, amount + feeKobo);
       this.logger.error(
         `External transfer failed, sender re-credited: ref=${pendingTx.reference}, error=${error instanceof Error ? error.message : String(error)}`,
@@ -783,12 +793,12 @@ export class TransfersService {
 
     return {
       ...obj,
-      amount: amountKobo / 100,
+      amount: koboToNaira(amountKobo),
       balance:
         balanceKobo != null && balanceKobo !== undefined
-          ? balanceKobo / 100
+          ? koboToNaira(balanceKobo)
           : null,
-      total_deductible: amountKobo / 100 + totalBridgepayFee,
+      total_deductible: koboToNaira(amountKobo) + totalBridgepayFee,
     };
   }
 
@@ -825,7 +835,7 @@ export class TransfersService {
     }
 
     // Step A: Debit sender atomically — amount + BridgePay fee (in kobo)
-    const feeKobo = Math.round(fees.total_bridgepay * 100);
+    const feeKobo = nairaToKobo(fees.total_bridgepay);
     const debitResult = await this.walletService.atomicDebit(
       senderId,
       amount + feeKobo,
@@ -1003,7 +1013,7 @@ export class TransfersService {
         reference_id: pendingTx._id.toString(),
         reference_type: 'transaction',
         metadata: {
-          balance: `₦${(pendingTx.balance / 100).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+          balance: `₦${formatKobo(pendingTx.balance)}`,
         },
       });
 
@@ -1015,7 +1025,7 @@ export class TransfersService {
         reference_id: pendingTx._id.toString(),
         reference_type: 'transaction',
         metadata: {
-          balance: `₦${(creditResult.balance / 100).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+          balance: `₦${formatKobo(creditResult.balance)}`,
         },
       });
 
@@ -1029,7 +1039,7 @@ export class TransfersService {
       return this.formatTxResponse(pendingTx);
     } catch (error) {
       // Re-credit the full debited amount (transfer + fee)
-      const feeKobo = Math.round(fees.total_bridgepay * 100);
+      const feeKobo = nairaToKobo(fees.total_bridgepay);
       await this.walletService.atomicCredit(senderId, amount + feeKobo);
       this.logger.error(
         `Book transfer failed, sender re-credited: ref=${pendingTx.reference}, error=${error instanceof Error ? error.message : String(error)}`,

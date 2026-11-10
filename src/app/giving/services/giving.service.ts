@@ -1,4 +1,5 @@
 import * as bcrypt from 'bcrypt';
+import { formatKobo, koboToNaira } from '@common/utils/money.util';
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
@@ -217,7 +218,7 @@ export class GivingService {
         organisation_name: merchant.name,
         purpose_id: purpose._id.toString(),
         purpose_name: purpose.name,
-        amount_naira: dto.amount_kobo / 100,
+        amount_naira: koboToNaira(dto.amount_kobo),
         anonymous: Boolean(dto.anonymous),
         recipient_account_number: merchant.account_number,
         recipient_name: merchant.name,
@@ -343,7 +344,7 @@ export class GivingService {
       receiver_id: userId,
       activity_type: NotificationActivityType.TRANSFER,
       title: 'Gift sent',
-      message: `Your gift of ₦${(dto.amount_kobo / 100).toLocaleString('en-NG')} to ${merchant.name} (${purpose.name}) was successful.`,
+      message: `Your gift of ₦${formatKobo(dto.amount_kobo)} to ${merchant.name} (${purpose.name}) was successful.`,
       reference_id: tx._id.toString(),
       reference_type: 'transaction',
       metadata: { donation_reference: donation.reference },
@@ -382,7 +383,7 @@ export class GivingService {
       beneficiaryAccountNumber: merchant.account_number!,
       beneficiaryAccountName: enquiry.accountName,
       beneficiaryBankCode: bankCode,
-      amount: amountKobo / 100,
+      amount: koboToNaira(amountKobo),
       narration: narration.slice(0, 100),
       paymentReference: reference,
       saveBeneficiary: false,

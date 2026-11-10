@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import { koboToNaira, nairaToKobo } from '@common/utils/money.util';
 import * as bcrypt from 'bcrypt';
 import {
   Injectable,
@@ -293,7 +294,7 @@ export class AssistantService {
       );
     }
 
-    const amountKobo = Math.round(dto.amount * 100);
+    const amountKobo = nairaToKobo(dto.amount);
     const reference = `ASST-WD-${ulid()}`;
     const hashedIdempotencyKey = idempotencyKey
       ? createHash('sha256').update(idempotencyKey).digest('hex')
@@ -614,7 +615,7 @@ export class AssistantService {
         const liveAccount = await this.safeHavenService
           .accounts()
           .getAccount(assistant.safehaven_id);
-        balance_kobo = Math.round((liveAccount.accountBalance ?? 0) * 100);
+        balance_kobo = nairaToKobo(liveAccount.accountBalance ?? 0);
       } catch {
         this.logger.warn(`Could not fetch live balance for assistant=${assistantId}`);
       }
@@ -717,7 +718,7 @@ export class AssistantService {
       accountNumber: assistant.payout_account.account_number,
     });
 
-    const amountKobo = Math.round(dto.amount * 100);
+    const amountKobo = nairaToKobo(dto.amount);
     const reference = `ASST-CWD-${ulid()}`;
     const hashedIdempotencyKey = idempotencyKey
       ? createHash('sha256').update(idempotencyKey).digest('hex')
@@ -907,7 +908,7 @@ export class AssistantService {
   private formatSummary(tx: TransactionDocument) {
     return {
       _id: tx._id.toString(),
-      amount: tx.amount / 100,
+      amount: koboToNaira(tx.amount),
       recipient: tx.meta.recipient_name as string,
       bank: tx.meta.bank_name as string,
     };
@@ -919,7 +920,7 @@ export class AssistantService {
   ) {
     return {
       transaction_id: tx._id.toString(),
-      amount: tx.amount / 100,
+      amount: koboToNaira(tx.amount),
       recipient_name: payoutAccount?.account_name ?? (tx.meta.recipient_name as string),
       bank_name: payoutAccount?.bank_name ?? (tx.meta.bank_name as string),
       account_number: payoutAccount?.account_number ?? (tx.meta.recipient_account_number as string),

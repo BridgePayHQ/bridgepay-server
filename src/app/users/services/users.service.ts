@@ -1,4 +1,5 @@
 import * as moment from 'moment';
+import { feeKoboExpr, koboToNaira, nairaToKobo } from '@common/utils/money.util';
 // import { Convert } from 'easy-currencies';
 import {
   BadRequestException,
@@ -90,7 +91,7 @@ export class UsersService {
       this.accountModel.findOne({ user_id: userId }),
     ]);
 
-    let nairaBalance = wallet ? wallet.balance / 100 : 0;
+    let nairaBalance = wallet ? koboToNaira(wallet.balance) : 0;
     let accountStatus: string | null = null;
     let canDebit: boolean | null = null;
     let canCredit: boolean | null = null;
@@ -121,7 +122,7 @@ export class UsersService {
         // subsequent transfer checks pass. We never sync downward here; debits
         // are handled by the account.debit webhook.
         const shBalanceNaira = liveAccount.accountBalance ?? nairaBalance;
-        const shBalanceKobo = Math.round(shBalanceNaira * 100);
+        const shBalanceKobo = nairaToKobo(shBalanceNaira);
         nairaBalance = shBalanceNaira;
 
         if (wallet && shBalanceKobo > wallet.balance) {
@@ -310,7 +311,9 @@ export class UsersService {
           _id: '$mode',
           total: {
             $sum: {
-              $add: ['$amount', { $ifNull: ['$fee.total_bridgepay', 0] }],
+              // Both operands in kobo (fee was previously added in naira,
+              // undercounting fees 100x after the / 100 below).
+              $add: ['$amount', feeKoboExpr('total_bridgepay')],
             },
           },
         },
@@ -321,8 +324,8 @@ export class UsersService {
     const outflow = aggregation.find((a) => a._id === 'DEBIT')?.total || 0;
 
     return {
-      total_inflow: inflow / 100,
-      total_outflow: outflow / 100,
+      total_inflow: koboToNaira(inflow),
+      total_outflow: koboToNaira(outflow),
     };
   }
 

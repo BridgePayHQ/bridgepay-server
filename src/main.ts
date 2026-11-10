@@ -14,6 +14,19 @@ import { AppExceptionFilter } from './common/exceptions/app.exception-filter';
 import { ResponseInterceptor } from './common/interceptors/response.interceptor';
 import { XssSanitizationPipe } from './common/pipes/xss.pipe';
 import { winstonLogger } from './config/logger.config';
+import * as dns from 'dns';
+
+// On some Windows networks (IPv6 link-local DNS like fe80::1) Node's resolver
+// falls back to 127.0.0.1, which breaks mongodb+srv:// SRV lookups with
+// "querySrv ECONNREFUSED". If only loopback resolvers are visible, use public
+// ones. Override with DNS_SERVERS=1.1.1.1,8.8.8.8 if needed.
+const dnsOverride = process.env.DNS_SERVERS?.split(',').map((s) => s.trim());
+const onlyLoopbackDns = dns
+  .getServers()
+  .every((s) => s.startsWith('127.') || s === '::1');
+if (dnsOverride?.length || onlyLoopbackDns) {
+  dns.setServers(dnsOverride?.length ? dnsOverride : ['1.1.1.1', '8.8.8.8']);
+}
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {

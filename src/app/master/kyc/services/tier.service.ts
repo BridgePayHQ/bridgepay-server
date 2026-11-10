@@ -1,4 +1,5 @@
 import * as moment from 'moment';
+import { formatKobo, koboToNaira } from '@common/utils/money.util';
 import { Injectable, OnModuleInit, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
@@ -339,7 +340,7 @@ export class TierService implements OnModuleInit {
     if (amountKobo > tier.limits.single_limit) {
       return {
         allowed: false,
-        reason: `Amount exceeds single transaction limit of ₦${tier.limits.single_limit / 100}`,
+        reason: `Amount exceeds single transaction limit of ₦${formatKobo(tier.limits.single_limit)}`,
       };
     }
 
@@ -378,8 +379,8 @@ export class TierService implements OnModuleInit {
 
     const dailyTotal = result?.total ?? 0;
     if (dailyTotal + amountKobo > dailyLimit) {
-      const limitNaira = dailyLimit / 100;
-      const usedNaira = dailyTotal / 100;
+      const limitNaira = koboToNaira(dailyLimit);
+      const usedNaira = koboToNaira(dailyTotal);
       return {
         allowed: false,
         reason: `Daily transfer limit of ₦${limitNaira.toLocaleString()} reached (₦${usedNaira.toLocaleString()} used today). Upgrade your KYC tier to continue.`,

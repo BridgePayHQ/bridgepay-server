@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { formatKobo } from '@common/utils/money.util';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectModel } from '@nestjs/mongoose';
@@ -145,7 +146,7 @@ export class GivingRecoveryService {
         receiver_id: tx.user_id,
         activity_type: NotificationActivityType.TRANSFER,
         title: 'Gift being looked at',
-        message: `We haven’t had a final answer from the bank on your gift of ₦${(tx.amount / 100).toLocaleString('en-NG')}. BridgePay is checking it and will let you know.`,
+        message: `We haven’t had a final answer from the bank on your gift of ₦${formatKobo(tx.amount)}. BridgePay is checking it and will let you know.`,
         reference_id: tx._id.toString(),
         reference_type: 'transaction',
       });
@@ -207,7 +208,7 @@ export class GivingRecoveryService {
       receiver_id: tx.user_id,
       activity_type: NotificationActivityType.TRANSFER,
       title: 'Gift refunded',
-      message: `Your gift of ₦${(tx.amount / 100).toLocaleString('en-NG')} could not be delivered and the money is back in your wallet.`,
+      message: `Your gift of ₦${formatKobo(tx.amount)} could not be delivered and the money is back in your wallet.`,
       reference_id: tx._id.toString(),
       reference_type: 'transaction',
     });

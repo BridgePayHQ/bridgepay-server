@@ -50,7 +50,7 @@ describe('MerchantStaffService', () => {
   const mail = {
     sendMail: jest.fn<
       Promise<void>,
-      [{ to: string; subject: string; text: string }]
+      [{ to: string; subject: string; text: string; html?: string }]
     >(),
   };
   const refreshTokens = { revokeAllForUser: jest.fn() };

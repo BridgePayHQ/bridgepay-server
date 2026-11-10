@@ -1,4 +1,5 @@
 import * as moment from 'moment';
+import { koboToNaira, nairaToKobo } from '@common/utils/money.util';
 import { createHash } from 'crypto';
 import { IsObject, IsOptional, IsString } from 'class-validator';
 import { Injectable, Logger } from '@nestjs/common';
@@ -373,7 +374,7 @@ export class SafeHavenWebhookService {
       }
     }
 
-    const amountInKobo = Math.round(data.amount! * 100);
+    const amountInKobo = nairaToKobo(data.amount!);
 
     // ── Claim idempotency slot before touching the wallet ─────────────────────
     let tx: TransactionDocument;
@@ -430,7 +431,8 @@ export class SafeHavenWebhookService {
 
     // ── Credit the wallet ─────────────────────────────────────────────────────
     const netAmountNaira = data.amount! - (data.fees ?? 0);
-    const netAmountInKobo = Math.round(netAmountNaira * 100);
+    // Convert components to kobo before subtracting to avoid float drift.
+    const netAmountInKobo = nairaToKobo(data.amount) - nairaToKobo(data.fees);
 
     const updatedWallet = await this.walletModel.findOneAndUpdate(
       { _id: wallet._id },
@@ -551,7 +553,7 @@ export class SafeHavenWebhookService {
           const amountNaira =
             typeof meta?.amount_naira === 'number'
               ? meta.amount_naira
-              : existingTx.amount / 100;
+              : koboToNaira(existingTx.amount);
 
           // Get updated wallet for balance emission and metadata
           const wallet = await this.walletModel.findOne({
@@ -600,7 +602,7 @@ export class SafeHavenWebhookService {
       return;
     }
 
-    const amountInKobo = Math.round(data.amount! * 100);
+    const amountInKobo = nairaToKobo(data.amount!);
     const txReference =
       data.paymentReference ?? data.sessionId ?? `SH-DR-${ulid()}`;
     const hashedIdempotencyKey = createHash('sha256')
@@ -657,9 +659,12 @@ export class SafeHavenWebhookService {
     }
 
     // Debit the wallet with a balance guard to prevent going negative.
-    const grossAmountNaira =
-      data.amount! + (data.fees ?? 0) + (data.vat ?? 0) + (data.stampDuty ?? 0);
-    const grossAmountInKobo = Math.round(grossAmountNaira * 100);
+    // Convert each component to kobo before summing to avoid float drift.
+    const grossAmountInKobo =
+      nairaToKobo(data.amount) +
+      nairaToKobo(data.fees) +
+      nairaToKobo(data.vat) +
+      nairaToKobo(data.stampDuty);
 
     const updatedWallet = await this.walletModel.findOneAndUpdate(
       { _id: wallet._id, balance: { $gte: grossAmountInKobo } },

@@ -540,9 +540,12 @@ Get list of supported banks.
   ```json
   {
     "status": "success",
-    "data": [{ "bank_name": "Safe Haven MFB", "bank_code": "000013" }]
+    "data": [
+      { "_id": "...", "name": "GTBank", "bankCode": "000013", "code": "000013", "logo_url": "/public/bank-logos/guaranty-trust-bank.png" }
+    ]
   }
   ```
+  `logo_url` is a path on this server (prefix it with the server origin, not `/api/v1`), or `null` when no logo is known; the app then shows the bank's initial. Same logos as `GET /merchant/transfers/banks` (see `src/app/merchants/bank-logos.ts`).
 
 ### 2.22 Transfers: Resolve Recipient
 
