@@ -796,6 +796,25 @@ export class PaymentRequestsService {
       );
     }
 
+    // A tiny request can earn no commission (25% of ₦0.50 rounds to ₦0.00).
+    // SafeHaven rejects a ₦0 transfer, which used to make such a request
+    // impossible to confirm: complete it with nothing to pay out.
+    if ((pr.commission_kobo ?? 0) <= 0) {
+      const completedWithoutPayout = await this.paymentRequestModel.findByIdAndUpdate(
+        pr._id,
+        {
+          status: PaymentRequestStatus.COMPLETED,
+          completed_at: new Date(),
+          ...(triggeredBy === 'auto' ? { auto_completed: true } : {}),
+        },
+        { new: true },
+      );
+      this.logger.log(
+        `PR ${String(pr._id)} completed with no commission to pay (commission_kobo=${pr.commission_kobo ?? 0}), triggered_by=${triggeredBy}`,
+      );
+      return completedWithoutPayout as PaymentRequestDocument;
+    }
+
     const assistant = await this.assistantModel
       .findById(pr.assigned_assistant_id)
       .select('account_number bank safehaven_id firstname lastname');
@@ -868,7 +887,7 @@ export class PaymentRequestsService {
       );
     }
 
-    await this.transactionModel.create({
+    const commissionTx = await this.transactionModel.create({
       user_id: pr.assigned_assistant_id,
       amount: pr.commission_kobo ?? 0,
       fee: {
@@ -910,7 +929,9 @@ export class PaymentRequestsService {
       activity_type: NotificationActivityType.CREDIT,
       title: 'Commission Paid',
       message: `Your commission of ₦${commissionNgn.toLocaleString('en-NG', { minimumFractionDigits: 2 })} for ${pr.website_name} has been sent to your account.`,
-      reference_id: reference,
+      // The transaction's id: reference_id must be an ObjectId (the transfer
+      // reference string made the notification fail to save).
+      reference_id: String((commissionTx as unknown as { _id: unknown })._id),
       reference_type: 'transaction',
       metadata: { payment_request_id: String(pr._id), triggered_by: triggeredBy },
     });
@@ -1009,7 +1030,7 @@ export class PaymentRequestsService {
             const transferResponse = await this.safeHavenService.transfers().transfer(transferPayload);
 
             if (transferResponse.status !== 'Failed') {
-              await this.transactionModel.create({
+              const commissionTx = await this.transactionModel.create({
                 user_id: pr.assigned_assistant_id,
                 amount: pr.commission_kobo ?? 0,
                 fee: { bridgepay_fee: 0, vat: 0, total_bridgepay: 0, safehaven_fee: 0, safehaven_vat: 0, safehaven_stamp_duty: 0 },
@@ -1025,10 +1046,11 @@ export class PaymentRequestsService {
 
               await this.notificationService.enqueueNotification({
                 receiver_id: pr.assigned_assistant_id,
+                receiver_type: 'assistant',
                 activity_type: NotificationActivityType.CREDIT,
                 title: 'Commission Paid',
                 message: `Your commission of ₦${commissionNgn.toLocaleString()} for ${pr.website_name} has been paid following dispute resolution.`,
-                reference_id: reference,
+                reference_id: String((commissionTx as unknown as { _id: unknown })._id),
                 reference_type: 'transaction',
                 metadata: {},
               });
@@ -1822,7 +1844,7 @@ export class PaymentRequestsService {
     }
 
     const refundRef = `BPT-REF-${ulid()}`;
-    await this.transactionModel.create({
+    const refundTx = await this.transactionModel.create({
       user_id: pr.user_id,
       amount: totalKobo,
       fee: {
@@ -1852,7 +1874,7 @@ export class PaymentRequestsService {
       activity_type: NotificationActivityType.CREDIT,
       title: 'Payment Request Refunded',
       message: `Your payment request for ${pr.website_name} was unsuccessful. ₦${totalNgn.toLocaleString()} has been refunded to your wallet.`,
-      reference_id: refundRef,
+      reference_id: String((refundTx as unknown as { _id: unknown })._id),
       reference_type: 'transaction',
       metadata: { balance: creditResult.balance },
     });

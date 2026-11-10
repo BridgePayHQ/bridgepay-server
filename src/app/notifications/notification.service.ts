@@ -71,6 +71,19 @@ export class NotificationService {
    * Saves a notification to the database synchronously, then enqueues it for delivery
    */
   async enqueueNotification(payload: NotificationPayload) {
+    // reference_id is stored as an ObjectId. A non-ObjectId (e.g. a transfer
+    // reference string) used to throw and drop the whole notification; keep
+    // it in metadata instead and still deliver.
+    if (payload.reference_id && !Types.ObjectId.isValid(payload.reference_id)) {
+      this.logger.warn(
+        `Notification "${payload.title}" has a non-ObjectId reference_id (${payload.reference_id}); keeping it in metadata.reference.`,
+      );
+      payload = {
+        ...payload,
+        reference_id: undefined,
+        metadata: { ...(payload.metadata ?? {}), reference: payload.reference_id },
+      };
+    }
     try {
       this.logger.debug(`Synchronously saving notification for user: ${payload.receiver_id}`);
 
