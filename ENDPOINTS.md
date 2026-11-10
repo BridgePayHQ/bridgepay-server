@@ -1043,6 +1043,17 @@ The merchant mobile app is the only client. Staff sign in with `UserRole.MERCHAN
 tokens; the refresh cookie is scoped to `/api/v1/merchant/auth`. Money fields are
 integer kobo.
 
+
+### 2.44 Notifications: Web Push (browsers)
+
+Web Push (VAPID) for bridgepay-client and bridgepay-assistant: alerts reach a browser with no BridgePay tab open. Users and payment assistants use the same endpoints (the server tells them apart by the token's roles).
+
+- **Public key** `GET /notifications/web-push/public-key` → `{ "enabled": true, "public_key": "BN..." }`. `enabled: false` (and `public_key: null`) when the server has no VAPID keys; the app then does not offer it.
+- **Subscribe** `POST /notifications/web-push/subscribe`, body: the browser's `PushSubscription.toJSON()`, `{ "endpoint": "https://fcm.googleapis.com/fcm/send/...", "keys": { "p256dh": "...", "auth": "..." } }` → `{ "subscribed": true }`. One per browser; subscribing again moves it to the signed-in account. Only the browsers' push services are accepted as `endpoint` (Google FCM, Mozilla, Apple, Windows); anything else is `400`.
+- **Unsubscribe** `POST /notifications/web-push/unsubscribe`, body `{ "endpoint": "..." }` → `{ "subscribed": false }`. Call on sign-out.
+
+When a notification is delivered and the person has **no socket connected**, it is also sent by Web Push to each of their browsers, under the same preference as the socket alert. With a tab open, the socket alert covers it. The push payload is `{ "title", "body", "url", "tag" }`; `url` is the page to open (users: `/payment-requests?sheet=<id>`, `/transactions/<id>` or `/`; assistants: `/my-work` or `/dashboard`). Subscriptions the push service reports gone are deleted. Server config: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (generate with `npx web-push generate-vapid-keys`).
+
 ### Merchant Register: Send Email Code
 
 Start (or restart) organisation registration; emails a 6-digit code.
