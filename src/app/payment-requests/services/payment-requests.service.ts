@@ -1,4 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes, createHash } from 'crypto';
+import { koboToNaira, nairaToKobo } from '@common/utils/money.util';
 import {
   Injectable,
   Logger,
@@ -262,9 +263,9 @@ export class PaymentRequestsService {
 
   private async fundViaWallet(userId: string, pr: PaymentRequestDocument) {
     const totalNgn = pr.equivalent_ngn_amount + pr.service_fee_ngn + (pr.vat_ngn || 0);
-    const totalKobo = Math.round(totalNgn * 100);
+    const totalKobo = nairaToKobo(totalNgn);
     // Principal kobo: equivalent_ngn only (service_fee stored separately as a fee field)
-    const principalKobo = Math.round(pr.equivalent_ngn_amount * 100);
+    const principalKobo = nairaToKobo(pr.equivalent_ngn_amount);
 
     const wallet = await this.walletService.findByUserId(userId);
     if (!wallet || wallet.balance < totalKobo) {
@@ -764,7 +765,8 @@ export class PaymentRequestsService {
 
     await this.releaseCommission(pr, 'auto');
 
-    const totalNgn = pr.equivalent_ngn_amount + pr.service_fee_ngn;
+    // What the user actually paid: principal + service fee + VAT (matches the debit).
+    const totalNgn = pr.equivalent_ngn_amount + pr.service_fee_ngn + (pr.vat_ngn || 0);
     const shortRef = String(pr._id).substring(0, 8).toUpperCase();
 
     await this.notificationService.enqueueNotification({
@@ -806,7 +808,7 @@ export class PaymentRequestsService {
       );
     }
 
-    const commissionNgn = (pr.commission_kobo ?? 0) / 100;
+    const commissionNgn = koboToNaira(pr.commission_kobo);
     const reference = `ASST-COM-${ulid()}`;
 
     const prRevenueAccount = this.configService.get<string>('SAFEHAVEN_PR_REVENUE_ACCOUNT');
@@ -971,7 +973,7 @@ export class PaymentRequestsService {
 
     if (outcome === 'complete') {
       // Re-use confirmCompletion logic but skip user ownership check
-      const commissionNgn = (pr.commission_kobo ?? 0) / 100;
+      const commissionNgn = koboToNaira(pr.commission_kobo);
       const reference = `ASST-COM-${ulid()}`;
 
       if (commissionNgn > 0 && pr.assigned_assistant_id) {
@@ -1197,7 +1199,7 @@ export class PaymentRequestsService {
       stats: {
         total_processed_usd: processed.total_usd ?? 0,
         total_processed_ngn: parseFloat((processed.total_ngn ?? 0).toFixed(2)),
-        commission_ngn: (processed.commission_kobo ?? 0) / 100,
+        commission_ngn: koboToNaira(processed.commission_kobo),
         commission_usd: parseFloat((processed.commission_usd ?? 0).toFixed(2)),
         avg_processing_hours: Math.round(avgHours * 10) / 10,
         payment_success_rate: successRate,
@@ -1312,7 +1314,14 @@ export class PaymentRequestsService {
             $group: {
               _id: null,
               totalVolume: {
-                $sum: { $add: ['$equivalent_ngn_amount', '$service_fee_ngn'] },
+                // Matches what users are debited: principal + service fee + VAT.
+                $sum: {
+                  $add: [
+                    '$equivalent_ngn_amount',
+                    '$service_fee_ngn',
+                    { $ifNull: ['$vat_ngn', 0] },
+                  ],
+                },
               },
             },
           },
@@ -1804,7 +1813,7 @@ export class PaymentRequestsService {
 
   private async issueRefund(pr: PaymentRequestDocument, reason: string): Promise<void> {
     const totalNgn = pr.equivalent_ngn_amount + pr.service_fee_ngn + (pr.vat_ngn || 0);
-    const totalKobo = Math.round(totalNgn * 100);
+    const totalKobo = nairaToKobo(totalNgn);
 
     const creditResult = await this.walletService.atomicCredit(pr.user_id, totalKobo);
     if (!creditResult) {

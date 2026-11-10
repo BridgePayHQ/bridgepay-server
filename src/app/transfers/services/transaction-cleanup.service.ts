@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { formatKobo } from '@common/utils/money.util';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import * as moment from 'moment';
 import { InjectModel } from '@nestjs/mongoose';
@@ -49,7 +50,7 @@ export class TransactionCleanupService {
         receiver_id: tx.user_id,
         activity_type: NotificationActivityType.TRANSFER,
         title: 'Transfer Expired',
-        message: `Your transfer of ₦${tx.amount / 100} has expired due to inactivity.`,
+        message: `Your transfer of ₦${formatKobo(tx.amount)} has expired due to inactivity.`,
         reference_id: tx._id.toString(),
         reference_type: 'transaction',
       });

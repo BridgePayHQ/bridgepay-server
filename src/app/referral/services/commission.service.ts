@@ -1,4 +1,5 @@
 import * as moment from 'moment';
+import { koboToNaira, nairaToKobo } from '@common/utils/money.util';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
@@ -89,7 +90,7 @@ export class CommissionService {
     const rateInfo = this.getRate(referral, now);
     if (!rateInfo) return;
 
-    const bridgepayFeeKobo = Math.round(bridgepayFeeNaira * 100);
+    const bridgepayFeeKobo = nairaToKobo(bridgepayFeeNaira);
     if (bridgepayFeeKobo <= 0) return;
 
     const commissionKobo = Math.round(bridgepayFeeKobo * rateInfo.rate);
@@ -157,7 +158,7 @@ export class CommissionService {
           beneficiaryAccountNumber: referrerAccount.account_number,
           beneficiaryAccountName: enquiry.accountName,
           beneficiaryBankCode: bankCode,
-          amount: commissionKobo / 100,
+          amount: koboToNaira(commissionKobo),
           narration,
           paymentReference: payoutReference,
           saveBeneficiary: false,

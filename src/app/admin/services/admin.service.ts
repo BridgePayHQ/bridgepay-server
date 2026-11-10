@@ -1,4 +1,5 @@
 import { timingSafeEqual, randomBytes, createHash } from 'crypto';
+import { feeKoboExpr, koboToNaira } from '@common/utils/money.util';
 import { BadRequestException, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { Parser } from 'json2csv';
 import moment from 'moment';
@@ -30,6 +31,20 @@ import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { SessionService } from '../../security/services/session.service';
 import { RefreshTokenService } from '../../auth/services/refresh-token.service';
 
+/**
+ * A book transfer is recorded twice: the sender's DEBIT and the recipient's
+ * CREDIT mirror (transfers.service confirmBookTransfer). Volume metrics count
+ * only the DEBIT leg.
+ */
+const COMMISSION_PAYOUT_TYPES = [
+  TransactionType.PAYMENT_REQUEST_COMMISSION,
+  TransactionType.REFERRAL_COMMISSION,
+];
+
+const EXCLUDE_BOOK_CREDIT_MIRROR = {
+  $nor: [{ type: TransactionType.BOOK_TRANSFER, mode: 'CREDIT' }],
+};
+
 @Injectable()
 export class AdminService {
   private readonly logger = new Logger(AdminService.name);
@@ -52,24 +67,46 @@ export class AdminService {
   ) {}
 
   async getDashboardSummary() {
-    const [usersCount, txCount, volumeResult, revenueResult] = await Promise.all([
+    const completed = { status: TransactionStatus.COMPLETED };
+    const [usersCount, txCount, volumeResult, revenueResult, commissionResult] = await Promise.all([
       this.userModel.countDocuments(),
       this.transactionModel.countDocuments(),
       this.transactionModel.aggregate([
-        { $match: { status: TransactionStatus.COMPLETED } },
+        {
+          $match: {
+            ...completed,
+            ...EXCLUDE_BOOK_CREDIT_MIRROR,
+            // Commission payouts are internal money movements, not customer volume.
+            type: { $nin: COMMISSION_PAYOUT_TYPES },
+          },
+        },
         { $group: { _id: null, total: { $sum: '$amount' } } }
       ]) as Promise<Array<{ total: number }>>,
+      // Gross revenue: BridgePay's own fees. VAT is excluded — it's collected
+      // on behalf of government, not earned.
       this.transactionModel.aggregate([
-        { $match: { status: TransactionStatus.COMPLETED } },
-        { $group: { _id: null, total: { $sum: '$fee.bridgepay_fee' } } }
-      ]) as Promise<Array<{ total: number }>>
+        { $match: completed },
+        { $group: { _id: null, total: { $sum: feeKoboExpr('bridgepay_fee') } } }
+      ]) as Promise<Array<{ total: number }>>,
+      // Commissions BridgePay pays out of those fees (payment assistants and referrers).
+      this.transactionModel.aggregate([
+        { $match: { ...completed, type: { $in: COMMISSION_PAYOUT_TYPES } } },
+        { $group: { _id: null, total: { $sum: '$amount' } } }
+      ]) as Promise<Array<{ total: number }>>,
     ]);
 
+    const grossRevenueKobo = revenueResult[0]?.total || 0;
+    const commissionsKobo = commissionResult[0]?.total || 0;
+
+    // All sums are in kobo; every value is returned in naira.
     return {
       all_users: usersCount,
       total_transactions: txCount,
-      total_transactions_volume: volumeResult[0]?.total || 0,
-      total_revenue: revenueResult[0]?.total || 0,
+      total_transactions_volume: koboToNaira(volumeResult[0]?.total || 0),
+      /** Net revenue: BridgePay fees (ex-VAT) minus commissions paid out. */
+      total_revenue: koboToNaira(grossRevenueKobo - commissionsKobo),
+      gross_revenue: koboToNaira(grossRevenueKobo),
+      commissions_paid: koboToNaira(commissionsKobo),
     };
   }
 
@@ -345,7 +382,13 @@ export class AdminService {
               $sum: {
                 $cond: [
                   { $in: ['$status', [TransactionStatus.COMPLETED, 'successful', 'success']] },
-                  { $add: [{ $divide: ['$amount', 100] }, { $ifNull: ['$fee.total_bridgepay', 0] }] },
+                  {
+                    $cond: [
+                      { $and: [{ $eq: ['$type', TransactionType.BOOK_TRANSFER] }, { $eq: ['$mode', 'CREDIT'] }] },
+                      0, // mirror leg of a book transfer — already counted on the DEBIT side
+                      { $add: ['$amount', feeKoboExpr('total_bridgepay')] },
+                    ],
+                  },
                   0
                 ]
               }
@@ -354,7 +397,7 @@ export class AdminService {
               $sum: {
                 $cond: [
                   { $in: ['$status', [TransactionStatus.COMPLETED, 'successful', 'success']] },
-                  { $ifNull: ['$fee.bridgepay_fee', 0] },
+                  feeKoboExpr('bridgepay_fee'),
                   0
                 ]
               }
@@ -387,11 +430,11 @@ export class AdminService {
     return {
       transactions: mappedDocs,
       metrics: {
-        totalVolumeProcessed: metrics.totalVolume,
+        totalVolumeProcessed: koboToNaira(metrics.totalVolume),
         totalTransactions: metrics.totalCount,
         successfulTransactions: metrics.successfulCount,
         balance: 0, // Mocked as 0 for now
-        revenueGenerated: metrics.totalRevenue,
+        revenueGenerated: koboToNaira(metrics.totalRevenue),
       },
       meta: {
         totalDocs: result.totalDocs,
@@ -463,7 +506,9 @@ export class AdminService {
             $sum: {
               $cond: [
                 { $in: ['$status', [TransactionStatus.COMPLETED, 'successful', 'success']] },
-                { $add: ['$amount', { $ifNull: ['$fee.total_bridgepay', 0] }] },
+                // Both operands in kobo (fee was previously added in naira,
+                // undercounting fees 100x after the / 100 below).
+                { $add: ['$amount', feeKoboExpr('total_bridgepay')] },
                 0
               ]
             }
@@ -487,7 +532,7 @@ export class AdminService {
 
     return {
       totalTransactions,
-      totalVolume: totalVolume / 100,
+      totalVolume: koboToNaira(totalVolume),
       pendingTransactions,
       totalPaymentRequests,
     };
@@ -560,7 +605,7 @@ export class AdminService {
         account_no: account?.account_number || 'N/A',
         bank_name: account?.bank || 'N/A',
         currency: wallet?.currency_code || 'NGN',
-        balance: wallet ? wallet.balance / 100 : 0,
+        balance: wallet ? koboToNaira(wallet.balance) : 0,
         date_opening: String(account?.get('createdAt') || account?.get('created_at') || 'N/A'),
       };
     }
