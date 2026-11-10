@@ -7,6 +7,7 @@ import { Notification, NotificationActivityType, NotificationDocument } from './
 import { NotificationGateway } from './notification.gateway';
 import { NotificationMailService } from './services/notification-mail.service';
 import { PushNotificationService, SentPushReceipt } from './services/push-notification.service';
+import { WebPushService } from './services/web-push.service';
 import { User, UserDocument } from '../users/schemas/user.schema';
 import { Assistant, AssistantDocument } from '../assistants/schemas/assistant.schema';
 
@@ -26,7 +27,9 @@ const PRODUCT_UPDATE_TYPES = new Set<NotificationActivityType>([
 type SendNotificationJob = { notificationId: string };
 type CheckReceiptsJob = { entries: SentPushReceipt[] };
 
-@Processor('notifications')
+// Several at once: a slow email (Resend retries) must not hold up the
+// socket and push delivery of every notification queued behind it.
+@Processor('notifications', { concurrency: 5 })
 export class NotificationProcessor extends WorkerHost {
   private readonly logger = new Logger(NotificationProcessor.name);
 
@@ -41,8 +44,28 @@ export class NotificationProcessor extends WorkerHost {
     private readonly notificationGateway: NotificationGateway,
     private readonly notificationMailService: NotificationMailService,
     private readonly pushNotificationService: PushNotificationService,
+    private readonly webPushService: WebPushService,
   ) {
     super();
+  }
+
+  /** Where a web push click should land, per app. */
+  private webPushUrl(
+    receiverType: 'user' | 'assistant',
+    referenceType: string | undefined,
+    referenceId: string | undefined,
+  ): string {
+    if (receiverType === 'assistant') {
+      if (referenceType === 'payment_request') return '/my-work';
+      return '/dashboard';
+    }
+    if (referenceType === 'payment_request' && referenceId) {
+      return `/payment-requests?sheet=${encodeURIComponent(referenceId)}`;
+    }
+    if (referenceType === 'transaction' && referenceId) {
+      return `/transactions/${encodeURIComponent(referenceId)}`;
+    }
+    return '/';
   }
 
   async process(job: Job<SendNotificationJob | CheckReceiptsJob, any, string>): Promise<any> {
@@ -125,11 +148,38 @@ export class NotificationProcessor extends WorkerHost {
             createdAt: notificationObj.createdAt,
             is_read: notification.is_read,
             metadata: notification.metadata,
+            reference_id: notification.reference_id,
+            reference_type: notification.reference_type,
           });
           this.logger.log(`Notification sent to ${receiverType} via Socket: ${notification.receiver_id}`);
         } catch (socketErr: unknown) {
           this.logger.warn(
             `Socket emit failed (non-fatal): ${socketErr instanceof Error ? socketErr.message : String(socketErr)}`,
+          );
+        }
+      }
+
+      // Web Push (VAPID) — reaches a browser with no BridgePay tab open. Same
+      // preference as the socket alert. Skipped when a tab is connected: the
+      // socket toast (and the page's own browser notification) covers it.
+      if (canSocket && this.webPushService.enabled) {
+        try {
+          const online = await this.notificationGateway.isConnected(notification.receiver_id);
+          if (!online) {
+            const referenceId = notification.reference_id ? String(notification.reference_id) : undefined;
+            const delivered = await this.webPushService.sendToOwner(notification.receiver_id, {
+              title: notification.title,
+              body: notification.message,
+              url: this.webPushUrl(receiverType, notification.reference_type, referenceId),
+              tag: String(notification._id),
+            });
+            if (delivered > 0) {
+              this.logger.log(`Web push sent to ${delivered} browser(s) for ${receiverType}: ${notification.receiver_id}`);
+            }
+          }
+        } catch (webPushErr: unknown) {
+          this.logger.warn(
+            `Web push failed (non-fatal): ${webPushErr instanceof Error ? webPushErr.message : String(webPushErr)}`,
           );
         }
       }

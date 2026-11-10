@@ -22,6 +22,7 @@ import { SafeHavenModule } from '../../common/http/safehaven/safehaven.module';
 import { SettingsModule } from '../master/settings/settings.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { AuditModule } from '../audit/audit.module';
+import { PaymentRequestEventsService } from './services/payment-request-events.service';
 
 @Module({
   imports: [
@@ -44,7 +45,11 @@ import { AuditModule } from '../audit/audit.module';
     UserPaymentRequestsController,
     AdminPaymentRequestsController,
   ],
-  providers: [PaymentRequestsService, PaymentRequestAutoCloseService],
+  providers: [
+    PaymentRequestsService,
+    PaymentRequestAutoCloseService,
+    PaymentRequestEventsService,
+  ],
   exports: [PaymentRequestsService],
 })
 export class PaymentRequestsModule {}

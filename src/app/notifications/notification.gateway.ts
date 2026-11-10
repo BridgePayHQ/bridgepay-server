@@ -8,6 +8,10 @@ import {
 import { Server, Socket } from 'socket.io';
 import { JwtService } from '@nestjs/jwt';
 import { Logger } from '@nestjs/common';
+import { UserRole } from '@common/enums/roles.enum';
+
+/** The socket room every connected payment assistant joins. */
+export const ASSISTANTS_ROOM = 'assistants';
 
 @WebSocketGateway({
   cors: {
@@ -36,9 +40,10 @@ export class NotificationGateway
             return next(new Error('Authentication error'));
           }
 
-          const payload = await this.jwtService.verifyAsync<{ sub: string }>(token);
-          // Attach userId to the socket's data object for use in handleConnection
+          const payload = await this.jwtService.verifyAsync<{ sub: string; roles?: string[] }>(token);
+          // Attach userId (and roles) to the socket's data object for use in handleConnection
           (socket.data as { userId?: string }).userId = payload.sub;
+          (socket.data as { roles?: string[] }).roles = payload.roles ?? [];
           next();
         } catch (error: unknown) {
           const errorMessage =
@@ -55,6 +60,12 @@ export class NotificationGateway
     if (userId) {
       // Join a room specific to the user
       await client.join(`user:${userId}`);
+      // Payment assistants share one room, so a queue change (a request
+      // funded, picked or released) reaches every assistant at once.
+      const roles = (client.data as { roles?: string[] }).roles ?? [];
+      if (roles.includes(UserRole.PAYMENT_ASSISTANT)) {
+        await client.join(ASSISTANTS_ROOM);
+      }
       this.logger.log(`User ${userId} connected to notifications gateway`);
     } else {
       // This should never happen due to the middleware, but serves as a fallback
@@ -71,6 +82,26 @@ export class NotificationGateway
    */
   sendToUser(userId: string, event: string, data: any) {
     this.server.to(`user:${userId}`).emit(event, data);
+  }
+
+  /**
+   * Whether this person has at least one socket open (a BridgePay tab).
+   * Used to send Web Push only when nothing on screen will show the alert.
+   */
+  async isConnected(userId: string): Promise<boolean> {
+    try {
+      const sockets = await this.server.in(`user:${userId}`).fetchSockets();
+      return sockets.length > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Sends an event to everyone in a room (e.g. ASSISTANTS_ROOM).
+   */
+  sendToRoom(room: string, event: string, data: any) {
+    this.server.to(room).emit(event, data);
   }
 
   /**
