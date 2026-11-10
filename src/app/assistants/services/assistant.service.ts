@@ -46,6 +46,7 @@ import {
   PaymentRequestDocument,
   PaymentRequestStatus,
 } from '../../payment-requests/schemas/payment-request.schema';
+import { logoFor } from '../../merchants/bank-logos';
 
 @Injectable()
 export class AssistantService {
@@ -233,8 +234,10 @@ export class AssistantService {
 
   // ─── Banks ────────────────────────────────────────────────────────────────
 
+  /** SafeHaven's banks, each with `logo_url` (see TransfersService.getBanks). */
   async getBanks() {
-    return this.safeHavenService.transfers().getBanks();
+    const banks = await this.safeHavenService.transfers().getBanks();
+    return banks.map((bank) => ({ ...bank, logo_url: logoFor(bank) }));
   }
 
   // ─── Resolve Account ──────────────────────────────────────────────────────
