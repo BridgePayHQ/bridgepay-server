@@ -1,8 +1,11 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { TransfersController } from './controllers/transfers.controller';
+import { AdminTransfersController } from './controllers/admin-transfers.controller';
 import { TransfersService } from './services/transfers.service';
 import { FeeService } from './services/fee.service';
+import { TransferSettlementService } from './services/transfer-settlement.service';
+import { ConsumerFeeSweepService } from './services/consumer-fee-sweep.service';
 import { User, UserSchema } from '../users/schemas/user.schema';
 import { WalletsModule } from '../wallets/wallets.module';
 import { Account, AccountSchema } from '../auth/schemas/account.schema';
@@ -10,6 +13,10 @@ import {
   Transaction,
   TransactionSchema,
 } from '../transactions/schemas/transaction.schema';
+import {
+  ConsumerFeeSweep,
+  ConsumerFeeSweepSchema,
+} from './schemas/consumer-fee-sweep.schema';
 import { UsersModule } from '../users/users.module';
 import { SafeHavenModule } from '../../common/http/safehaven/safehaven.module';
 import { NotificationsModule } from '../notifications/notifications.module';
@@ -24,6 +31,7 @@ import { TransactionCleanupService } from './services/transaction-cleanup.servic
       { name: User.name, schema: UserSchema },
       { name: Account.name, schema: AccountSchema },
       { name: Transaction.name, schema: TransactionSchema },
+      { name: ConsumerFeeSweep.name, schema: ConsumerFeeSweepSchema },
     ]),
     UsersModule,
     WalletsModule,
@@ -32,9 +40,15 @@ import { TransactionCleanupService } from './services/transaction-cleanup.servic
     AuditModule,
     KYCModule,
   ],
-  controllers: [TransfersController],
-  providers: [TransfersService, FeeService, TransactionCleanupService],
-  exports: [TransfersService],
+  controllers: [TransfersController, AdminTransfersController],
+  providers: [
+    TransfersService,
+    FeeService,
+    TransactionCleanupService,
+    TransferSettlementService,
+    ConsumerFeeSweepService,
+  ],
+  exports: [TransfersService, TransferSettlementService],
 })
 export class TransfersModule {
   constructor(private readonly transactionCleanupService: TransactionCleanupService) {}

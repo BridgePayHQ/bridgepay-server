@@ -1,6 +1,6 @@
 # Savings: Implementation Plan
 
-_Planning only. No code yet. Written 9 Nov 2026._
+_Written 9 Nov 2026. Server implementation started 10 Nov 2026 (`src/app/savings/`, flag off); progress is tracked in `SAVINGS_TODO.md`._
 _Repos: `bridgepay-server`, `bridgepay-client` (web), `bridgepay-mobile` (Expo)._
 _Background and audit: `MERCHANT_POCKETS_AUDIT_AND_SAVINGS.md`._
 
@@ -13,10 +13,10 @@ _Background and audit: `MERCHANT_POCKETS_AUDIT_AND_SAVINGS.md`._
   - **Flexible:** add or withdraw at any time.
   - **Fixed:** locked until a maturity date. Breaking it early costs a penalty, if we allow early breaks at all.
 - `wallet.balance` becomes the **available** (spendable) balance only.
-- The rule that must always hold, per user:
+- The rule that must always hold, per user (since 10 Nov 2026 enforced by the wallet balance model, §9 and `WALLET_BALANCE_MODEL.md`):
 
   ```
-  SafeHaven balance = wallet.balance + Σ plan balances + fees/penalties not yet swept + transfers in flight
+  SafeHaven balance = master = available + Σ plan balances + fees/penalties not yet swept + transfers in flight
   ```
 
 - Moves between the wallet and a plan are **ledger-only**: instant, free, no SafeHaven call.
@@ -50,7 +50,7 @@ These are product and compliance decisions. Each has a suggested default.
 | D7 | PIN needed for | **Decided:** creating, withdrawing from and deleting a plan always need the transaction PIN. So do breaking a plan, turning auto-save on or changing it, and (suggested) manual top-ups. The server checks the PIN, with the same lockout counter as transfers; the apps never decide this. Crons (auto-save, maturity) run on the consent given with the PIN when auto-save was turned on |
 | D8 | Naming | Suggested: the feature is **"Save"**, each plan is a **"Goal"**, the two types are **"Flexible"** and **"Locked"**. The dashboard card "Lock Balance" becomes "Savings". Internal/code name stays `savings_plans`. Final wording to be approved by SafeHaven and checked for trademark conflicts |
 | D11 | Deleting a plan | Only when the balance is ₦0 and no move is in flight. A Flexible goal with money can use "Withdraw all & delete" (one action, PIN). A Locked goal with money can't be deleted until it matures (or is broken). A deleted plan is closed, not erased: its history and transactions stay |
-| D9 | Where penalties go | Swept to `SAFEHAVEN_REVENUE_ACCOUNT`; SafeHaven to confirm in writing |
+| D9 | Where penalties go | Swept to `SAFEHAVEN_REVENUE_ACCOUNT` (BridgePay revenue, like transfer fees) |
 | D10 | Launch | Behind `SAVINGS_ENABLED`, with an allowlist for staff and beta users first |
 
 **Compliance gates (before launch):**
@@ -246,7 +246,7 @@ This copies `merchants/services/purpose-moves.service.ts`. Each step is one guar
 - **Account deletion** (`account-purge.service.ts`): block while any plan holds money, or pay plans out to the wallet first, then run the normal checks.
 - **Webhook:** savings moves never touch SafeHaven, so no change is needed except adding `BPT-SVP-` to the internal-transfer skip list.
 - **Admin service:** show available vs saved on the user detail view.
-- **Config:** `SAVINGS_ENABLED`, `SAVINGS_ALLOWLIST`, `SAVINGS_PENALTY_BPS`, `SAVINGS_TERMS_VERSION`.
+- **Config:** `SAVINGS_ENABLED`, `SAVINGS_ALLOWLIST`, `SAVINGS_PENALTY_SWEEP_ENABLED`. Penalty % and terms version are constants in `savings-config.ts`.
 
 ### 4.7 Server tests
 
@@ -376,3 +376,34 @@ components/savings/              # PlanCard, SummaryCard, BreakPlanSheet, AutoSa
 | Phase 2 web screens | M |
 | Phase 3 mobile screens | M (mostly copying web) |
 | Phase 4 beta | 2–3 weeks elapsed |
+
+---
+
+## 9. Balance model: master/available
+
+_Added 10 Nov 2026. Full description and migration runbook: `WALLET_BALANCE_MODEL.md`._
+
+Phase 0 kept `wallet.balance` as our own running total and checked it against SafeHaven (sync upward, cap the display, daily reconciliation). That still left the wallet wrong after any missed step (one user: wallet ₦941.32, SafeHaven ₦1.12). Since savings are a split of the real balance, the product owner's requirement is that the wallet is always in sync with SafeHaven and nobody sees or spends money that isn't there. So the wallet is now **derived** from SafeHaven:
+
+```
+master_balance = a copy of SafeHaven's balance (getAccount), never our own sum
+saved_kobo     = Σ goal balances (moves change it with the goal)
+held_kobo      = Σ active holds (outgoing payments SafeHaven hasn't confirmed)
+owed_kobo      = BridgePay fees and break penalties not yet swept
+balance (available) = master − saved − held − owed   (recomputed in every write)
+```
+
+| Before | Now |
+|---|---|
+| Spend: `atomicDebit` the wallet, refund on failure | `syncMaster` (live) → guarded `hold` → send → `capture` (confirmed) or `release` (definite failure). No refund credits. |
+| Credit webhook: `$inc` the wallet once the statement confirms it | The webhook only triggers a sync; the statement check gates the history row and notification |
+| Outside SafeHaven charge: `$inc` negative | A sync; a history row |
+| Dashboard: raise the wallet to SafeHaven − locked, cap the display | A throttled sync (15 s); `naira_balance = max(0, available)`, `lock_balance = saved_kobo` |
+| Savings move: wallet `$inc` ± | `saved_kobo` ± in the same guarded leg (break: `owed += penalty`) |
+| Fees / penalties "unswept" computed from records | `owed_kobo`, reduced (with master) when a sweep completes |
+| Payment request refund: a ledger-only credit | A real SafeHaven transfer back to the user, then a sync |
+| Reconciliation: SafeHaven vs wallet + parts | master vs SafeHaven, saved vs Σ goals, held vs Σ holds, owed vs unswept |
+
+Consequences for this plan: §3 P0.1 (profile sync), P0.2 (SafeHaven pre-check) and P0.3's "never below zero" are replaced by the live sync and the guarded hold; P0.4's refund-once becomes release-once; P0.6's statement check now gates the row, not the balance; P0.8's negative wallet is a negative *available* (SafeHaven holds less than savings + holds + owed), alerted to ops and shown as 0. The 24-hour-hold stopgap in §3 is no longer needed: a forged credit can't create available money.
+
+Rollout: run the migration report, review it, deploy, apply the reviewed report (`WALLET_BALANCE_MODEL.md`, "Migration runbook"). Wallets not in the report are filled in by their first sync.

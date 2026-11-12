@@ -16,7 +16,24 @@ export enum TransactionType {
   COMMISSION_WITHDRAWAL = 'commission-withdrawal',
   REFERRAL_COMMISSION = 'referral-commission',
   PAYMENT_REQUEST_COMMISSION = 'payment-request-commission',
+  /** Wallet → savings plan (manual top-up or auto-save). DEBIT. */
+  SAVINGS_DEPOSIT = 'savings-deposit',
+  /** Savings plan → wallet (withdrawal, maturity payout, close). CREDIT. */
+  SAVINGS_WITHDRAWAL = 'savings-withdrawal',
+  /** Locked plan broken early: plan → wallet less the penalty. CREDIT. */
+  SAVINGS_BREAK = 'savings-break',
 }
+
+/**
+ * Moves between a user's own wallet and their savings plans. No money
+ * enters or leaves the user's account, so every total that measures
+ * spending, income, limits or platform volume must exclude these.
+ */
+export const SAVINGS_TRANSACTION_TYPES: TransactionType[] = [
+  TransactionType.SAVINGS_DEPOSIT,
+  TransactionType.SAVINGS_WITHDRAWAL,
+  TransactionType.SAVINGS_BREAK,
+];
 
 export enum TransactionMode {
   CREDIT = 'CREDIT',
@@ -160,10 +177,13 @@ const stripSensitive = (_doc: any, ret: any): void => {
   );
 
   if (transaction.balance != null) {
+    // The wallet moved by total_amount: a debit took amount + charges, a
+    // credit added amount − charges (an incoming transfer's SafeHaven fee, or
+    // a savings break's penalty).
     const balanceKobo = Number(transaction.balance);
     transaction.previous_balance = isDebit
       ? balanceKobo + amountKobo + totalChargesKobo
-      : balanceKobo - amountKobo;
+      : balanceKobo - (amountKobo - totalChargesKobo);
   }
 
   // Normalize meta.account_number so the client always reads one consistent key.

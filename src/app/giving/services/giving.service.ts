@@ -17,7 +17,12 @@ import {
 } from '../../audit/safehaven-audit-log.service';
 import { Account, AccountDocument } from '../../auth/schemas/account.schema';
 import { User, UserDocument } from '../../users/schemas/user.schema';
-import { WalletService } from '../../wallets/services/wallet.service';
+import {
+  HoldResult,
+  WalletLedgerService,
+} from '../../wallets/services/wallet-ledger.service';
+import { HoldKind } from '../../wallets/schemas/balance-hold.schema';
+import { chargesFromAnswer } from '../../transfers/safehaven-charges';
 import { TierService } from '../../master/kyc/services/tier.service';
 import { NotificationService } from '../../notifications/notification.service';
 import { NotificationActivityType } from '../../notifications/schemas/notification.schema';
@@ -46,6 +51,8 @@ import {
   UnconfirmedTransferError,
   classifyProviderFailure,
 } from '../../merchants/provider-outcome';
+import { isSafeHavenMocked } from '../../merchants/safehaven-mock';
+import { SavingsLedgerService } from '../../savings/services/savings-ledger.service';
 import { GiveDto, OrganisationsQueryDto } from '../dtos/giving.dto';
 
 /**
@@ -70,12 +77,13 @@ export class GivingService {
     @InjectModel(Purpose.name)
     private readonly purposeModel: Model<PurposeDocument>,
     private readonly configService: ConfigService,
-    private readonly walletService: WalletService,
+    private readonly ledger: WalletLedgerService,
     private readonly tierService: TierService,
     private readonly safeHavenService: SafeHavenService,
     private readonly safeHavenAuditLog: SafeHavenAuditLogService,
     private readonly notificationService: NotificationService,
     private readonly donationsService: DonationsService,
+    private readonly savingsLedger: SavingsLedgerService,
   ) {}
 
   // ─── Discovery ────────────────────────────────────────────────────────────
@@ -225,12 +233,23 @@ export class GivingService {
       },
     });
 
-    // Debit with the balance guard; the donor pays no fee.
-    const wallet = await this.walletService.atomicDebit(
-      userId,
-      dto.amount_kobo,
-    );
-    if (!wallet) {
+    // Live SafeHaven sync, then a guarded hold; the donor pays no fee.
+    let held: HoldResult;
+    try {
+      held = await this.ledger.reserve(
+        userId,
+        reference,
+        dto.amount_kobo,
+        HoldKind.GIFT,
+      );
+    } catch (err) {
+      await this.transactionModel.updateOne(
+        { _id: tx._id },
+        { $set: { status: TransactionStatus.FAILED, transaction_status: 'balance_unavailable' } },
+      );
+      throw err;
+    }
+    if (!held.held) {
       await this.transactionModel.updateOne(
         { _id: tx._id },
         {
@@ -240,13 +259,13 @@ export class GivingService {
           },
         },
       );
-      throw new CustomException(
+      // The wallet is the available balance: savings are never spent.
+      throw await this.savingsLedger.insufficientFunds(
+        userId,
+        dto.amount_kobo,
         'Insufficient balance for this gift.',
-        400,
-        ErrorCodes.INSUFFICIENT_FUNDS,
       );
     }
-    const previousBalance = wallet.balance + dto.amount_kobo;
 
     let transfer: TransferResponse | null;
     try {
@@ -273,7 +292,8 @@ export class GivingService {
           ErrorCodes.PROVIDER_ERROR,
         );
       }
-      await this.walletService.atomicCredit(userId, dto.amount_kobo);
+      // Definitely not sent: the hold goes, the money never left master.
+      await this.ledger.release(reference, 'gift transfer refused');
       await this.transactionModel.updateOne(
         { _id: tx._id },
         {
@@ -298,6 +318,7 @@ export class GivingService {
     // From here the bank has the money: nothing below may refund the donor.
     // A failure leaves the gift PROCESSING for the recovery job, which asks
     // SafeHaven by session id or, failing that, by our reference.
+    const awaitingBank = transfer !== null && transfer.status !== 'Completed';
     if (transfer) {
       try {
         await this.transactionModel.updateOne(
@@ -306,8 +327,10 @@ export class GivingService {
             $set: {
               'meta.provider_reference': transfer.reference ?? null,
               'meta.provider_session_id': transfer.sessionId ?? null,
+              'meta.provider_status': transfer.status ?? null,
               'meta.share_email': Boolean(dto.share_email),
               'meta.message': dto.message ?? null,
+              ...(awaitingBank && { 'meta.awaiting_bank': true }),
             },
           },
         );
@@ -318,6 +341,37 @@ export class GivingService {
         );
       }
     }
+
+    // SafeHaven accepted it but hasn't completed it ("Pending"): the gift is
+    // booked for the organisation only once a status query says Completed
+    // (GivingRecoveryService), never on a Pending answer (P0.10, F1). The
+    // donor's money stays held meanwhile; a confirmed failure releases it.
+    if (awaitingBank) {
+      this.logger.log(
+        `Gift ${reference}: SafeHaven answered ${transfer?.status ?? 'Pending'}; waiting for the status query`,
+      );
+      void this.notificationService.enqueueNotification({
+        receiver_id: userId,
+        activity_type: NotificationActivityType.TRANSFER,
+        title: 'Gift on its way',
+        message: `Your gift of ₦${formatKobo(dto.amount_kobo)} to ${merchant.name} (${purpose.name}) is being processed by the bank. We’ll let you know when it arrives.`,
+        reference_id: tx._id.toString(),
+        reference_type: 'transaction',
+      });
+      return this.toGiftView({
+        ...tx.toObject(),
+        status: TransactionStatus.PROCESSING,
+      });
+    }
+
+    // SafeHaven completed it (or mocked): the hold is captured, master down
+    // by the gift plus any SafeHaven charge.
+    const captured = await this.ledger.capture(reference, {
+      takenKobo:
+        dto.amount_kobo +
+        (chargesFromAnswer(transfer as unknown as Record<string, unknown>)?.total_kobo ?? 0),
+    });
+    const balanceAfter = captured.wallet?.balance ?? null;
 
     // The organisation's side. provider_reference = our reference, so the
     // credit webhook that follows is recognised and not recorded twice.
@@ -335,8 +389,10 @@ export class GivingService {
     });
 
     tx.status = TransactionStatus.COMPLETED;
-    tx.balance = wallet.balance;
-    tx.previous_balance = previousBalance;
+    if (balanceAfter !== null) {
+      tx.balance = balanceAfter;
+      tx.previous_balance = balanceAfter + dto.amount_kobo;
+    }
     tx.meta = { ...tx.meta, donation_reference: donation.reference };
     await tx.save();
 
@@ -367,7 +423,8 @@ export class GivingService {
     narration: string,
     reference: string,
   ): Promise<TransferResponse | null> {
-    if (this.configService.get<string>('SAFEHAVEN_MOCK_ENABLED') === 'true') {
+    // Never mocked in production, whatever the flag says (P0.10, F2).
+    if (isSafeHavenMocked(this.configService)) {
       this.logger.log(`[MOCK] Gift transfer ${reference} treated as completed`);
       return null;
     }

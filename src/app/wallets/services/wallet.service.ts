@@ -3,6 +3,11 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { Wallet, WalletDocument } from '../schemas/wallet.schema';
 
+/**
+ * Creating, reading and deleting wallet documents. Money is never written
+ * here: every change to a wallet's balance goes through WalletLedgerService
+ * (master/saved/held/owed, WALLET_BALANCE_MODEL.md).
+ */
 @Injectable()
 export class WalletService {
   private readonly logger = new Logger(WalletService.name);
@@ -12,6 +17,10 @@ export class WalletService {
     private readonly walletModel: Model<WalletDocument>,
   ) {}
 
+  /**
+   * A new wallet starts on the ledger model with everything at zero (its
+   * SafeHaven sub-account is new and empty); the first sync reads it.
+   */
   async createWallet(
     userId: string,
     options: { walletName?: string; currencyCode?: string } = {},
@@ -23,6 +32,12 @@ export class WalletService {
       wallet_name: walletName,
       currency_code: currencyCode,
       balance: 0,
+      master_balance: 0,
+      master_version: 1,
+      saved_kobo: 0,
+      held_kobo: 0,
+      owed_kobo: 0,
+      ledger_initialised_at: new Date(),
     });
 
     this.logger.log(`Wallet created for user ${userId}`);
@@ -34,56 +49,6 @@ export class WalletService {
     currencyCode = 'NGN',
   ): Promise<WalletDocument | null> {
     return this.walletModel.findOne({ user_id: userId, currency_code: currencyCode });
-  }
-
-  /**
-   * Atomically debit a wallet using findOneAndUpdate with a balance guard.
-   * Returns the updated wallet, or null if the wallet was not found or had
-   * insufficient funds (the $gte guard prevents any debit in that case).
-   */
-  async atomicDebit(
-    userId: string,
-    amountKobo: number,
-    currencyCode = 'NGN',
-  ): Promise<WalletDocument | null> {
-    return this.walletModel.findOneAndUpdate(
-      { user_id: userId, currency_code: currencyCode, balance: { $gte: amountKobo } },
-      { $inc: { balance: -amountKobo } },
-      { new: true },
-    );
-  }
-
-  /**
-   * Force debit a wallet (e.g. for post-transaction provider charges).
-   * Does not check the balance guard so the balance can go negative if needed.
-   * Returns the updated wallet, or null if no matching wallet was found.
-   */
-  async forceDebit(
-    userId: string,
-    amountKobo: number,
-    currencyCode = 'NGN',
-  ): Promise<WalletDocument | null> {
-    return this.walletModel.findOneAndUpdate(
-      { user_id: userId, currency_code: currencyCode },
-      { $inc: { balance: -amountKobo } },
-      { new: true },
-    );
-  }
-
-  /**
-   * Atomically credit a wallet.
-   * Returns the updated wallet, or null if no matching wallet was found.
-   */
-  async atomicCredit(
-    userId: string,
-    amountKobo: number,
-    currencyCode = 'NGN',
-  ): Promise<WalletDocument | null> {
-    return this.walletModel.findOneAndUpdate(
-      { user_id: userId, currency_code: currencyCode },
-      { $inc: { balance: amountKobo } },
-      { new: true },
-    );
   }
 
   /**
@@ -100,7 +65,6 @@ export class WalletService {
       { new: true },
     );
   }
-
 
   async deleteByUserId(userId: string): Promise<void> {
     await this.walletModel.deleteOne({ user_id: userId });

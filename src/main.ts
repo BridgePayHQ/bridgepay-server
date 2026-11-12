@@ -10,6 +10,11 @@ import cookieParser from 'cookie-parser';
 import * as bodyParser from 'body-parser';
 import { join } from 'path';
 import { AppModule } from './app.module';
+import {
+  DEFAULT_PRODUCTION_HOSTS,
+  describeTarget,
+  isProductionTarget,
+} from './app/wallets/wallet-master-migration';
 import { AppExceptionFilter } from './common/exceptions/app.exception-filter';
 import { ResponseInterceptor } from './common/interceptors/response.interceptor';
 import { XssSanitizationPipe } from './common/pipes/xss.pipe';
@@ -35,6 +40,22 @@ async function bootstrap() {
 
   const configService = app.get(ConfigService);
   const mainLogger = new Logger('Bootstrap');
+
+  // Never run a development or staging server (sandbox or mocked SafeHaven)
+  // against the production database: its jobs and dashboard syncs would
+  // write sandbox/mock answers onto real customers' wallets. Checked before
+  // listening, so no request, webhook or scheduled job runs.
+  const mongoUrl = configService.get<string>('MONGO_URL') ?? '';
+  if (
+    configService.get<string>('NODE_ENV') !== 'production' &&
+    isProductionTarget(describeTarget(mongoUrl), DEFAULT_PRODUCTION_HOSTS)
+  ) {
+    mainLogger.error(
+      `Refusing to start: NODE_ENV is "${configService.get<string>('NODE_ENV') ?? ''}" but MONGO_URL points at the production database (${describeTarget(mongoUrl).hosts.join(', ')}). Use the sandbox database for development.`,
+    );
+    await app.close();
+    process.exit(1);
+  }
 
   // Serve static assets from the public folder
   app.useStaticAssets(join(process.cwd(), 'public'), {

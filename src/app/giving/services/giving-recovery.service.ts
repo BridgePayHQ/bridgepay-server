@@ -11,12 +11,15 @@ import {
   TransactionDocument,
 } from '../../transactions/schemas/transaction.schema';
 import { User, UserDocument } from '../../users/schemas/user.schema';
-import { WalletService } from '../../wallets/services/wallet.service';
+import { WalletLedgerService } from '../../wallets/services/wallet-ledger.service';
 import { NotificationService } from '../../notifications/notification.service';
 import { NotificationActivityType } from '../../notifications/schemas/notification.schema';
 import { DonationsService } from '../../merchants/services/donations.service';
-import { statusQueryKey } from '../../merchants/status-query-key';
-import { statusFromQuery } from '../../merchants/provider-outcome';
+import { isSafeHavenMocked } from '../../merchants/safehaven-mock';
+import {
+  NOT_FOUND_RELEASE_AFTER_MS,
+  TransferLookupService,
+} from '../../wallets/services/transfer-lookup.service';
 import {
   Donation,
   DonationDocument,
@@ -31,9 +34,12 @@ import {
 const STUCK_AFTER_MS = 5 * 60 * 1_000;
 
 /**
- * Finishes gifts that were interrupted after the donor was debited. Same
- * policy as payouts: complete on a confirmed transfer, refund only on a
- * confirmed failure, park the rest for a person after 24 hours.
+ * Finishes gifts that were interrupted after the donor was debited, or
+ * that SafeHaven answered "Pending" (booked only once a status query says
+ * Completed). Same
+ * policy as payouts: complete (capture the donor's hold) on a confirmed
+ * transfer, release the hold only on a confirmed failure, park the rest
+ * for a person after 24 hours (still held).
  */
 @Injectable()
 export class GivingRecoveryService {
@@ -46,10 +52,11 @@ export class GivingRecoveryService {
     @InjectModel(Donation.name)
     private readonly donationModel: Model<DonationDocument>,
     private readonly configService: ConfigService,
-    private readonly walletService: WalletService,
+    private readonly ledger: WalletLedgerService,
     private readonly safeHavenService: SafeHavenService,
     private readonly donationsService: DonationsService,
     private readonly notificationService: NotificationService,
+    private readonly transferLookup: TransferLookupService,
   ) {}
 
   @Cron(CronExpression.EVERY_MINUTE)
@@ -59,7 +66,12 @@ export class GivingRecoveryService {
       status: TransactionStatus.PROCESSING,
       'meta.donation': true,
       'meta.needs_review': { $ne: true },
-      created_at: { $lt: new Date(now.getTime() - STUCK_AFTER_MS) },
+      $or: [
+        { created_at: { $lt: new Date(now.getTime() - STUCK_AFTER_MS) } },
+        // SafeHaven answered "Pending" and GivingService is done with it:
+        // no need to wait out the interruption window (P0.10, F1).
+        { 'meta.awaiting_bank': true },
+      ],
     });
     for (const tx of stuck) {
       try {
@@ -82,8 +94,8 @@ export class GivingRecoveryService {
     }
 
     const sessionId = tx.meta?.provider_session_id as string | undefined;
-    const mocked =
-      this.configService.get<string>('SAFEHAVEN_MOCK_ENABLED') === 'true';
+    // Never mocked in production, whatever the flag says (P0.10, F2).
+    const mocked = isSafeHavenMocked(this.configService);
 
     // 2. Ask the bank what became of it: by session id, or by our payment
     //    reference when the session id was never saved (a lost answer, or a
@@ -101,19 +113,26 @@ export class GivingRecoveryService {
       };
       let status: string | null = null;
       try {
-        const result = await this.safeHavenService
-          .transfers()
-          .getStatus(
-            statusQueryKey({
-              provider_session_id: sessionId ?? null,
-              reference: tx.reference,
-            }),
-          );
-        // Same reading as payouts: "00" with no status word means done.
-        status = statusFromQuery(result).toLowerCase();
+        // By session id, or via the giver's statement when the answer was lost
+        // (live SafeHaven can't find a transfer by our reference).
+        const found = await this.transferLookup.lookup({
+          reference: tx.reference,
+          sessionId: sessionId ?? null,
+          userId: tx.user_id,
+          side: 'Debit',
+          at: tx.created_at,
+        });
+        if (found.sessionId && found.sessionId !== sessionId) {
+          tx.meta = { ...tx.meta, provider_session_id: found.sessionId };
+        }
+        status =
+          found.status === 'not_found'
+            ? now.getTime() - tx.created_at.getTime() >= NOT_FOUND_RELEASE_AFTER_MS
+              ? 'failed' // nothing at SafeHaven, nothing on the statement: never sent
+              : null
+            : found.status;
       } catch (err) {
-        // No answer (or no such transfer yet): try again later, and let the
-        // 24-hour review below still apply.
+        // No answer: try again later, and let the 24-hour review below still apply.
         this.logger.warn(`Gift ${tx.reference}: status check failed`, err);
       }
       if (status === 'completed') {
@@ -170,6 +189,18 @@ export class GivingRecoveryService {
     });
     await this.completeTx(tx, donation.reference);
     this.logger.log(`Gift ${tx.reference} recovered and recorded`);
+    if (meta.awaiting_bank) {
+      // The donor was told it was on its way (SafeHaven said "Pending").
+      void this.notificationService.enqueueNotification({
+        receiver_id: tx.user_id,
+        activity_type: NotificationActivityType.TRANSFER,
+        title: 'Gift sent',
+        message: `Your gift of ₦${formatKobo(tx.amount)} to ${String(meta.organisation_name ?? 'the organisation')} was successful.`,
+        reference_id: tx._id.toString(),
+        reference_type: 'transaction',
+        metadata: { donation_reference: donation.reference },
+      });
+    }
   }
 
   /** Atomic claim from PROCESSING so two runs can never both settle a gift. */
@@ -189,9 +220,12 @@ export class GivingRecoveryService {
     tx: TransactionDocument,
     donationReference: string,
   ): Promise<void> {
+    // SafeHaven confirmed it: the donor's hold is captured (once).
+    const captured = await this.ledger.capture(tx.reference, { takenKobo: tx.amount });
     await this.claim(tx, TransactionStatus.COMPLETED, {
       'meta.donation_reference': donationReference,
       'meta.recovered': true,
+      ...(captured.wallet && { balance: captured.wallet.balance }),
     });
   }
 
@@ -202,8 +236,9 @@ export class GivingRecoveryService {
       'meta.recovered': true,
     });
     if (!won) return; // another run already settled it
-    await this.walletService.atomicCredit(tx.user_id, tx.amount);
-    this.logger.warn(`Gift ${tx.reference} refunded: ${reason}`);
+    // The money never left master: releasing the hold gives it back (once).
+    await this.ledger.release(tx.reference, reason);
+    this.logger.warn(`Gift ${tx.reference} failed, hold released: ${reason}`);
     void this.notificationService.enqueueNotification({
       receiver_id: tx.user_id,
       activity_type: NotificationActivityType.TRANSFER,

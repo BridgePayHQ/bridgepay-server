@@ -1,0 +1,61 @@
+import { nairaToKobo } from '@common/utils/money.util';
+import { priceTransfer } from '../merchants/transfer-pricing';
+import { TransactionType } from '../transactions/schemas/transaction.schema';
+
+/**
+ * SafeHaven's own charges on a consumer transfer (P0.3).
+ *
+ * The estimate is only used to HOLD money before a transfer is sent, so the
+ * wallet can never be taken below zero by charges read afterwards. The
+ * charge actually booked always comes from SafeHaven's answer
+ * (`fees` + `vat` + `stampDuty`), never from this table.
+ *
+ * Interbank (NIP): the bank partner's fee plus VAT on it, from the pricing
+ * sheet in merchants/transfer-pricing.ts (the BridgePay part of that sheet
+ * is not used here; consumer BridgePay fees come from FeeService).
+ * Book (SafeHaven to SafeHaven): no bank fee and no VAT, so nothing is held.
+ */
+export function estimateSafeHavenChargeKobo(
+  type: TransactionType,
+  amountKobo: number,
+): number {
+  if (type !== TransactionType.BANK_TRANSFER) return 0;
+  const price = priceTransfer(amountKobo, { internal: false, sentThisWeek: 0 });
+  return price.bank_fee_kobo + price.vat_kobo;
+}
+
+export interface SafeHavenCharges {
+  fees_naira: number;
+  vat_naira: number;
+  stamp_duty_naira: number;
+  total_kobo: number;
+}
+
+/**
+ * The charges SafeHaven reported in a transfer or status-query answer, or
+ * null when the answer carries none of the fields (then the real charge is
+ * unknown and the hold is kept).
+ */
+export function chargesFromAnswer(
+  answer: Record<string, unknown> | null | undefined,
+): SafeHavenCharges | null {
+  if (!answer) return null;
+  const has = ['fees', 'vat', 'stampDuty'].some(
+    (k) => answer[k] !== undefined && answer[k] !== null,
+  );
+  if (!has) return null;
+  const num = (v: unknown) => {
+    const n = typeof v === 'string' ? Number(v) : (v as number);
+    return typeof n === 'number' && Number.isFinite(n) ? n : 0;
+  };
+  const fees = num(answer.fees);
+  const vat = num(answer.vat);
+  const stampDuty = num(answer.stampDuty);
+  return {
+    fees_naira: fees,
+    vat_naira: vat,
+    stamp_duty_naira: stampDuty,
+    // Each component to kobo before summing: float naira sums drift.
+    total_kobo: nairaToKobo(fees) + nairaToKobo(vat) + nairaToKobo(stampDuty),
+  };
+}

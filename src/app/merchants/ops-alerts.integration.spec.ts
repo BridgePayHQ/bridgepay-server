@@ -34,11 +34,29 @@ import {
   MerchantOpsAlertSchema,
 } from './schemas/merchant-ops-alert.schema';
 import { MerchantOpsAlertsService } from './services/merchant-ops-alerts.service';
+import {
+  ConsumerFeeSweep,
+  ConsumerFeeSweepSchema,
+} from '../transfers/schemas/consumer-fee-sweep.schema';
+import {
+  SavingsPenaltySweep,
+  SavingsPenaltySweepSchema,
+} from '../savings/schemas/savings-penalty-sweep.schema';
 import { OpsAlertKind } from './ops-alerts';
 import {
   MerchantKycDocument,
   MerchantKycDocumentSchema,
 } from './schemas/merchant-document.schema';
+import { Wallet, WalletSchema } from '../wallets/schemas/wallet.schema';
+import {
+  Transaction,
+  TransactionSchema,
+} from '../transactions/schemas/transaction.schema';
+import {
+  ConsumerCreditStatus,
+  ConsumerPendingCredit,
+  ConsumerPendingCreditSchema,
+} from '../webhooks/schemas/consumer-pending-credit.schema';
 
 jest.setTimeout(60_000);
 
@@ -83,6 +101,14 @@ describe('MerchantOpsAlertsService (integration)', () => {
             name: MerchantKycDocument.name,
             schema: MerchantKycDocumentSchema,
           },
+          {
+            name: ConsumerPendingCredit.name,
+            schema: ConsumerPendingCreditSchema,
+          },
+          { name: Wallet.name, schema: WalletSchema },
+          { name: Transaction.name, schema: TransactionSchema },
+          { name: ConsumerFeeSweep.name, schema: ConsumerFeeSweepSchema },
+          { name: SavingsPenaltySweep.name, schema: SavingsPenaltySweepSchema },
         ]),
       ],
       providers: [
@@ -99,6 +125,10 @@ describe('MerchantOpsAlertsService (integration)', () => {
       MerchantFeeSweep.name,
       Donation.name,
       MerchantOpsAlert.name,
+      ConsumerPendingCredit.name,
+      Wallet.name,
+      Transaction.name,
+      ConsumerFeeSweep.name,
     ]) {
       models[name] = moduleRef.get(getModelToken(name));
     }
@@ -177,6 +207,10 @@ describe('MerchantOpsAlertsService (integration)', () => {
       [OpsAlertKind.ORGANISATION_PENDING]: 1,
       [OpsAlertKind.DOCUMENT_REVIEW]: 0,
       [OpsAlertKind.CLOSURE_REQUESTED]: 0,
+      [OpsAlertKind.CONSUMER_CREDIT_UNCONFIRMED]: 0,
+      [OpsAlertKind.WALLET_OVERDRAWN]: 0,
+      [OpsAlertKind.CONSUMER_MONEY_HELD]: 0,
+      [OpsAlertKind.CONSUMER_SWEEP_STUCK]: 0,
     });
     expect(
       open.items.find((i) => i.kind === OpsAlertKind.ORGANISATION_PENDING),
@@ -254,5 +288,74 @@ describe('MerchantOpsAlertsService (integration)', () => {
     } finally {
       config.NODE_ENV = 'production';
     }
+  });
+  it('alerts on customer credits SafeHaven never confirmed and on wallets below zero', async () => {
+    const userId = new Types.ObjectId().toString();
+    await insert(ConsumerPendingCredit.name, {
+      user_id: userId,
+      account_number: '0101010101',
+      reference: 'FORGED-1-CREDIT',
+      claimed_amount_kobo: 5_000_000,
+      status: ConsumerCreditStatus.UNCONFIRMED,
+      sender_name: 'ADA OBI',
+    });
+    await insert(ConsumerPendingCredit.name, {
+      user_id: userId,
+      reference: 'OK-1-CREDIT',
+      claimed_amount_kobo: 100,
+      status: ConsumerCreditStatus.CONFIRMED,
+    });
+    const debit = await insert(Transaction.name, {
+      user_id: userId,
+      reference: 'CHG-1',
+      mode: 'DEBIT',
+      meta: { overdrawn: true },
+    });
+    await insert(Wallet.name, { user_id: userId, balance: -4_250 });
+    await insert(Wallet.name, { user_id: 'someone-else', balance: 100 });
+
+    const open = await service.openItems();
+    expect(open.totals[OpsAlertKind.CONSUMER_CREDIT_UNCONFIRMED]).toBe(1);
+    expect(open.totals[OpsAlertKind.WALLET_OVERDRAWN]).toBe(1);
+    expect(
+      open.items.find((i) => i.kind === OpsAlertKind.WALLET_OVERDRAWN),
+    ).toMatchObject({ ref_id: String(debit.insertedId) });
+
+    await service.announceNew();
+    const [mail] = sendMail.mock.calls[0];
+    expect(mail.text).toContain(
+      `- Customer 0101010101: ₦50,000.00 announced from ADA OBI (FORGED-1-CREDIT), not on SafeHaven’s statement https://admin.bridgepay.ng/users/${userId}`,
+    );
+    expect(mail.text).toContain(
+      'available balance at ₦-42.50 after SafeHaven charge CHG-1',
+    );
+  });
+  it('alerts on customer money held for a person and on fee sweeps SafeHaven never settled', async () => {
+    const userId = new Types.ObjectId().toString();
+    await models[Transaction.name].create({
+      user_id: userId,
+      amount: 500_000,
+      currency_code: 'NGN',
+      reference: 'BPT-DR-HELD-1',
+      type: 'bank-transfer',
+      mode: 'DEBIT',
+      status: 'processing',
+      meta: { needs_review: true, review_reason: 'No final status from SafeHaven within 24 hours', recipient_name: 'Ada' },
+    });
+    await models[ConsumerFeeSweep.name].create({
+      user_id: userId,
+      source_reference: 'BPT-DR-PAID-1',
+      transaction_id: new Types.ObjectId().toString(),
+      reference: 'BPT-SWP-1',
+      amount_kobo: 500,
+      status: 'failed',
+      attempts: 6,
+      next_attempt_at: null,
+      failure_reason: 'Insufficient balance',
+    });
+    const open = await service.openItems();
+    expect(open.totals[OpsAlertKind.CONSUMER_MONEY_HELD]).toBe(1);
+    expect(open.totals[OpsAlertKind.CONSUMER_SWEEP_STUCK]).toBe(1);
+    expect(open.items.find((i) => i.kind === OpsAlertKind.CONSUMER_MONEY_HELD)?.summary).toContain('BPT-DR-HELD-1');
   });
 });

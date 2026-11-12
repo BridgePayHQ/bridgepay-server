@@ -5,12 +5,14 @@ import {
   Logger,
   NotFoundException,
   BadRequestException,
+  HttpStatus,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ConfigService } from '@nestjs/config';
 import { Model, FilterQuery } from 'mongoose';
 import { ulid } from 'ulid';
 import { OnEvent } from '@nestjs/event-emitter';
+import { Cron, CronExpression } from '@nestjs/schedule';
 import {
   PaymentRequest,
   PaymentRequestDocument,
@@ -26,8 +28,23 @@ import {
   TransactionMode,
 } from '../../transactions/schemas/transaction.schema';
 import { TransactionStatus } from '@common/schemas/status.schema';
-import { WalletService } from '../../wallets/services/wallet.service';
+import {
+  HoldResult,
+  WalletLedgerService,
+} from '../../wallets/services/wallet-ledger.service';
+import { HoldKind } from '../../wallets/schemas/balance-hold.schema';
 import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
+import type { TransferResponse } from '@common/http/safehaven/resources/transfers/transfers.resource';
+import {
+  UnconfirmedTransferError,
+  classifyProviderFailure,
+} from '../../merchants/provider-outcome';
+import {
+  NOT_FOUND_RELEASE_AFTER_MS,
+  TransferLookupService,
+} from '../../wallets/services/transfer-lookup.service';
+import { isSafeHavenMocked } from '../../merchants/safehaven-mock';
+import { chargesFromAnswer } from '../../transfers/safehaven-charges';
 import { SettingsService, FeeTier } from '../../master/settings/services/settings.service';
 import { NotificationService } from '../../notifications/notification.service';
 import { NotificationActivityType } from '../../notifications/schemas/notification.schema';
@@ -69,7 +86,23 @@ import {
 import { UserStatus } from '@common/enums/status.enum';
 import { MailService } from '../../modules/mail/mail.service';
 import { AssistantRegistrationService } from '../../assistants/services/assistant-registration.service';
+import { SavingsLedgerService } from '../../savings/services/savings-ledger.service';
 
+
+/** A wallet funding with no final answer from SafeHaven after this goes to review (still held). */
+const FUNDING_REVIEW_AFTER_MS = 24 * 60 * 60 * 1_000;
+/** Leave a funding alone this long: its own request may still be running. */
+const FUNDING_QUIET_MS = 2 * 60 * 1_000;
+/** A refund SafeHaven refused (or never got) is sent again after this, doubling, up to 6 hours. */
+const REFUND_RETRY_BASE_MS = 10 * 60 * 1_000;
+const REFUND_RETRY_MAX_MS = 6 * 60 * 60 * 1_000;
+/** Still not back after this: flagged for operations (it keeps being retried). */
+const REFUND_REVIEW_AFTER_MS = 24 * 60 * 60 * 1_000;
+
+export function nextRefundAttemptAt(attempts: number, now = new Date()): Date {
+  const wait = Math.min(REFUND_RETRY_MAX_MS, REFUND_RETRY_BASE_MS * 2 ** Math.max(0, attempts - 1));
+  return new Date(now.getTime() + wait);
+}
 
 // Emitted by SafeHavenWebhookService after a bank transfer credit is confirmed
 export interface WalletCreditedEvent {
@@ -101,14 +134,20 @@ export class PaymentRequestsService {
     private readonly assistantInviteModel: Model<AssistantInviteDocument>,
     @InjectModel(AssistantCard.name)
     private readonly assistantCardModel: Model<AssistantCardDocument>,
-    private readonly walletService: WalletService,
+    private readonly walletLedger: WalletLedgerService,
     private readonly mailService: MailService,
     private readonly safeHavenService: SafeHavenService,
     private readonly settingsService: SettingsService,
     private readonly notificationService: NotificationService,
     private readonly safeHavenAuditLog: SafeHavenAuditLogService,
     private readonly configService: ConfigService,
+    private readonly savingsLedger: SavingsLedgerService,
+    private readonly transferLookup: TransferLookupService,
   ) {}
+
+  private recoveringFunding = false;
+  private recoveringRefunds = false;
+  private recoveringCommissions = false;
 
   // ── Create ─────────────────────────────────────────────────────────────────
 
@@ -261,108 +300,362 @@ export class PaymentRequestsService {
 
   // ── Wallet funding path ────────────────────────────────────────────────────
 
+  /**
+   * Funds the request from the wallet (WALLET_BALANCE_MODEL.md): claim the
+   * request (one funding at a time), live sync + guarded hold of the total,
+   * send it from the user's sub-account to the payment-request account,
+   * then capture the hold on "Completed". A definite failure releases the
+   * hold; no answer keeps it held for the recovery job (status query),
+   * never released on a guess.
+   */
   private async fundViaWallet(userId: string, pr: PaymentRequestDocument) {
     const totalNgn = pr.equivalent_ngn_amount + pr.service_fee_ngn + (pr.vat_ngn || 0);
     const totalKobo = nairaToKobo(totalNgn);
     // Principal kobo: equivalent_ngn only (service_fee stored separately as a fee field)
     const principalKobo = nairaToKobo(pr.equivalent_ngn_amount);
-
-    const wallet = await this.walletService.findByUserId(userId);
-    if (!wallet || wallet.balance < totalKobo) {
-      const shortfallNgn = ((totalKobo - (wallet?.balance ?? 0)) / 100).toFixed(2);
-      throw new CustomException(
-        `Insufficient wallet balance. Please fund your account with at least ₦${shortfallNgn} to proceed.`,
-        400,
-        ErrorCodes.INSUFFICIENT_FUNDS,
-      );
-    }
-
-    const debitResult = await this.walletService.atomicDebit(userId, totalKobo);
-    if (!debitResult) {
-      throw new CustomException(
-        'Insufficient funds',
-        400,
-        ErrorCodes.INSUFFICIENT_FUNDS,
-      );
-    }
-
     const reference = `BPT-PR-${ulid()}`;
 
-    try {
-      await this.executePrTransfer(userId, pr, totalNgn, reference);
-
-      const tx = await this.transactionModel.create({
-        user_id: userId,
-        amount: principalKobo,
-        fee: {
-          bridgepay_fee: pr.service_fee_ngn,
-          vat: pr.vat_ngn || 0,
-          total_bridgepay: pr.service_fee_ngn + (pr.vat_ngn || 0),
-          safehaven_fee: 0,
-          safehaven_vat: 0,
-          safehaven_stamp_duty: 0,
-        },
-        balance: debitResult.balance,
-        currency_code: 'NGN',
-        description: `Payment Request: ${pr.website_name}`,
-        reference,
-        type: TransactionType.PAYMENT_REQUEST,
-        mode: TransactionMode.DEBIT,
-        status: TransactionStatus.COMPLETED,
-        meta: {
-          payment_request_id: pr._id.toString(),
-          website_name: pr.website_name,
-          target_amount: pr.target_amount,
-          target_currency: pr.target_currency,
-          fx_rate: pr.fx_rate_used,
-          amount_naira: pr.equivalent_ngn_amount,
-        },
-      } satisfies Partial<Transaction> as unknown as Transaction);
-
-      const updatedPr = await this.paymentRequestModel.findOneAndUpdate(
-        {
-          _id: pr._id,
-          status: { $in: [PaymentRequestStatus.PENDING, PaymentRequestStatus.FUNDING_INITIATED] },
-        },
-        {
-          status: PaymentRequestStatus.FUNDED,
-          funding_method: FundingMethod.WALLET,
-          safehaven_debit_reference: reference,
-          transaction_id: (tx as TransactionDocument)._id.toString(),
-          funding_confirmed_at: new Date(),
-        },
-        { new: true },
+    // The claim: a second funding of the same request can never send twice.
+    const claimed = await this.paymentRequestModel.findOneAndUpdate(
+      {
+        _id: pr._id,
+        status: { $in: [PaymentRequestStatus.PENDING, PaymentRequestStatus.FUNDING_INITIATED] },
+        safehaven_debit_reference: null,
+      },
+      { $set: { safehaven_debit_reference: reference } },
+      { new: true },
+    );
+    if (!claimed) {
+      throw new CustomException(
+        'This payment request is already being funded. Check it again in a moment.',
+        409,
+        ErrorCodes.IDEMPOTENCY_CONFLICT,
+      );
+    }
+    const unclaim = () =>
+      this.paymentRequestModel.updateOne(
+        { _id: pr._id, safehaven_debit_reference: reference },
+        { $unset: { safehaven_debit_reference: 1 } },
       );
 
-      if (!updatedPr) {
-        await this.walletService.atomicCredit(userId, totalKobo);
-        this.logger.warn(`PR ${String(pr._id)} already funded by concurrent call — re-credited wallet`);
-        return { status: PaymentRequestStatus.FUNDED, message: 'Already funded' };
-      }
+    // The wallet is the available balance: savings are never spent. The
+    // error carries available / shortfall / Flexible savings for the apps.
+    let held: HoldResult;
+    try {
+      held = await this.walletLedger.reserve(
+        userId,
+        reference,
+        totalKobo,
+        HoldKind.PAYMENT_REQUEST,
+        { takenKobo: totalKobo },
+      );
+    } catch (err) {
+      await unclaim();
+      throw err;
+    }
+    if (!held.held) {
+      await unclaim();
+      const shortfallNgn = ((totalKobo - Math.max(0, held.wallet?.balance ?? 0)) / 100).toFixed(2);
+      throw await this.savingsLedger.insufficientFunds(
+        userId,
+        totalKobo,
+        `Insufficient wallet balance. Please fund your account with at least ₦${shortfallNgn} to proceed.`,
+      );
+    }
 
+    // The debit row first (PROCESSING): the recovery jobs read it.
+    const tx = (await this.transactionModel.create({
+      user_id: userId,
+      amount: principalKobo,
+      fee: {
+        bridgepay_fee: pr.service_fee_ngn,
+        vat: pr.vat_ngn || 0,
+        total_bridgepay: pr.service_fee_ngn + (pr.vat_ngn || 0),
+        safehaven_fee: 0,
+        safehaven_vat: 0,
+        safehaven_stamp_duty: 0,
+      },
+      balance: held.wallet?.balance ?? undefined,
+      currency_code: 'NGN',
+      description: `Payment Request: ${pr.website_name}`,
+      reference,
+      type: TransactionType.PAYMENT_REQUEST,
+      mode: TransactionMode.DEBIT,
+      status: TransactionStatus.PROCESSING,
+      meta: {
+        payment_request_id: pr._id.toString(),
+        website_name: pr.website_name,
+        target_amount: pr.target_amount,
+        target_currency: pr.target_currency,
+        fx_rate: pr.fx_rate_used,
+        amount_naira: pr.equivalent_ngn_amount,
+        held_kobo: totalKobo,
+      },
+    } satisfies Partial<Transaction> as unknown as Transaction)) as TransactionDocument;
+
+    let response: TransferResponse;
+    try {
+      response = await this.executePrTransfer(userId, pr, totalNgn, reference);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (err instanceof UnconfirmedTransferError) {
+        await this.transactionModel.updateOne(
+          { _id: tx._id },
+          { $set: { 'meta.outcome_unknown': true, 'meta.error': message } },
+        );
+        this.logger.error(
+          `PR ${String(pr._id)} wallet funding ${reference}: no definite answer from SafeHaven (${message}); held until the status query settles it`,
+        );
+        throw new CustomException(
+          'We couldn’t confirm with the bank whether this payment went through. The money is held while BridgePay checks, and it will not be sent twice.',
+          502,
+          ErrorCodes.PROVIDER_ERROR,
+        );
+      }
+      // Definitely not sent: the hold goes, the money never left master.
+      await this.walletLedger.release(reference, message);
+      await this.transactionModel.updateOne(
+        { _id: tx._id, status: TransactionStatus.PROCESSING },
+        {
+          $set: {
+            status: TransactionStatus.FAILED,
+            transaction_status: TransactionStatus.FAILED,
+            'meta.error': message,
+          },
+        },
+      );
+      await unclaim();
+      this.logger.error(
+        `Wallet funding failed for PR ${String(pr._id)}, hold released: ${message}`,
+      );
+      throw err;
+    }
+
+    if (response.status !== 'Completed') {
+      // Accepted but not completed ("Pending"): held until the status query.
+      await this.transactionModel.updateOne(
+        { _id: tx._id },
+        {
+          $set: {
+            'meta.provider_status': response.status ?? null,
+            'meta.provider_session_id': response.sessionId ?? null,
+            'meta.awaiting_bank': true,
+          },
+        },
+      );
+      this.logger.log(
+        `PR ${String(pr._id)} wallet funding ${reference}: SafeHaven answered ${response.status}; held until confirmed`,
+      );
+      return {
+        status: claimed.status,
+        message:
+          'Your payment is being confirmed with the bank. The money is held and will not be sent twice.',
+      };
+    }
+    return this.completeWalletFunding(
+      pr,
+      tx,
+      response as unknown as Record<string, unknown>,
+    );
+  }
+
+  /**
+   * SafeHaven confirmed the wallet funding: capture the hold, complete the
+   * debit row and mark the request FUNDED (once each).
+   */
+  private async completeWalletFunding(
+    pr: PaymentRequestDocument,
+    tx: TransactionDocument,
+    answer: Record<string, unknown> | null,
+  ) {
+    const totalKobo = Number(tx.meta?.held_kobo ?? 0);
+    const charges = chargesFromAnswer(answer);
+    const captured = await this.walletLedger.capture(tx.reference, {
+      takenKobo: totalKobo + (charges?.total_kobo ?? 0),
+    });
+    const balance = captured.wallet?.balance ?? null;
+    const done = await this.transactionModel.findOneAndUpdate(
+      { _id: tx._id, status: TransactionStatus.PROCESSING },
+      {
+        $set: {
+          status: TransactionStatus.COMPLETED,
+          transaction_status: TransactionStatus.COMPLETED,
+          balance,
+          'meta.provider_confirmed_at': new Date().toISOString(),
+        },
+      },
+      { new: true },
+    );
+    const totalNgn = koboToNaira(totalKobo);
+
+    const updatedPr = await this.paymentRequestModel.findOneAndUpdate(
+      {
+        _id: pr._id,
+        status: { $in: [PaymentRequestStatus.PENDING, PaymentRequestStatus.FUNDING_INITIATED] },
+        safehaven_debit_reference: tx.reference,
+      },
+      {
+        status: PaymentRequestStatus.FUNDED,
+        funding_method: FundingMethod.WALLET,
+        transaction_id: tx._id.toString(),
+        funding_confirmed_at: new Date(),
+      },
+      { new: true },
+    );
+
+    if (!updatedPr) {
+      // The money reached the payment-request account but the request had
+      // moved on (cancelled while the transfer was in flight, by an older
+      // app or an admin). A cancelled request is refunded straight away
+      // (once: refund_reference is the claim); anything else needs a person.
+      const current = await this.paymentRequestModel.findById(pr._id);
+      if (current?.status === PaymentRequestStatus.CANCELLED) {
+        await this.transactionModel.updateOne(
+          { _id: tx._id },
+          { $set: { 'meta.refunded_after_cancel': true } },
+        );
+        this.logger.warn(
+          `PR ${String(pr._id)} funding ${tx.reference} completed after the request was cancelled; refunding it`,
+        );
+        await this.issueRefund(current, 'Cancelled while the payment was in flight');
+        const refreshed = await this.paymentRequestModel.findById(pr._id);
+        return this.formatUserResponse(refreshed ?? current);
+      }
+      await this.transactionModel.updateOne(
+        { _id: tx._id },
+        {
+          $set: {
+            'meta.needs_review': true,
+            'meta.review_reason': `Funded at SafeHaven but the request is ${current?.status ?? 'gone'}`,
+          },
+        },
+      );
+      this.logger.error(
+        `OPS ALERT: PR ${String(pr._id)} funding ${tx.reference} completed at SafeHaven but the request is ${current?.status ?? 'gone'}; check it`,
+      );
+      return current
+        ? this.formatUserResponse(current)
+        : { status: PaymentRequestStatus.CANCELLED, message: 'Payment request no longer active' };
+    }
+
+    if (done) {
       await this.notificationService.enqueueNotification({
-        receiver_id: userId,
+        receiver_id: pr.user_id,
         activity_type: NotificationActivityType.TRANSFER,
         title: 'Payment Request Funded',
         message: `Your payment request for ${pr.website_name} (₦${totalNgn.toLocaleString()}) has been funded successfully.`,
-        reference_id: (tx as TransactionDocument)._id.toString(),
+        reference_id: tx._id.toString(),
         reference_type: 'transaction',
-        metadata: { balance: debitResult.balance },
+        metadata: { balance: Math.max(0, balance ?? 0) },
       });
-
-      this.notificationService.emitBalanceUpdate(userId, debitResult.balance);
-
+      this.notificationService.emitBalanceUpdate(pr.user_id, Math.max(0, balance ?? 0));
       this.logger.log(
-        `PR ${String(pr._id)} funded via wallet: user=${userId}, amount=₦${totalNgn}, ref=${reference}`,
+        `PR ${String(pr._id)} funded via wallet: user=${pr.user_id}, amount=₦${totalNgn}, ref=${tx.reference}`,
       );
+    }
+    return this.formatUserResponse(updatedPr as PaymentRequestDocument);
+  }
 
-      return this.formatUserResponse(updatedPr as PaymentRequestDocument);
-    } catch (err) {
-      await this.walletService.atomicCredit(userId, totalKobo);
-      this.logger.error(
-        `Wallet funding failed for PR ${String(pr._id)}, re-credited: ${err instanceof Error ? err.message : String(err)}`,
+  /**
+   * Wallet fundings SafeHaven hasn't given a final answer on (no answer, or
+   * "Pending"): status query, then capture or release. Still unknown after
+   * 24 hours: flagged for a person, still held.
+   */
+  @Cron(CronExpression.EVERY_5_MINUTES)
+  async recoverHeldFunding(now = new Date()): Promise<void> {
+    if (this.recoveringFunding) return;
+    this.recoveringFunding = true;
+    try {
+      const held = await this.transactionModel
+        .find({
+          type: TransactionType.PAYMENT_REQUEST,
+          mode: TransactionMode.DEBIT,
+          status: TransactionStatus.PROCESSING,
+          updated_at: { $lt: new Date(now.getTime() - FUNDING_QUIET_MS) },
+        })
+        .limit(100);
+      for (const tx of held) {
+        try {
+          await this.recoverFunding(tx, now);
+        } catch (err) {
+          this.logger.error(`Recovering PR funding ${tx.reference} failed`, err);
+        }
+      }
+    } finally {
+      this.recoveringFunding = false;
+    }
+  }
+
+  private async recoverFunding(tx: TransactionDocument, now: Date): Promise<void> {
+    // By session id, or via the user's statement when the answer was lost
+    // (live SafeHaven can't find a transfer by our reference).
+    const known = (tx.meta?.provider_session_id as string | undefined) ?? null;
+    const found = await this.transferLookup.lookup({
+      reference: tx.reference,
+      sessionId: known,
+      userId: tx.user_id,
+      side: 'Debit',
+      at: tx.created_at,
+    });
+    if (found.sessionId && found.sessionId !== known) {
+      await this.transactionModel.updateOne(
+        { _id: tx._id },
+        { $set: { 'meta.provider_session_id': found.sessionId } },
       );
-      throw err;
+    }
+    if (found.status === 'pending' && found.detail) {
+      this.logger.warn(`No final status yet for PR funding ${tx.reference}: ${found.detail}`);
+    }
+    const answer = found.answer;
+    // Nothing at SafeHaven and nothing on the statement after a while: never sent.
+    const neverSent =
+      found.status === 'not_found' &&
+      now.getTime() - tx.created_at.getTime() >= NOT_FOUND_RELEASE_AFTER_MS;
+    const status = neverSent ? 'failed' : found.status;
+    const pr = await this.paymentRequestModel.findById(tx.meta?.payment_request_id);
+    if (status === 'completed' && pr) {
+      await this.completeWalletFunding(pr, tx, answer);
+      return;
+    }
+    if (['failed', 'reversed', 'canceled', 'cancelled'].includes(status)) {
+      const failed = await this.transactionModel.findOneAndUpdate(
+        { _id: tx._id, status: TransactionStatus.PROCESSING },
+        {
+          $set: {
+            status: TransactionStatus.FAILED,
+            transaction_status: TransactionStatus.FAILED,
+            'meta.error': `SafeHaven reported ${status}`,
+          },
+        },
+      );
+      if (!failed) return;
+      await this.walletLedger.release(tx.reference, `SafeHaven reported ${status}`);
+      await this.paymentRequestModel.updateOne(
+        { _id: tx.meta?.payment_request_id, safehaven_debit_reference: tx.reference },
+        { $unset: { safehaven_debit_reference: 1 } },
+      );
+      this.logger.warn(`PR funding ${tx.reference} failed at SafeHaven; hold released`);
+      return;
+    }
+    if (
+      now.getTime() - tx.created_at.getTime() > FUNDING_REVIEW_AFTER_MS &&
+      !tx.meta?.needs_review
+    ) {
+      await this.transactionModel.updateOne(
+        { _id: tx._id },
+        {
+          $set: {
+            'meta.needs_review': true,
+            'meta.review_reason': 'No final status from SafeHaven within 24 hours; the money is held',
+          },
+        },
+      );
+      this.logger.error(`PR funding ${tx.reference} needs review (still held)`);
+    } else {
+      await this.transactionModel.updateOne(
+        { _id: tx._id },
+        { $inc: { 'meta.status_checks': 1 } },
+      );
     }
   }
 
@@ -484,6 +777,9 @@ export class PaymentRequestsService {
             PaymentRequestStatus.FUNDING_INITIATED,
           ],
         },
+        // Not while the wallet payment is on its way: it could complete
+        // after the cancel and take the money for a dead request.
+        safehaven_debit_reference: null,
       },
       {
         status: PaymentRequestStatus.CANCELLED,
@@ -499,6 +795,13 @@ export class PaymentRequestsService {
         user_id: userId,
       });
       if (!existing) throw new NotFoundException('Payment request not found');
+      if ((existing as PaymentRequestDocument).safehaven_debit_reference) {
+        throw new CustomException(
+          'Your payment for this request is still being processed. You can cancel it once it is confirmed, and the money will be refunded.',
+          HttpStatus.CONFLICT,
+          ErrorCodes.INVALID_TRANSACTION,
+        );
+      }
       throw new CustomException(
         `Cannot cancel a request with status: ${(existing as PaymentRequestDocument).status}`,
         400,
@@ -750,9 +1053,9 @@ export class PaymentRequestsService {
       throw new NotFoundException('No assistant assigned to this payment request');
     }
 
-    const completed = await this.releaseCommission(pr, 'user');
+    const { pr: current } = await this.releaseCommission(pr, 'user');
     this.logger.log(`PR ${requestId} confirmed by user ${userId}`);
-    return this.formatResponse(completed);
+    return this.formatResponse(current);
   }
 
   // ── Cron: Auto-complete after 1-hour window ───────────────────────────────
@@ -763,7 +1066,8 @@ export class PaymentRequestsService {
       return;
     }
 
-    await this.releaseCommission(pr, 'auto');
+    const { outcome } = await this.releaseCommission(pr, 'auto');
+    if (outcome !== 'completed') return; // in flight, or someone else got there first
 
     // What the user actually paid: principal + service fee + VAT (matches the debit).
     const totalNgn = pr.equivalent_ngn_amount + pr.service_fee_ngn + (pr.vat_ngn || 0);
@@ -786,8 +1090,10 @@ export class PaymentRequestsService {
 
   private async releaseCommission(
     pr: PaymentRequestDocument,
-    triggeredBy: 'user' | 'auto',
-  ): Promise<PaymentRequestDocument> {
+    triggeredBy: 'user' | 'auto' | 'admin',
+    from: PaymentRequestStatus = PaymentRequestStatus.AWAITING_CONFIRMATION,
+    note?: string,
+  ): Promise<{ pr: PaymentRequestDocument; outcome: 'completed' | 'pending' | 'skipped' }> {
     if (!pr.assigned_assistant_id) {
       throw new CustomException(
         'No assistant assigned to this payment request.',
@@ -797,11 +1103,10 @@ export class PaymentRequestsService {
     }
 
     // A tiny request can earn no commission (25% of ₦0.50 rounds to ₦0.00).
-    // SafeHaven rejects a ₦0 transfer, which used to make such a request
-    // impossible to confirm: complete it with nothing to pay out.
+    // SafeHaven rejects a ₦0 transfer: complete it with nothing to pay out.
     if ((pr.commission_kobo ?? 0) <= 0) {
-      const completedWithoutPayout = await this.paymentRequestModel.findByIdAndUpdate(
-        pr._id,
+      const completedWithoutPayout = await this.paymentRequestModel.findOneAndUpdate(
+        { _id: pr._id, status: from, commission_reference: null },
         {
           status: PaymentRequestStatus.COMPLETED,
           completed_at: new Date(),
@@ -809,111 +1114,167 @@ export class PaymentRequestsService {
         },
         { new: true },
       );
+      if (!completedWithoutPayout) {
+        return { pr: (await this.paymentRequestModel.findById(pr._id)) ?? pr, outcome: 'skipped' };
+      }
       this.logger.log(
         `PR ${String(pr._id)} completed with no commission to pay (commission_kobo=${pr.commission_kobo ?? 0}), triggered_by=${triggeredBy}`,
       );
-      return completedWithoutPayout as PaymentRequestDocument;
+      return { pr: completedWithoutPayout, outcome: 'completed' };
     }
 
-    const assistant = await this.assistantModel
-      .findById(pr.assigned_assistant_id)
-      .select('account_number bank safehaven_id firstname lastname');
-
-    if (!assistant?.account_number) {
-      throw new CustomException(
-        'Assistant does not have a virtual account for commission payout.',
-        400,
-        ErrorCodes.ACCOUNT_CREATION_FAILED,
-      );
-    }
-
-    const commissionNgn = koboToNaira(pr.commission_kobo);
+    // 1. Claim the payout: one reference, once. Whoever loses (a double tap,
+    //    the cron at the same moment, an admin) sends nothing.
     const reference = `ASST-COM-${ulid()}`;
-
-    const prRevenueAccount = this.configService.get<string>('SAFEHAVEN_PR_REVENUE_ACCOUNT');
-
-    if (!prRevenueAccount) {
-      throw new CustomException(
-        'Payment request revenue account is not configured.',
-        500,
-        ErrorCodes.INTERNAL_SERVER_ERROR,
-      );
+    const claimed = await this.paymentRequestModel.findOneAndUpdate(
+      {
+        _id: pr._id,
+        status: from,
+        commission_reference: null,
+        $or: [{ commission_next_attempt_at: null }, { commission_next_attempt_at: { $lte: new Date() } }],
+      },
+      { $set: { commission_reference: reference }, $inc: { commission_attempts: 1 } },
+      { new: true },
+    );
+    if (!claimed) {
+      this.logger.log(`PR ${String(pr._id)}: commission already being paid (or not due); nothing sent`);
+      return { pr: (await this.paymentRequestModel.findById(pr._id)) ?? pr, outcome: 'skipped' };
     }
 
-    const bankCode = this.configService.get<string>('SAFEHAVEN_BANK_CODE') ?? '999240';
-
-    const enquiry = await this.safeHavenService.transfers().nameEnquiry({
-      bankCode,
-      accountNumber: assistant.account_number,
-    });
-
-    this.safeHavenAuditLog.log({
-      user_id: pr.assigned_assistant_id,
-      operation_type: SafeHavenOperationType.NAME_ENQUIRY,
-      request_payload: { bankCode, accountNumber: assistant.account_number },
-      raw_response: enquiry as unknown as Record<string, unknown>,
-      outcome: 'success',
-      reference: enquiry.sessionId ?? null,
-    });
-
-    const transferPayload = {
-      nameEnquiryReference: enquiry.sessionId,
-      debitAccountNumber: prRevenueAccount,
-      beneficiaryAccountNumber: assistant.account_number,
-      beneficiaryAccountName: enquiry.accountName,
-      beneficiaryBankCode: bankCode,
-      amount: commissionNgn,
-      narration: `BridgePay Commission: ${pr.website_name}`,
-      paymentReference: reference,
-      saveBeneficiary: false,
-    };
-
-    const transferResponse = await this.safeHavenService.transfers().transfer(transferPayload);
-
-    this.safeHavenAuditLog.log({
-      user_id: pr.assigned_assistant_id,
-      operation_type: SafeHavenOperationType.TRANSFER,
-      request_payload: transferPayload as unknown as Record<string, unknown>,
-      raw_response: transferResponse as unknown as Record<string, unknown>,
-      outcome: transferResponse.status === 'Failed' ? 'failed' : 'success',
-      reference,
-    });
-
-    if (transferResponse.status === 'Failed') {
-      throw new CustomException(
-        transferResponse.message || 'Commission payout transfer failed.',
-        400,
-        ErrorCodes.PROVIDER_ERROR,
-      );
-    }
-
-    const commissionTx = await this.transactionModel.create({
+    // 2. The record first, so a payout is never sent without one.
+    const commissionTx = (await this.transactionModel.create({
       user_id: pr.assigned_assistant_id,
       amount: pr.commission_kobo ?? 0,
-      fee: {
-        bridgepay_fee: 0,
-        vat: 0,
-        total_bridgepay: 0,
-        safehaven_fee: 0,
-        safehaven_vat: 0,
-        safehaven_stamp_duty: 0,
-      },
+      fee: { bridgepay_fee: 0, vat: 0, total_bridgepay: 0, safehaven_fee: 0, safehaven_vat: 0, safehaven_stamp_duty: 0 },
       balance: undefined,
       currency_code: 'NGN',
       description: `Commission: ${pr.website_name}`,
       reference,
       type: TransactionType.PAYMENT_REQUEST_COMMISSION,
       mode: TransactionMode.CREDIT,
-      status: TransactionStatus.COMPLETED,
+      status: TransactionStatus.PROCESSING,
       meta: {
         payment_request_id: String(pr._id),
         website_name: pr.website_name,
         triggered_by: triggeredBy,
+        from_status: from,
+        ...(note ? { note } : {}),
       },
-    } satisfies Partial<Transaction> as unknown as Transaction);
+    } satisfies Partial<Transaction> as unknown as Transaction)) as TransactionDocument;
 
-    const completed = await this.paymentRequestModel.findByIdAndUpdate(
-      pr._id,
+    // 3. Send it. Only a definite "no" frees the claim; anything uncertain
+    //    stays PROCESSING for the commission job to settle with SafeHaven.
+    let status: 'completed' | 'pending' | 'failed';
+    let problem: string | null = null;
+    let sessionId: string | null = null;
+    try {
+      const sent = await this.sendCommission(claimed, reference);
+      status = sent.status;
+      sessionId = sent.sessionId;
+    } catch (err) {
+      problem = err instanceof Error ? err.message : String(err);
+      status = err instanceof UnconfirmedTransferError ? 'pending' : 'failed';
+    }
+    await this.transactionModel.updateOne(
+      { _id: commissionTx._id },
+      { $set: { 'meta.sent_at': new Date().toISOString(), 'meta.provider_session_id': sessionId, 'meta.last_error': problem } },
+    );
+
+    if (status === 'failed') {
+      await this.failCommission(commissionTx, claimed, problem ?? 'Refused by SafeHaven');
+      throw new CustomException(
+        problem || 'Commission payout transfer failed.',
+        400,
+        ErrorCodes.PROVIDER_ERROR,
+      );
+    }
+    if (status === 'pending') {
+      this.logger.warn(
+        `Commission ${reference} for PR ${String(pr._id)} has no final answer yet${problem ? ` (${problem})` : ''}; the commission job settles it`,
+      );
+      return { pr: claimed, outcome: 'pending' };
+    }
+    const completed = await this.completeCommission(commissionTx, claimed);
+    return { pr: completed ?? claimed, outcome: 'completed' };
+  }
+
+  /** The payout transfer: PR revenue account → the assistant's account. */
+  private async sendCommission(
+    pr: PaymentRequestDocument,
+    reference: string,
+  ): Promise<{ status: 'completed' | 'pending'; sessionId: string | null }> {
+    const assistant = await this.assistantModel
+      .findById(pr.assigned_assistant_id)
+      .select('account_number bank safehaven_id firstname lastname');
+    if (!assistant?.account_number) {
+      throw new Error('Assistant does not have a virtual account for commission payout.');
+    }
+    const prRevenueAccount = this.configService.get<string>('SAFEHAVEN_PR_REVENUE_ACCOUNT');
+    if (!prRevenueAccount) throw new Error('Payment request revenue account is not configured.');
+    if (isSafeHavenMocked(this.configService)) return { status: 'completed', sessionId: null };
+
+    const bankCode = this.configService.get<string>('SAFEHAVEN_BANK_CODE') ?? '999240';
+    const enquiry = await this.safeHavenService.transfers().nameEnquiry({
+      bankCode,
+      accountNumber: assistant.account_number,
+    });
+    this.safeHavenAuditLog.log({
+      user_id: pr.assigned_assistant_id!,
+      operation_type: SafeHavenOperationType.NAME_ENQUIRY,
+      request_payload: { bankCode, accountNumber: assistant.account_number },
+      raw_response: enquiry as unknown as Record<string, unknown>,
+      outcome: 'success',
+      reference: enquiry.sessionId ?? null,
+    });
+    const transferPayload = {
+      nameEnquiryReference: enquiry.sessionId,
+      debitAccountNumber: prRevenueAccount,
+      beneficiaryAccountNumber: assistant.account_number,
+      beneficiaryAccountName: enquiry.accountName,
+      beneficiaryBankCode: bankCode,
+      amount: koboToNaira(pr.commission_kobo ?? 0),
+      narration: `BridgePay Commission: ${pr.website_name}`.slice(0, 100),
+      paymentReference: reference,
+      saveBeneficiary: false,
+    };
+    let response: TransferResponse;
+    try {
+      response = await this.safeHavenService.transfers().transfer(transferPayload);
+    } catch (err) {
+      if (classifyProviderFailure(err) === 'unknown') throw new UnconfirmedTransferError(err);
+      throw err;
+    }
+    this.safeHavenAuditLog.log({
+      user_id: pr.assigned_assistant_id!,
+      operation_type: SafeHavenOperationType.TRANSFER,
+      request_payload: transferPayload as unknown as Record<string, unknown>,
+      raw_response: response as unknown as Record<string, unknown>,
+      outcome: response.status === 'Failed' ? 'failed' : 'success',
+      reference,
+    });
+    if (response.status === 'Failed') {
+      throw new Error(response.message || 'Commission payout transfer failed.');
+    }
+    return {
+      status: response.status === 'Completed' ? 'completed' : 'pending',
+      sessionId: response.sessionId ?? null,
+    };
+  }
+
+  /** SafeHaven paid the commission: the row, the request and the assistant, once. */
+  private async completeCommission(
+    commissionTx: TransactionDocument,
+    pr: PaymentRequestDocument,
+  ): Promise<PaymentRequestDocument | null> {
+    const won = await this.transactionModel.findOneAndUpdate(
+      { _id: commissionTx._id, status: TransactionStatus.PROCESSING },
+      { $set: { status: TransactionStatus.COMPLETED, transaction_status: TransactionStatus.COMPLETED, 'meta.needs_review': false } },
+      { new: true },
+    );
+    const triggeredBy = (commissionTx.meta?.triggered_by as string | undefined) ?? 'user';
+    const from = (commissionTx.meta?.from_status as PaymentRequestStatus | undefined) ?? PaymentRequestStatus.AWAITING_CONFIRMATION;
+    const completed = await this.paymentRequestModel.findOneAndUpdate(
+      { _id: pr._id, commission_reference: commissionTx.reference, status: from },
       {
         status: PaymentRequestStatus.COMPLETED,
         commission_paid_at: new Date(),
@@ -922,25 +1283,108 @@ export class PaymentRequestsService {
       },
       { new: true },
     );
-
+    if (!won) return completed;
+    const commissionNgn = koboToNaira(pr.commission_kobo ?? 0);
     await this.notificationService.enqueueNotification({
-      receiver_id: pr.assigned_assistant_id,
+      receiver_id: pr.assigned_assistant_id!,
       receiver_type: 'assistant',
       activity_type: NotificationActivityType.CREDIT,
       title: 'Commission Paid',
       message: `Your commission of ₦${commissionNgn.toLocaleString('en-NG', { minimumFractionDigits: 2 })} for ${pr.website_name} has been sent to your account.`,
-      // The transaction's id: reference_id must be an ObjectId (the transfer
-      // reference string made the notification fail to save).
-      reference_id: String((commissionTx as unknown as { _id: unknown })._id),
+      // The transaction's id: reference_id must be an ObjectId.
+      reference_id: String(commissionTx._id),
       reference_type: 'transaction',
       metadata: { payment_request_id: String(pr._id), triggered_by: triggeredBy },
     });
-
     this.logger.log(
-      `Commission ₦${commissionNgn} paid to assistant ${pr.assigned_assistant_id} for PR ${String(pr._id)}, ref=${reference}, triggered_by=${triggeredBy}`,
+      `Commission ₦${commissionNgn} paid to assistant ${pr.assigned_assistant_id} for PR ${String(pr._id)}, ref=${commissionTx.reference}, triggered_by=${triggeredBy}`,
     );
+    return completed;
+  }
 
-    return completed as PaymentRequestDocument;
+  /**
+   * SafeHaven definitely did not pay it: the row is failed and the claim
+   * freed, with a growing wait before the next attempt (the 24-hour
+   * auto-complete, the user or an admin sends it again).
+   */
+  private async failCommission(
+    commissionTx: TransactionDocument,
+    pr: PaymentRequestDocument,
+    reason: string,
+  ): Promise<void> {
+    const won = await this.transactionModel.findOneAndUpdate(
+      { _id: commissionTx._id, status: TransactionStatus.PROCESSING },
+      { $set: { status: TransactionStatus.FAILED, transaction_status: TransactionStatus.FAILED, 'meta.error': reason } },
+    );
+    if (!won) return;
+    await this.paymentRequestModel.updateOne(
+      { _id: pr._id, commission_reference: commissionTx.reference },
+      {
+        $set: {
+          commission_reference: null,
+          commission_next_attempt_at: nextRefundAttemptAt(pr.commission_attempts ?? 1),
+        },
+      },
+    );
+    this.logger.error(
+      `OPS ALERT: commission ${commissionTx.reference} for PR ${String(pr._id)} was not paid (${reason}); it will be sent again`,
+    );
+  }
+
+  /**
+   * Settles commission payouts left PROCESSING (no final answer when sent):
+   * completed or failed on SafeHaven's word, found by session id or on the
+   * assistant's statement. Never re-sent on a guess.
+   */
+  @Cron(CronExpression.EVERY_5_MINUTES)
+  async recoverCommissions(now = new Date()): Promise<void> {
+    if (this.recoveringCommissions || isSafeHavenMocked(this.configService)) return;
+    this.recoveringCommissions = true;
+    try {
+      const open = await this.transactionModel
+        .find({
+          type: TransactionType.PAYMENT_REQUEST_COMMISSION,
+          status: TransactionStatus.PROCESSING,
+          updated_at: { $lt: new Date(now.getTime() - FUNDING_QUIET_MS) },
+        })
+        .limit(100);
+      for (const tx of open) {
+        try {
+          const pr = await this.paymentRequestModel.findById(tx.meta?.payment_request_id);
+          if (!pr) continue;
+          const assistant = await this.assistantModel.findById(tx.user_id).select('safehaven_id');
+          const known = (tx.meta?.provider_session_id as string | undefined) ?? null;
+          const sentAt = new Date((tx.meta?.sent_at as string | undefined) ?? tx.created_at);
+          const found = await this.transferLookup.lookup({
+            reference: tx.reference,
+            sessionId: known,
+            accountId: assistant?.safehaven_id ?? null,
+            side: 'Credit',
+            at: sentAt,
+          });
+          if (found.sessionId && found.sessionId !== known) {
+            await this.transactionModel.updateOne({ _id: tx._id }, { $set: { 'meta.provider_session_id': found.sessionId } });
+          }
+          if (found.status === 'completed') {
+            await this.completeCommission(tx, pr);
+          } else if (
+            found.status === 'failed' ||
+            (found.status === 'not_found' && now.getTime() - sentAt.getTime() >= NOT_FOUND_RELEASE_AFTER_MS)
+          ) {
+            await this.failCommission(tx, pr, found.detail || `SafeHaven reported ${found.rawStatus}`);
+          } else if (now.getTime() - tx.created_at.getTime() > FUNDING_REVIEW_AFTER_MS && !tx.meta?.needs_review) {
+            await this.transactionModel.updateOne(
+              { _id: tx._id },
+              { $set: { 'meta.needs_review': true, 'meta.review_reason': 'Commission payout: no final status from SafeHaven within 24 hours' } },
+            );
+          }
+        } catch (err) {
+          this.logger.error(`Recovering commission ${tx.reference} failed`, err);
+        }
+      }
+    } finally {
+      this.recoveringCommissions = false;
+    }
   }
 
   // ── User: Dispute completion ───────────────────────────────────────────────
@@ -951,6 +1395,8 @@ export class PaymentRequestsService {
         _id: requestId,
         user_id: userId,
         status: PaymentRequestStatus.AWAITING_CONFIRMATION,
+        // The commission is already on its way: too late to dispute.
+        commission_reference: null,
       },
       {
         status: PaymentRequestStatus.DISPUTED,
@@ -993,77 +1439,10 @@ export class PaymentRequestsService {
     if (!pr) throw new NotFoundException('Disputed payment request not found');
 
     if (outcome === 'complete') {
-      // Re-use confirmCompletion logic but skip user ownership check
-      const commissionNgn = koboToNaira(pr.commission_kobo);
-      const reference = `ASST-COM-${ulid()}`;
-
-      if (commissionNgn > 0 && pr.assigned_assistant_id) {
-        const assistant = await this.assistantModel
-          .findById(pr.assigned_assistant_id)
-          .select('account_number');
-
-        if (assistant?.account_number) {
-          const prAccount =
-            this.configService.get<string>('SAFEHAVEN_PR_ACCOUNT') ||
-            this.configService.get<string>('SAFEHAVEN_DEBIT_ACCOUNT');
-
-          const bankCode = this.configService.get<string>('SAFEHAVEN_BANK_CODE') ?? '999240';
-
-          if (prAccount) {
-            const enquiry = await this.safeHavenService.transfers().nameEnquiry({
-              bankCode,
-              accountNumber: assistant.account_number,
-            });
-
-            const transferPayload = {
-              nameEnquiryReference: enquiry.sessionId,
-              debitAccountNumber: prAccount,
-              beneficiaryAccountNumber: assistant.account_number,
-              beneficiaryAccountName: enquiry.accountName,
-              beneficiaryBankCode: bankCode,
-              amount: commissionNgn,
-              narration: `BridgePay Commission (Admin Resolved): ${pr.website_name}`,
-              paymentReference: reference,
-              saveBeneficiary: false,
-            };
-
-            const transferResponse = await this.safeHavenService.transfers().transfer(transferPayload);
-
-            if (transferResponse.status !== 'Failed') {
-              const commissionTx = await this.transactionModel.create({
-                user_id: pr.assigned_assistant_id,
-                amount: pr.commission_kobo ?? 0,
-                fee: { bridgepay_fee: 0, vat: 0, total_bridgepay: 0, safehaven_fee: 0, safehaven_vat: 0, safehaven_stamp_duty: 0 },
-                balance: undefined,
-                currency_code: 'NGN',
-                description: `Commission (Admin Resolved): ${pr.website_name}`,
-                reference,
-                type: TransactionType.PAYMENT_REQUEST_COMMISSION,
-                mode: TransactionMode.CREDIT,
-                status: TransactionStatus.COMPLETED,
-                meta: { payment_request_id: String(pr._id), website_name: pr.website_name, admin_resolved: true, note },
-              } satisfies Partial<Transaction> as unknown as Transaction);
-
-              await this.notificationService.enqueueNotification({
-                receiver_id: pr.assigned_assistant_id,
-                receiver_type: 'assistant',
-                activity_type: NotificationActivityType.CREDIT,
-                title: 'Commission Paid',
-                message: `Your commission of ₦${commissionNgn.toLocaleString()} for ${pr.website_name} has been paid following dispute resolution.`,
-                reference_id: String((commissionTx as unknown as { _id: unknown })._id),
-                reference_type: 'transaction',
-                metadata: {},
-              });
-            }
-          }
-        }
-      }
-
-      const updated = await this.paymentRequestModel.findByIdAndUpdate(
-        pr._id,
-        { status: PaymentRequestStatus.COMPLETED, commission_paid_at: new Date(), completed_at: new Date() },
-        { new: true },
-      );
+      // The same single-claim payout as a user confirming (from the PR
+      // revenue account, never the payment-request account that holds
+      // other users' money).
+      const { pr: updated } = await this.releaseCommission(pr, 'admin', PaymentRequestStatus.DISPUTED, note);
 
       await this.notificationService.enqueueNotification({
         receiver_id: pr.user_id,
@@ -1075,20 +1454,27 @@ export class PaymentRequestsService {
         metadata: {},
       });
 
-      this.logger.log(`PR ${requestId} dispute resolved as COMPLETE by admin`);
-      return this.formatResponse(updated as PaymentRequestDocument);
+      this.logger.log(`PR ${requestId} dispute resolved as COMPLETE by admin (${updated.status})`);
+      return this.formatResponse(updated);
     }
 
     // outcome === 'refund'
-    const updated = await this.paymentRequestModel.findByIdAndUpdate(
-      pr._id,
+    const updated = await this.paymentRequestModel.findOneAndUpdate(
+      { _id: pr._id, status: PaymentRequestStatus.DISPUTED, commission_reference: null },
       {
         status: PaymentRequestStatus.CANCELLED,
         cancellation_reason: `Dispute resolved with refund: ${note ?? ''}`.trim(),
         cancelled_at: new Date(),
       },
       { new: true },
-    ) as PaymentRequestDocument;
+    );
+    if (!updated) {
+      throw new CustomException(
+        'This dispute changed while resolving it (or its commission is being paid); reload and try again.',
+        HttpStatus.CONFLICT,
+        ErrorCodes.INVALID_TRANSACTION,
+      );
+    }
 
     await this.issueRefund(updated, `Dispute resolved with refund by admin`);
 
@@ -1464,19 +1850,38 @@ export class PaymentRequestsService {
       );
     }
 
+    if (existing.safehaven_debit_reference && !([PaymentRequestStatus.FUNDED, PaymentRequestStatus.PROCESSING] as string[]).includes(existing.status)) {
+      // The user's payment is still on its way; once it's confirmed the
+      // request is FUNDED and can be cancelled with a refund.
+      throw new CustomException(
+        'The user\'s payment for this request is still being processed. Cancel it once it is confirmed (it will then be refunded).',
+        HttpStatus.CONFLICT,
+        ErrorCodes.INVALID_TRANSACTION,
+      );
+    }
+
     const needsRefund = (
       [PaymentRequestStatus.FUNDED, PaymentRequestStatus.PROCESSING] as string[]
     ).includes(existing.status);
 
-    const pr = await this.paymentRequestModel.findByIdAndUpdate(
-      requestId,
+    // Guarded on the status just read: an assistant completing, or the
+    // commission being paid, at the same moment can't be cancelled over.
+    const pr = await this.paymentRequestModel.findOneAndUpdate(
+      { _id: requestId, status: existing.status, commission_reference: null },
       {
         status: PaymentRequestStatus.CANCELLED,
         cancellation_reason: reason,
         cancelled_at: new Date(),
       },
       { new: true },
-    ) as PaymentRequestDocument;
+    );
+    if (!pr) {
+      throw new CustomException(
+        'This request changed while cancelling it (or its commission is being paid); reload and try again.',
+        HttpStatus.CONFLICT,
+        ErrorCodes.INVALID_TRANSACTION,
+      );
+    }
 
     if (needsRefund) {
       await this.issueRefund(pr, reason);
@@ -1753,12 +2158,17 @@ export class PaymentRequestsService {
 
   // ── SafeHaven transfer helper ──────────────────────────────────────────────
 
+  /**
+   * Sends the funding from the user's sub-account to the payment-request
+   * account. Throws UnconfirmedTransferError when SafeHaven may have paid
+   * (no definite answer); any other error means nothing was sent.
+   */
   private async executePrTransfer(
     userId: string,
     pr: PaymentRequestDocument,
     amountNaira: number,
     reference: string,
-  ): Promise<void> {
+  ): Promise<TransferResponse> {
     const senderAccount = await this.accountModel.findOne({ user_id: userId });
     if (!senderAccount?.account_number) {
       throw new CustomException(
@@ -1809,9 +2219,25 @@ export class PaymentRequestsService {
       saveBeneficiary: false,
     };
 
-    const response = await this.safeHavenService
-      .transfers()
-      .transfer(transferPayload);
+    let response: TransferResponse;
+    try {
+      response = await this.safeHavenService
+        .transfers()
+        .transfer(transferPayload);
+    } catch (err) {
+      this.safeHavenAuditLog.log({
+        user_id: userId,
+        operation_type: SafeHavenOperationType.TRANSFER,
+        request_payload: transferPayload as unknown as Record<string, unknown>,
+        outcome: 'failed',
+        error_message: err instanceof Error ? err.message : String(err),
+        reference,
+      });
+      if (classifyProviderFailure(err) === 'unknown') {
+        throw new UnconfirmedTransferError(err);
+      }
+      throw err;
+    }
 
     this.safeHavenAuditLog.log({
       user_id: userId,
@@ -1829,22 +2255,36 @@ export class PaymentRequestsService {
         ErrorCodes.PROVIDER_ERROR,
       );
     }
+    return response;
   }
 
   // ── Refund helper ──────────────────────────────────────────────────────────
 
+  /**
+   * Gives a funded request's money back. The money is in the
+   * payment-request account, so the refund is a real SafeHaven transfer
+   * back to the user's sub-account (BPT-REF-…); their balance then follows
+   * SafeHaven (a sync; mocked: the amount is added to master once). Once
+   * per request (`refund_reference` is the claim). A refused or unanswered
+   * refund transfer is left PROCESSING for a person, never credited on a
+   * guess.
+   */
   private async issueRefund(pr: PaymentRequestDocument, reason: string): Promise<void> {
     const totalNgn = pr.equivalent_ngn_amount + pr.service_fee_ngn + (pr.vat_ngn || 0);
     const totalKobo = nairaToKobo(totalNgn);
+    const refundRef = `BPT-REF-${ulid()}`;
 
-    const creditResult = await this.walletService.atomicCredit(pr.user_id, totalKobo);
-    if (!creditResult) {
-      this.logger.error(`Refund credit failed for PR ${String(pr._id)}, user ${pr.user_id}`);
+    const claimed = await this.paymentRequestModel.findOneAndUpdate(
+      { _id: pr._id, refund_reference: null },
+      { $set: { refund_reference: refundRef } },
+      { new: true },
+    );
+    if (!claimed) {
+      this.logger.warn(`PR ${String(pr._id)} was already refunded; not refunded again`);
       return;
     }
 
-    const refundRef = `BPT-REF-${ulid()}`;
-    const refundTx = await this.transactionModel.create({
+    const refundTx = (await this.transactionModel.create({
       user_id: pr.user_id,
       amount: totalKobo,
       fee: {
@@ -1855,32 +2295,285 @@ export class PaymentRequestsService {
         safehaven_vat: 0,
         safehaven_stamp_duty: 0,
       },
-      balance: creditResult.balance,
+      balance: undefined,
       currency_code: 'NGN',
       description: `Refund: Payment Request ${pr.website_name}`,
       reference: refundRef,
       type: TransactionType.REFUND,
       mode: TransactionMode.CREDIT,
-      status: TransactionStatus.COMPLETED,
+      status: TransactionStatus.PROCESSING,
       meta: {
         payment_request_id: String(pr._id),
         website_name: pr.website_name,
         reason,
       },
-    } satisfies Partial<Transaction> as unknown as Transaction);
+    } satisfies Partial<Transaction> as unknown as Transaction)) as TransactionDocument;
+
+    const outcome = await this.attemptRefund(pr, refundTx, totalNgn, refundRef);
+    if (outcome === 'completed') {
+      await this.completeRefund(refundTx, pr);
+      return;
+    }
+    // Refused or unanswered: it stays PROCESSING and the refund job finishes
+    // it (completes it from SafeHaven, or sends it again once SafeHaven has
+    // definitely not paid it). The user's money is never left behind.
+    await this.notificationService.enqueueNotification({
+      receiver_id: pr.user_id,
+      activity_type: NotificationActivityType.CREDIT,
+      title: 'Payment Request Refund on its way',
+      message: `Your payment request for ${pr.website_name} was unsuccessful. A refund of ₦${totalNgn.toLocaleString()} is on its way to your wallet.`,
+      reference_id: String(refundTx._id),
+      reference_type: 'transaction',
+      metadata: {},
+    });
+  }
+
+  /**
+   * Sends one refund attempt and records it on the refund row: the session
+   * id, when it was sent, and, if SafeHaven refused it, when to try again.
+   */
+  private async attemptRefund(
+    pr: PaymentRequestDocument,
+    refundTx: TransactionDocument,
+    totalNgn: number,
+    reference: string,
+  ): Promise<'completed' | 'pending' | 'failed'> {
+    const attempts = Number(refundTx.meta?.attempts ?? 0) + 1;
+    await this.transactionModel.updateOne(
+      { _id: refundTx._id },
+      { $set: { 'meta.sent_at': new Date().toISOString(), 'meta.attempts': attempts, 'meta.next_attempt_at': null } },
+    );
+    let outcome: 'completed' | 'pending' | 'failed';
+    let problem: string | null = null;
+    let sessionId: string | null = null;
+    try {
+      const sent = await this.sendRefund(pr, totalNgn, reference);
+      outcome = sent.status;
+      sessionId = sent.sessionId;
+    } catch (err) {
+      problem = err instanceof Error ? err.message : String(err);
+      outcome = err instanceof UnconfirmedTransferError ? 'pending' : 'failed';
+    }
+    await this.transactionModel.updateOne(
+      { _id: refundTx._id },
+      {
+        $set: {
+          'meta.provider_session_id': sessionId,
+          'meta.last_error': problem,
+          ...(outcome === 'failed' && { 'meta.next_attempt_at': nextRefundAttemptAt(attempts).toISOString() }),
+        },
+      },
+    );
+    if (outcome !== 'completed') {
+      this.logger.warn(
+        `Refund ${reference} for PR ${String(pr._id)} (user ${pr.user_id}, ₦${totalNgn}) is ${outcome}${problem ? `: ${problem}` : ''}; the refund job finishes it`,
+      );
+    }
+    return outcome;
+  }
+
+  /** The refund reached the user: their balance follows SafeHaven; mark it and tell them. Once. */
+  private async completeRefund(refundTx: TransactionDocument, pr: PaymentRequestDocument): Promise<void> {
+    const won = await this.transactionModel.findOneAndUpdate(
+      { _id: refundTx._id, status: TransactionStatus.PROCESSING },
+      {
+        $set: {
+          status: TransactionStatus.COMPLETED,
+          transaction_status: TransactionStatus.COMPLETED,
+          'meta.needs_review': false,
+        },
+      },
+      { new: true },
+    );
+    if (!won) return;
+    const totalKobo = won.amount;
+    const totalNgn = totalKobo / 100;
+    const refundRef = won.reference;
+    const wallet = await this.walletLedger.creditReceived(
+      pr.user_id,
+      refundRef,
+      totalKobo,
+      `payment request refund ${refundRef}`,
+    );
+    const balance = wallet?.balance ?? null;
+    await this.transactionModel.updateOne({ _id: refundTx._id }, { $set: { balance } });
 
     await this.notificationService.enqueueNotification({
       receiver_id: pr.user_id,
       activity_type: NotificationActivityType.CREDIT,
       title: 'Payment Request Refunded',
       message: `Your payment request for ${pr.website_name} was unsuccessful. ₦${totalNgn.toLocaleString()} has been refunded to your wallet.`,
-      reference_id: String((refundTx as unknown as { _id: unknown })._id),
+      reference_id: String(refundTx._id),
       reference_type: 'transaction',
-      metadata: { balance: creditResult.balance },
+      metadata: { balance: Math.max(0, balance ?? 0) },
     });
 
-    this.notificationService.emitBalanceUpdate(pr.user_id, creditResult.balance);
+    this.notificationService.emitBalanceUpdate(pr.user_id, Math.max(0, balance ?? 0));
     this.logger.log(`Refund issued for PR ${String(pr._id)}: ₦${totalNgn} → user ${pr.user_id}`);
+  }
+
+  /** The refund transfer: payment-request account → the user's sub-account. */
+  private async sendRefund(
+    pr: PaymentRequestDocument,
+    amountNaira: number,
+    reference: string,
+  ): Promise<{ status: 'completed' | 'pending'; sessionId: string | null }> {
+    if (isSafeHavenMocked(this.configService)) return { status: 'completed', sessionId: null };
+    const prAccount =
+      this.configService.get<string>('SAFEHAVEN_PR_ACCOUNT') ||
+      this.configService.get<string>('SAFEHAVEN_DEBIT_ACCOUNT');
+    const userAccount = await this.accountModel.findOne({ user_id: pr.user_id });
+    if (!prAccount || !userAccount?.account_number) {
+      throw new Error(
+        prAccount ? 'The user has no SafeHaven account number' : 'No payment-request account configured',
+      );
+    }
+    const bankCode = this.configService.get<string>('SAFEHAVEN_BANK_CODE') ?? '999240';
+    const enquiry = await this.safeHavenService.transfers().nameEnquiry({
+      bankCode,
+      accountNumber: userAccount.account_number,
+    });
+    const payload = {
+      nameEnquiryReference: enquiry.sessionId,
+      debitAccountNumber: prAccount,
+      beneficiaryAccountNumber: userAccount.account_number,
+      beneficiaryAccountName: enquiry.accountName,
+      beneficiaryBankCode: bankCode,
+      amount: amountNaira,
+      narration: `BridgePay Refund: ${pr.website_name}`.slice(0, 100),
+      paymentReference: reference,
+      saveBeneficiary: false,
+    };
+    let response: TransferResponse;
+    try {
+      response = await this.safeHavenService.transfers().transfer(payload);
+    } catch (err) {
+      if (classifyProviderFailure(err) === 'unknown') throw new UnconfirmedTransferError(err);
+      throw err;
+    }
+    this.safeHavenAuditLog.log({
+      user_id: pr.user_id,
+      operation_type: SafeHavenOperationType.TRANSFER,
+      request_payload: payload as unknown as Record<string, unknown>,
+      raw_response: response as unknown as Record<string, unknown>,
+      outcome: response.status === 'Failed' ? 'failed' : 'success',
+      reference,
+    });
+    if (response.status === 'Failed') {
+      throw new Error(response.message || 'Refund transfer rejected by SafeHaven');
+    }
+    return {
+      status: response.status === 'Completed' ? 'completed' : 'pending',
+      sessionId: response.sessionId ?? null,
+    };
+  }
+
+  /**
+   * Finishes every refund still on its way (REFUND rows in PROCESSING):
+   *  - SafeHaven paid it (status query by session id, or found on the
+   *    user's statement): completed;
+   *  - SafeHaven definitely didn't (refused, failed, or no record and not on
+   *    the statement after a while): sent again under a new reference, with
+   *    a growing wait, until it goes through;
+   *  - no definite answer: asked again next run (never re-sent on a guess).
+   * After 24 hours it is flagged for operations, and still retried.
+   */
+  @Cron(CronExpression.EVERY_5_MINUTES)
+  async recoverRefunds(now = new Date()): Promise<void> {
+    if (this.recoveringRefunds || isSafeHavenMocked(this.configService)) return;
+    this.recoveringRefunds = true;
+    try {
+      const open = await this.transactionModel
+        .find({
+          type: TransactionType.REFUND,
+          mode: TransactionMode.CREDIT,
+          status: TransactionStatus.PROCESSING,
+          'meta.payment_request_id': { $exists: true },
+          updated_at: { $lt: new Date(now.getTime() - FUNDING_QUIET_MS) },
+        })
+        .limit(100);
+      for (const tx of open) {
+        try {
+          await this.recoverRefund(tx, now);
+        } catch (err) {
+          this.logger.error(`Recovering refund ${tx.reference} failed`, err);
+        }
+      }
+    } finally {
+      this.recoveringRefunds = false;
+    }
+  }
+
+  private async recoverRefund(tx: TransactionDocument, now: Date): Promise<void> {
+    const pr = await this.paymentRequestModel.findById(tx.meta?.payment_request_id);
+    if (!pr) {
+      this.logger.error(`Refund ${tx.reference}: its payment request is gone; needs a person`);
+      return;
+    }
+    const nextAttempt = tx.meta?.next_attempt_at ? new Date(tx.meta.next_attempt_at as string) : null;
+    let resend = false;
+    if (nextAttempt) {
+      // SafeHaven refused the last attempt: nothing was paid. Send again when due.
+      resend = nextAttempt <= now;
+    } else {
+      const known = (tx.meta?.provider_session_id as string | undefined) ?? null;
+      const sentAt = new Date((tx.meta?.sent_at as string | undefined) ?? tx.created_at);
+      const found = await this.transferLookup.lookup({
+        reference: tx.reference,
+        sessionId: known,
+        userId: tx.user_id,
+        side: 'Credit', // the refund arrives on the user's sub-account
+        at: sentAt,
+      });
+      if (found.sessionId && found.sessionId !== known) {
+        await this.transactionModel.updateOne({ _id: tx._id }, { $set: { 'meta.provider_session_id': found.sessionId } });
+      }
+      if (found.status === 'completed') {
+        await this.completeRefund(tx, pr);
+        return;
+      }
+      resend =
+        found.status === 'failed' ||
+        (found.status === 'not_found' && now.getTime() - sentAt.getTime() >= NOT_FOUND_RELEASE_AFTER_MS);
+    }
+    if (resend) {
+      const previous = tx.reference;
+      const reference = `BPT-REF-${ulid()}`;
+      const moved = await this.paymentRequestModel.updateOne(
+        { _id: pr._id, refund_reference: previous },
+        { $set: { refund_reference: reference } },
+      );
+      if (moved.modifiedCount !== 1) {
+        this.logger.error(`Refund ${previous}: its payment request no longer points at it; needs a person`);
+        return;
+      }
+      const claimed = await this.transactionModel.findOneAndUpdate(
+        { _id: tx._id, status: TransactionStatus.PROCESSING, reference: previous },
+        { $set: { reference }, $push: { 'meta.previous_references': previous } },
+        { new: true },
+      );
+      if (!claimed) {
+        this.logger.error(`Refund ${previous}: changed while claiming a new attempt; needs a person`);
+        return;
+      }
+      const outcome = await this.attemptRefund(pr, claimed, claimed.amount / 100, reference);
+      if (outcome === 'completed') {
+        await this.completeRefund(claimed, pr);
+        return;
+      }
+    }
+    if (now.getTime() - tx.created_at.getTime() > REFUND_REVIEW_AFTER_MS && !tx.meta?.needs_review) {
+      await this.transactionModel.updateOne(
+        { _id: tx._id },
+        {
+          $set: {
+            'meta.needs_review': true,
+            'meta.review_reason': `Refund not back after 24 hours (${(tx.meta?.last_error as string | undefined) ?? 'no final answer from SafeHaven'}); still being retried`,
+          },
+        },
+      );
+      this.logger.error(`OPS ALERT: refund ${tx.reference} for user ${tx.user_id} is not back after 24 hours`);
+    }
   }
 
   // ── Credential encryption ──────────────────────────────────────────────────

@@ -138,6 +138,9 @@ export class PaymentRequestAutoCloseService {
     const stale = await this.paymentRequestModel.find({
       status: PaymentRequestStatus.AWAITING_CONFIRMATION,
       assistant_completed_at: { $lte: twentyFourHoursAgo },
+      // Not while a payout is on its way, nor before a refused one may be retried.
+      commission_reference: null,
+      $or: [{ commission_next_attempt_at: null }, { commission_next_attempt_at: { $lte: new Date() } }],
     });
 
     if (stale.length === 0) return;
