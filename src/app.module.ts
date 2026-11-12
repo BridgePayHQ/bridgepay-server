@@ -27,6 +27,9 @@ import { PaymentRequestsModule } from './app/payment-requests/payment-requests.m
 import { AssistantsModule } from './app/assistants/assistants.module';
 import { MerchantsModule } from './app/merchants/merchants.module';
 import { GivingModule } from './app/giving/giving.module';
+import { SavingsLedgerModule } from './app/savings/savings-ledger.module';
+import { SavingsModule } from './app/savings/savings.module';
+import { WalletLedgerModule } from './app/wallets/wallet-ledger.module';
 import { AppController } from './app.controller';
 
 /**
@@ -80,6 +83,12 @@ import { AppController } from './app.controller';
     }),
 
     GlobalModelsModule,
+    // Savings sums (plans, moves, penalty sweeps), read by the dashboard,
+    // transfers and admin: global so they don't import SavingsModule.
+    SavingsLedgerModule,
+    // The wallet ledger (master/saved/held/owed): global, the only writer
+    // of a consumer wallet's money (WALLET_BALANCE_MODEL.md).
+    WalletLedgerModule,
 
     BullModule.forRootAsync({
       inject: [ConfigService],
@@ -154,6 +163,7 @@ import { AppController } from './app.controller';
     AssistantsModule,
     MerchantsModule,
     GivingModule,
+    SavingsModule,
   ],
   controllers: [AppController],
   providers: [

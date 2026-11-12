@@ -78,16 +78,38 @@ async function addFunds() {
     const previousWalletBalance = wallet.balance || 0;
     const newWalletBalance = previousWalletBalance + amount;
 
-    // Update wallet balance
-    await db.collection('wallets').updateOne(
-      { _id: wallet._id },
+    // Wallet balance model (WALLET_BALANCE_MODEL.md): money is added to
+    // master_balance (a stand-in for SafeHaven, so only with SafeHaven
+    // mocked) and the available balance is recomputed from the components.
+    // With real SafeHaven, fund the sub-account itself and let a sync copy it.
+    if (process.env.SAFEHAVEN_MOCK_ENABLED !== 'true' || process.env.NODE_ENV === 'production') {
+      console.error('❌ Refusing: test funds only with SAFEHAVEN_MOCK_ENABLED=true outside production');
+      process.exit(1);
+    }
+    if (!wallet.ledger_initialised_at) {
+      console.error('❌ This wallet is not on the ledger model yet: load the dashboard once (its first sync fills it in), then retry');
+      process.exit(1);
+    }
+    const n = (f) => ({ $ifNull: [`$${f}`, 0] });
+    await db.collection('wallets').updateOne({ _id: wallet._id }, [
       {
         $set: {
-          balance: newWalletBalance,
+          master_balance: { $add: [n('master_balance'), Math.round(amount * 100)] },
+          master_version: { $add: [n('master_version'), 1] },
           updated_at: new Date(),
         },
       },
-    );
+      {
+        $set: {
+          balance: {
+            $subtract: [
+              n('master_balance'),
+              { $add: [n('saved_kobo'), n('held_kobo'), n('owed_kobo')] },
+            ],
+          },
+        },
+      },
+    ]);
 
     console.log(
       '✅ Wallet balance updated:',

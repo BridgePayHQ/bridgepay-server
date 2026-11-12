@@ -40,6 +40,14 @@ import { MerchantStaffService } from './services/merchant-staff.service';
 import { MerchantFeeSweepService } from './services/merchant-fee-sweep.service';
 import { MerchantPushService } from './services/merchant-push.service';
 import { MerchantOpsAlertsService } from './services/merchant-ops-alerts.service';
+import {
+  ConsumerFeeSweep,
+  ConsumerFeeSweepSchema,
+} from '../transfers/schemas/consumer-fee-sweep.schema';
+import {
+  SavingsPenaltySweep,
+  SavingsPenaltySweepSchema,
+} from '../savings/schemas/savings-penalty-sweep.schema';
 import { MerchantDocumentsService } from './services/merchant-documents.service';
 import { MerchantBeneficiariesService } from './services/merchant-beneficiaries.service';
 import { MerchantLogoService } from './services/merchant-logo.service';
@@ -90,6 +98,15 @@ import { AdminMerchantsController } from './controllers/admin-merchants.controll
 import { MerchantNotificationsController } from './controllers/merchant-notifications.controller';
 import { OrganisationTypesController } from './controllers/organisation-types.controller';
 
+import {
+  ConsumerPendingCredit,
+  ConsumerPendingCreditSchema,
+} from '../webhooks/schemas/consumer-pending-credit.schema';
+import { Wallet, WalletSchema } from '../wallets/schemas/wallet.schema';
+import {
+  Transaction,
+  TransactionSchema,
+} from '../transactions/schemas/transaction.schema';
 /**
  * Organisations (churches, mosques, NGOs…) that receive giving through
  * BridgePay: registration, staff sign-in, settings, purposes, donations and
@@ -119,6 +136,14 @@ import { OrganisationTypesController } from './controllers/organisation-types.co
       { name: PurposeMove.name, schema: PurposeMoveSchema },
       // Shared with consumer registration so its session guard works here.
       { name: RegistrationSession.name, schema: RegistrationSessionSchema },
+      // Read by MerchantOpsAlertsService: customer credits SafeHaven never
+      // confirmed and wallets a SafeHaven charge took below zero.
+      { name: ConsumerPendingCredit.name, schema: ConsumerPendingCreditSchema },
+      { name: Wallet.name, schema: WalletSchema },
+      { name: Transaction.name, schema: TransactionSchema },
+      // Customer sweeps SafeHaven never settled (ops alerts).
+      { name: ConsumerFeeSweep.name, schema: ConsumerFeeSweepSchema },
+      { name: SavingsPenaltySweep.name, schema: SavingsPenaltySweepSchema },
     ]),
     SafeHavenModule,
     AuditModule,

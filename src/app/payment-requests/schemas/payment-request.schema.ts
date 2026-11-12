@@ -82,8 +82,17 @@ export class PaymentRequest {
   @Prop({ required: false, type: String, enum: Object.values(FundingMethod) })
   funding_method?: FundingMethod;
 
+  /**
+   * The wallet funding's BPT-PR- reference. Set when a wallet funding
+   * starts (the claim: one funding at a time), cleared if it definitely
+   * failed.
+   */
   @Prop({ required: false, type: String, index: true })
   safehaven_debit_reference?: string;
+
+  /** The refund's BPT-REF- reference: set once, so a request is refunded once. */
+  @Prop({ required: false, type: String, default: null })
+  refund_reference?: string | null;
 
   @Prop({ required: false, type: String, index: true })
   transaction_id?: string;
@@ -120,6 +129,22 @@ export class PaymentRequest {
   /** Timestamp when the user confirmed receipt and commission was released. */
   @Prop({ required: false, type: Date })
   commission_paid_at?: Date;
+
+  /**
+   * The commission payout in flight (ASST-COM-…): the claim. Set before the
+   * transfer is sent, so the user confirming, the 24-hour auto-complete and
+   * an admin can never pay it twice. Cleared only when SafeHaven definitely
+   * did not pay it, so it can be sent again.
+   */
+  @Prop({ required: false, type: String, default: null, index: true })
+  commission_reference?: string | null;
+
+  @Prop({ required: false, type: Number, default: 0 })
+  commission_attempts?: number;
+
+  /** After a refused payout: not before this. */
+  @Prop({ required: false, type: Date, default: null })
+  commission_next_attempt_at?: Date | null;
 
   /** Reason provided by the user when disputing the request. */
   @Prop({ required: false, type: String, maxlength: 1000 })

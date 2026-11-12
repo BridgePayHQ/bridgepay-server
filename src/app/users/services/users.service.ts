@@ -1,5 +1,5 @@
 import * as moment from 'moment';
-import { feeKoboExpr, koboToNaira, nairaToKobo } from '@common/utils/money.util';
+import { feeKoboExpr, koboToNaira } from '@common/utils/money.util';
 // import { Convert } from 'easy-currencies';
 import {
   BadRequestException,
@@ -24,10 +24,10 @@ import {
   Transaction,
   TransactionDocument,
   TransactionType,
+  SAVINGS_TRANSACTION_TYPES,
 } from '../../transactions/schemas/transaction.schema';
 import { NotificationActivityType } from '../../notifications/schemas/notification.schema';
 import { NotificationService } from '../../notifications/notification.service';
-import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
 import { StorageService } from '@common/storage/storage.service';
 import { loadExpoServerSdk } from '@common/utils/load-expo-sdk';
 import { TransactionFiltersDto, TransactionCategory } from '../dtos/transactions-filter.dto';
@@ -36,11 +36,22 @@ import { UpdateProfileDto } from '../dtos/users.dto';
 import { UpdateNotificationPreferencesDto } from '../dtos/update-notification-preferences.dto';
 import { NotificationPreferences } from '../schemas/user.schema';
 import { Address, AddressDocument } from '@common/schemas/address.schema';
-import { SafeHavenAuditLogService, SafeHavenOperationType } from '../../audit/safehaven-audit-log.service';
 import { SettingsService } from '../../master/settings/services/settings.service';
 import { RefreshTokenService } from '../../auth/services/refresh-token.service';
 import { SessionService } from '../../security/services/session.service';
 import { ConfigService } from '@nestjs/config';
+import { SavingsLedgerService } from '../../savings/services/savings-ledger.service';
+import {
+  WalletLean,
+  WalletLedgerService,
+} from '../../wallets/services/wallet-ledger.service';
+import { CustomException } from '@common/exceptions/custom.exception';
+
+/**
+ * The dashboard reads SafeHaven at most this often per user (each load in
+ * between shows the last synced figures), to protect SafeHaven's rate limit.
+ */
+export const DASHBOARD_SYNC_INTERVAL_MS = 15_000;
 
 /** Days a user-deleted account stays recoverable before AccountPurgeService anonymises it. */
 export const DEFAULT_ACCOUNT_DELETION_GRACE_DAYS = 30;
@@ -62,23 +73,25 @@ export class UsersService {
     @InjectModel(Address.name)
     private readonly addressModel: Model<AddressDocument>,
     private readonly otpService: OtpService,
-    private readonly safeHavenService: SafeHavenService,
+    private readonly walletLedger: WalletLedgerService,
     private readonly notificationService: NotificationService,
-    private readonly safeHavenAuditLog: SafeHavenAuditLogService,
     private readonly eventEmitter: EventEmitter2,
     private readonly settingsService: SettingsService,
     private readonly storageService: StorageService,
     private readonly refreshTokenService: RefreshTokenService,
     private readonly sessionService: SessionService,
     private readonly configService: ConfigService,
+    private readonly savingsLedger: SavingsLedgerService,
   ) {}
 
   /**
    * Fetches data for the dashboard.
    *
-   * Balance is sourced live from SafeHaven when a safehaven_id is stored on
-   * the account record. Falls back to the internal wallet ledger if SafeHaven
-   * is unreachable or the account has no safehaven_id yet.
+   * naira_balance is the AVAILABLE balance: master (SafeHaven's balance,
+   * synced here at most every 15 seconds) less savings, held payments and
+   * BridgePay's unswept fees (WALLET_BALANCE_MODEL.md), shown as 0 when it
+   * is below zero. lock_balance is the savings (saved_kobo). If SafeHaven
+   * can't be read, the last synced figures are shown.
    */
   async getDashboardData(userId: string) {
     const user = await this.userModel.findById(userId);
@@ -86,72 +99,29 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
 
-    const [wallet, account] = await Promise.all([
-      this.walletModel.findOne({ user_id: userId, currency_code: 'NGN' }),
+    const [stored, account] = await Promise.all([
+      this.walletModel.findOne({ user_id: userId, currency_code: 'NGN' }).lean(),
       this.accountModel.findOne({ user_id: userId }),
     ]);
 
-    let nairaBalance = wallet ? koboToNaira(wallet.balance) : 0;
-    let accountStatus: string | null = null;
-    let canDebit: boolean | null = null;
-    let canCredit: boolean | null = null;
-
-    if (account?.safehaven_id) {
-      try {
-        const liveAccount = await this.safeHavenService
-          .accounts()
-          .getAccount(account.safehaven_id);
-
-        this.safeHavenAuditLog.log({
-          user_id: userId,
-          operation_type: SafeHavenOperationType.ACCOUNT_FETCH,
-          request_payload: { accountId: account.safehaven_id },
-          raw_response: liveAccount as unknown as Record<string, unknown>,
-          outcome: 'success',
-          reference: account.safehaven_id,
-        });
-
-        accountStatus = liveAccount.status ?? null;
-        canDebit = liveAccount.canDebit ?? null;
-        canCredit = liveAccount.canCredit ?? null;
-
-        // SafeHaven's accountBalance is the authoritative balance — it reflects
-        // every credit and debit that has settled, including NIP fees. We always
-        // display this value. If it is higher than the internal wallet (e.g. a
-        // missed credit webhook), we silently sync the wallet upward so that
-        // subsequent transfer checks pass. We never sync downward here; debits
-        // are handled by the account.debit webhook.
-        const shBalanceNaira = liveAccount.accountBalance ?? nairaBalance;
-        const shBalanceKobo = nairaToKobo(shBalanceNaira);
-        nairaBalance = shBalanceNaira;
-
-        if (wallet && shBalanceKobo > wallet.balance) {
-          this.walletModel
-            .findOneAndUpdate(
-              { _id: wallet._id },
-              { $set: { balance: shBalanceKobo } },
-            )
-            .exec()
-            .catch((err: unknown) =>
-              this.logger.warn(
-                `Silent wallet sync failed for user ${userId}: ${err instanceof Error ? err.message : String(err)}`,
-              ),
-            );
-        }
-      } catch (err) {
-        this.safeHavenAuditLog.log({
-          user_id: userId,
-          operation_type: SafeHavenOperationType.ACCOUNT_FETCH,
-          request_payload: { accountId: account.safehaven_id },
-          outcome: 'failed',
-          error_message: err instanceof Error ? err.message : String(err),
-          reference: account.safehaven_id,
-        });
-        this.logger.warn(
-          `Failed to fetch SafeHaven account for user ${userId}: ${String(err)}`,
-        );
-      }
+    let wallet: WalletLean | null = stored as WalletLean | null;
+    if (stored && account?.safehaven_id) {
+      const synced = await this.walletLedger.syncMaster(userId, {
+        minIntervalMs: DASHBOARD_SYNC_INTERVAL_MS,
+        reason: 'dashboard',
+      });
+      wallet = synced.wallet ?? stored;
     }
+    const initialised = Boolean(wallet?.ledger_initialised_at);
+    // Never show money that isn't there: a negative available is shown as 0
+    // (and alerted to operations by the ledger).
+    const availableKobo = wallet ? Math.max(0, wallet.balance) : 0;
+    const savedKobo = initialised
+      ? (wallet?.saved_kobo ?? 0)
+      : (await this.savingsLedger.savedBreakdown(userId)).total_saved_kobo;
+    const accountStatus = wallet?.master_account_status ?? null;
+    const canDebit = wallet?.master_can_debit ?? null;
+    const canCredit = wallet?.master_can_credit ?? null;
 
     // const EXCHANGE_RATE = 1500;
     // const usdEquivalent = parseFloat((nairaBalance / EXCHANGE_RATE).toFixed(2));
@@ -159,6 +129,7 @@ export class UsersService {
     // const converted = await Convert(nairaBalance).from("NGN").to("USD");
     // usdEquivalent = parseFloat(converted.toFixed(2));
 
+    const nairaBalance = koboToNaira(availableKobo);
     let usdEquivalent = 0;
     try {
       const ratesSetting = await this.settingsService.getManualRates();
@@ -178,7 +149,11 @@ export class UsersService {
       },
       naira_balance: nairaBalance,
       usd_equivalent: usdEquivalent,
-      lock_balance: 0,
+      /** Σ savings goals (Flexible + Locked), not spendable. */
+      lock_balance: koboToNaira(savedKobo),
+      /** Everything in the SafeHaven sub-account (as last synced). */
+      master_balance: initialised ? koboToNaira(wallet?.master_balance ?? 0) : null,
+      balance_synced_at: wallet?.master_synced_at ?? null,
       account: account
         ? {
             account_number: account.account_number,
@@ -282,6 +257,8 @@ export class UsersService {
       status: 'completed', // Only count successful transactions
     };
 
+    // Moving money into or out of savings is neither spending nor income.
+    query.type = { $nin: SAVINGS_TRANSACTION_TYPES };
     if (filters.category) {
       if (filters.category === TransactionCategory.BANK_TRANSFER) {
         query.type = { $in: [TransactionType.BANK_TRANSFER, TransactionType.BOOK_TRANSFER] };
@@ -779,6 +756,14 @@ export class UsersService {
    * records are retained for the statutory period even after purge.
    */
   async deactivateAccount(userId: string): Promise<{ deletion_scheduled_for: Date }> {
+    // Savings must come back to the available balance first (plan §4.6).
+    if ((await this.savingsLedger.savedKobo(userId)) > 0) {
+      throw new CustomException(
+        'Withdraw the money in your savings goals before closing your account.',
+        400,
+        ErrorCodes.SAVINGS_PLAN_NOT_EMPTY,
+      );
+    }
     const graceDays = this.getDeletionGraceDays();
     const deletionScheduledFor = moment.utc().add(graceDays, 'days').toDate();
 

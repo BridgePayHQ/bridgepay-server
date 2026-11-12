@@ -212,7 +212,15 @@ export class SafeHavenService {
           status === HttpStatus.REQUEST_TIMEOUT ||
           isTimeout;
 
-        if (isTransientError && !error.config?.['_retryTransient']) {
+        // Only calls that move no money are re-sent. A timed-out POST
+        // /transfers may have been accepted: re-sending it can pay twice, or
+        // get "insufficient balance" back and make a paid transfer look
+        // failed. The caller treats the timeout as an unknown outcome and
+        // the status check settles it.
+        const safeToRepeat =
+          method === 'GET' || /\/transfers\/(tqs|name-enquiry)\/?$/.test(url);
+
+        if (isTransientError && safeToRepeat && !error.config?.['_retryTransient']) {
           this.logger.warn(
             `SafeHaven transient error [${status}/${error.code ?? 'TIMEOUT'}] on ${method} ${url} — retrying once...`,
           );

@@ -9,6 +9,7 @@ export enum NotificationActivityType {
   ACCOUNT = 'account',    // profile, registration, username, address
   KYC = 'kyc',           // identity verification, tier, document events
   SYSTEM = 'system',      // system-wide / fallback
+  SAVINGS = 'savings',    // savings plans: deposits, auto-save, maturity, breaks
 }
 
 @Schema({ collection: 'notifications', timestamps: true })
