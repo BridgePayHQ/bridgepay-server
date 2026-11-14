@@ -66,7 +66,8 @@ export interface StartMoveInput {
  *   3. credit the plan.
  * Out of a plan (WITHDRAWAL, BREAK, MATURITY_PAYOUT):
  *   1. debit the plan, only if it has the money and the rules allow it
- *      (a break also marks the plan BROKEN in the same update);
+ *      (a Locked goal's early withdrawal, kind BREAK, is checked against
+ *      the 50% limit and marked used in the same update);
  *   2. wallet leg: saved_kobo −= amount; for a break owed_kobo += penalty
  *      (savingsOut), so available rises by amount − penalty.
  * No money moves at SafeHaven: master is untouched. saved_kobo always
@@ -368,18 +369,21 @@ export class SavingsMovesService {
         };
         break;
       case SavingsMoveKind.BREAK:
-        // Whole balance, exactly as quoted, with nothing else in flight.
+        // A Locked goal's one early withdrawal: not used before, at most 50%
+        // of the balance right now (balance ≥ 2 × amount), nothing else in
+        // flight. Checked and marked used in this one update, so two taps
+        // or two devices can't both take it. The goal stays ACTIVE and locked.
         filter = {
           ...base,
           type: SavingsPlanType.FIXED,
           status: SavingsPlanStatus.ACTIVE,
-          balance_kobo: move.amount_kobo,
+          early_withdrawn_at: null,
+          balance_kobo: { $gte: move.amount_kobo * 2 },
           'pending_moves.0': { $exists: false },
         };
         update.$set = {
-          status: SavingsPlanStatus.BROKEN,
-          broken_at: new Date(),
-          'auto_save.enabled': false,
+          early_withdrawn_at: new Date(),
+          early_withdrawn_kobo: move.amount_kobo,
           break_quote: null,
         };
         break;
@@ -421,9 +425,15 @@ export class SavingsMovesService {
   ): Promise<SavingsMoveFailure> {
     const plan = await this.planModel
       .findById(move.plan_id)
-      .select('balance_kobo status type')
+      .select('balance_kobo status type early_withdrawn_at')
       .lean();
     if (!plan) return SavingsMoveFailure.PLAN_NOT_OPEN;
+    if (move.kind === SavingsMoveKind.BREAK) {
+      return plan.status === SavingsPlanStatus.ACTIVE &&
+        (plan.early_withdrawn_at || plan.balance_kobo < move.amount_kobo * 2)
+        ? SavingsMoveFailure.EARLY_WITHDRAWAL_NOT_ALLOWED
+        : SavingsMoveFailure.PLAN_NOT_OPEN;
+    }
     if (move.kind === SavingsMoveKind.WITHDRAWAL) {
       return plan.balance_kobo < move.amount_kobo
         ? SavingsMoveFailure.INSUFFICIENT_PLAN
@@ -514,7 +524,7 @@ export class SavingsMovesService {
       case SavingsMoveKind.MATURITY_PAYOUT:
         return `${goal} matured`;
       case SavingsMoveKind.BREAK:
-        return `Broke ${goal} early`;
+        return `Early withdrawal from ${goal}`;
       case SavingsMoveKind.WITHDRAWAL:
         return move.close_plan ? `${goal} closed` : `Withdrawn from ${goal}`;
     }

@@ -46,7 +46,7 @@ Phase 4    Beta → general release
 - [ ] SafeHaven check: the agreement covers savings goals and the customer-facing wording (the penalty is BridgePay's fee; no SafeHaven approval needed)
 - [ ] Ask SafeHaven: direct charges on sub-accounts, and whether tier balance caps apply → audit doc §4 "Still to confirm"
 - [ ] Lawyer review of the savings terms
-- [ ] Terms text finalised and versioned (`DRAFT_TERMS_TEXT` + `DEFAULT_TERMS_VERSION` in `savings-config.ts`; later set from the admin dashboard)
+- [ ] Terms text finalised and versioned (`SAVINGS_TERMS_TEXT` + `DEFAULT_TERMS_VERSION` in `savings-config.ts`; later set from the admin dashboard)
 
 ---
 

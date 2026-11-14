@@ -327,6 +327,7 @@ describe('Savings boundaries (integration)', () => {
       {
         pin: PIN,
         name: 'Rent',
+        target_kobo: naira(500_000),
         type: SavingsPlanType.FLEXIBLE,
         initial_amount_kobo: naira(amountNaira),
       },

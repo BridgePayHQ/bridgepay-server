@@ -2,7 +2,6 @@ import { HttpStatus, Injectable, Logger, NotFoundException } from '@nestjs/commo
 import { InjectModel } from '@nestjs/mongoose';
 import { FilterQuery, Model, Types } from 'mongoose';
 import type { PaginateModel } from 'mongoose';
-import { ulid } from 'ulid';
 import { CustomException } from '@common/exceptions/custom.exception';
 import { ValidationException } from '@common/exceptions/validation.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
@@ -38,16 +37,15 @@ import {
 import {
   AUTO_SAVE_HOUR_LAGOS,
   AUTO_SAVE_MAX_SKIPS,
-  BREAK_QUOTE_TTL_MS,
-  DRAFT_TERMS_TEXT,
+  EARLY_WITHDRAWAL_MAX_BPS,
+  SAVINGS_TERMS_TEXT,
   LOCK_DAY_OPTIONS,
   MAX_LOCK_DAYS,
   MAX_OPEN_PLANS,
   MIN_KYC_TIER,
   MIN_LOCK_DAYS,
   MIN_MOVE_KOBO,
-  MIN_PENALTY_KOBO,
-  breakPenaltyKobo,
+  earlyWithdrawalMaxKobo,
   lagosDaysBetween,
   lagosMidnightOf,
   lagosStartOfDay,
@@ -76,6 +74,8 @@ type PlanLike = Pick<
   | 'pending_moves'
   | 'matured_at'
   | 'broken_at'
+  | 'early_withdrawn_at'
+  | 'early_withdrawn_kobo'
   | 'closed_at'
   | 'created_at'
 > & { _id: Types.ObjectId | string };
@@ -116,8 +116,11 @@ export class SavingsPlansService {
       lock_day_options: LOCK_DAY_OPTIONS,
       min_lock_days: MIN_LOCK_DAYS,
       max_lock_days: MAX_LOCK_DAYS,
-      penalty_bps: settings.penaltyBps,
-      penalty_min_kobo: MIN_PENALTY_KOBO,
+      // No early-break fee (savings earns no interest): one early
+      // withdrawal of up to early_withdrawal_max_pct% instead.
+      penalty_bps: 0,
+      penalty_min_kobo: 0,
+      early_withdrawal_max_pct: EARLY_WITHDRAWAL_MAX_BPS / 100,
       min_move_kobo: MIN_MOVE_KOBO,
       max_open_plans: MAX_OPEN_PLANS,
       min_kyc_tier: MIN_KYC_TIER,
@@ -126,7 +129,7 @@ export class SavingsPlansService {
         run_hour_lagos: AUTO_SAVE_HOUR_LAGOS,
         pause_after_skips: AUTO_SAVE_MAX_SKIPS,
       },
-      terms: { version: settings.termsVersion, text: DRAFT_TERMS_TEXT },
+      terms: { version: settings.termsVersion, text: SAVINGS_TERMS_TEXT },
     };
   }
 
@@ -266,15 +269,14 @@ export class SavingsPlansService {
         color: dto.color ?? null,
         type: dto.type,
         balance_kobo: 0,
-        target_kobo: dto.target_kobo ?? null,
+        target_kobo: dto.target_kobo,
         status: SavingsPlanStatus.ACTIVE,
         // Open decision (SAVINGS_TODO Pre-work): the lock counts from creation.
         start_at: now,
         maturity_at: maturityAt,
-        penalty_bps:
-          dto.type === SavingsPlanType.FIXED ? settings.penaltyBps : null,
-        penalty_min_kobo:
-          dto.type === SavingsPlanType.FIXED ? MIN_PENALTY_KOBO : null,
+        // No early-break fee on new goals (DEFAULT_PENALTY_BPS).
+        penalty_bps: null,
+        penalty_min_kobo: null,
         terms_version:
           dto.type === SavingsPlanType.FIXED ? settings.termsVersion : null,
         terms_accepted_at: dto.type === SavingsPlanType.FIXED ? now : null,
@@ -437,35 +439,26 @@ export class SavingsPlansService {
     return this.moveResult(userId, move);
   }
 
-  /** GET break-quote: what breaking a Locked goal now costs. */
+  /**
+   * GET break-quote: a Locked goal's early-withdrawal limits right now. One
+   * early withdrawal per goal, any amount from min_kobo to max_kobo (50% of
+   * the balance), no fee. Nothing is stored: the limit is checked again,
+   * atomically, when the withdrawal is applied.
+   */
   async breakQuote(userId: string, planId: string) {
     await this.access.assert(userId);
     let plan = await this.findOwned(userId, planId);
     plan = await this.matureIfDue(plan);
     this.assertBreakable(plan);
-
-    const penaltyKobo = breakPenaltyKobo(
-      plan.balance_kobo,
-      plan.penalty_bps ?? this.access.settings().penaltyBps,
-      plan.penalty_min_kobo ?? MIN_PENALTY_KOBO,
-    );
-    const quote = {
-      id: ulid(),
-      balance_kobo: plan.balance_kobo,
-      penalty_kobo: penaltyKobo,
-      expires_at: new Date(Date.now() + BREAK_QUOTE_TTL_MS),
-    };
-    await this.planModel.updateOne(
-      { _id: plan._id, user_id: userId },
-      { $set: { break_quote: quote } },
-    );
+    const maxKobo = earlyWithdrawalMaxKobo(plan.balance_kobo);
     return {
-      quote_id: quote.id,
-      balance_kobo: quote.balance_kobo,
-      penalty_kobo: quote.penalty_kobo,
-      you_receive_kobo: quote.balance_kobo - quote.penalty_kobo,
-      penalty_bps: plan.penalty_bps,
-      expires_at: quote.expires_at.toISOString(),
+      balance_kobo: plan.balance_kobo,
+      min_kobo: MIN_MOVE_KOBO,
+      max_kobo: maxKobo,
+      max_pct: EARLY_WITHDRAWAL_MAX_BPS / 100,
+      penalty_kobo: 0,
+      stays_locked_kobo: plan.balance_kobo - maxKobo,
+      maturity_at: plan.maturity_at,
     };
   }
 
@@ -482,34 +475,32 @@ export class SavingsPlansService {
     let plan = await this.findOwned(userId, planId);
     plan = await this.matureIfDue(plan);
     this.assertBreakable(plan);
-    const quote = plan.break_quote;
-    if (
-      !quote ||
-      quote.id !== dto.quote_id ||
-      new Date(quote.expires_at).getTime() < Date.now() ||
-      quote.balance_kobo !== plan.balance_kobo
-    ) {
-      throw this.quoteExpired();
+    const maxKobo = earlyWithdrawalMaxKobo(plan.balance_kobo);
+    if (dto.amount_kobo > maxKobo) {
+      throw new CustomException(
+        `You can take out up to ${this.notifier.naira(maxKobo)} (${EARLY_WITHDRAWAL_MAX_BPS / 100}% of this goal) before it matures.`,
+        HttpStatus.BAD_REQUEST,
+        ErrorCodes.INVALID_TRANSACTION,
+        { max_kobo: maxKobo },
+      );
     }
 
     const move = await this.moves.start({
       userId,
       plan,
       kind: SavingsMoveKind.BREAK,
-      amountKobo: quote.balance_kobo,
-      penaltyKobo: quote.penalty_kobo,
+      amountKobo: dto.amount_kobo,
+      penaltyKobo: 0,
       idempotencyKey,
       initiatedBy: SavingsMoveInitiator.USER,
     });
-    if (move.failure_reason === SavingsMoveFailure.BALANCE_CHANGED) {
-      throw this.quoteExpired();
-    }
     await this.throwIfFailed(userId, plan, move);
+    const left = await this.reload(plan);
     await this.notifier.notify(
       userId,
       planId,
-      'Goal broken early',
-      `${this.notifier.naira(move.amount_kobo - move.penalty_kobo)} from your ${plan.name} goal is back in your available balance. Early-break fee: ${this.notifier.naira(move.penalty_kobo)}.`,
+      'Early withdrawal',
+      `${this.notifier.naira(move.amount_kobo)} from your ${plan.name} goal is back in your available balance. The remaining ${this.notifier.naira(left.balance_kobo)} stays locked until ${plan.maturity_at ? this.lagosLabel(new Date(plan.maturity_at)) : 'it matures'}.`,
     );
     return this.moveResult(userId, move);
   }
@@ -701,14 +692,22 @@ export class SavingsPlansService {
       throw new CustomException(
         plan.status === SavingsPlanStatus.MATURED
           ? 'This goal has matured; withdraw it instead, at no cost.'
-          : 'Only an active Locked goal can be broken early.',
+          : 'Only an active Locked goal allows an early withdrawal.',
         HttpStatus.BAD_REQUEST,
         ErrorCodes.INVALID_TRANSACTION,
       );
     }
-    if (plan.balance_kobo <= 0) {
+    if (plan.early_withdrawn_at) {
       throw new CustomException(
-        'This goal is empty; there is nothing to break.',
+        `You have already made the one early withdrawal this goal allows. The rest stays locked until ${plan.maturity_at ? this.lagosLabel(new Date(plan.maturity_at)) : 'it matures'}.`,
+        HttpStatus.BAD_REQUEST,
+        ErrorCodes.SAVINGS_LOCKED,
+        { maturity_at: plan.maturity_at ? new Date(plan.maturity_at).toISOString() : null },
+      );
+    }
+    if (earlyWithdrawalMaxKobo(plan.balance_kobo) < MIN_MOVE_KOBO) {
+      throw new CustomException(
+        `There isn't enough in this goal to take anything out early: up to ${EARLY_WITHDRAWAL_MAX_BPS / 100}% can come out, and the minimum is ${this.notifier.naira(MIN_MOVE_KOBO)}.`,
         HttpStatus.BAD_REQUEST,
         ErrorCodes.INVALID_TRANSACTION,
       );
@@ -719,7 +718,7 @@ export class SavingsPlansService {
     const until = plan.maturity_at ? new Date(plan.maturity_at) : null;
     return new CustomException(
       until
-        ? `Your ${plan.name} goal is locked until ${this.lagosLabel(until)}. You can break it early for a fee.`
+        ? `Your ${plan.name} goal is locked until ${this.lagosLabel(until)}. You can make one early withdrawal of up to ${EARLY_WITHDRAWAL_MAX_BPS / 100}%.`
         : `Your ${plan.name} goal is locked.`,
       HttpStatus.BAD_REQUEST,
       ErrorCodes.SAVINGS_LOCKED,
@@ -733,14 +732,6 @@ export class SavingsPlansService {
         ? 'This goal has matured and no longer takes deposits.'
         : `This goal is ${plan.status.toLowerCase()}.`;
     return new CustomException(reason, HttpStatus.BAD_REQUEST, ErrorCodes.INVALID_TRANSACTION);
-  }
-
-  private quoteExpired(): CustomException {
-    return new CustomException(
-      'This quote has expired or the balance changed. Get a new quote.',
-      HttpStatus.BAD_REQUEST,
-      ErrorCodes.SAVINGS_QUOTE_EXPIRED,
-    );
   }
 
   private async throwIfFailed(
@@ -758,6 +749,17 @@ export class SavingsPlansService {
           HttpStatus.BAD_REQUEST,
           ErrorCodes.INSUFFICIENT_FUNDS,
         );
+      case SavingsMoveFailure.EARLY_WITHDRAWAL_NOT_ALLOWED: {
+        const now = await this.reload(plan as SavingsPlanDocument);
+        throw new CustomException(
+          now.early_withdrawn_at
+            ? 'You have already made the one early withdrawal this goal allows.'
+            : `You can take out up to ${this.notifier.naira(earlyWithdrawalMaxKobo(now.balance_kobo))} from this goal right now.`,
+          HttpStatus.BAD_REQUEST,
+          ErrorCodes.INVALID_TRANSACTION,
+          { max_kobo: now.early_withdrawn_at ? 0 : earlyWithdrawalMaxKobo(now.balance_kobo) },
+        );
+      }
       case SavingsMoveFailure.BALANCE_CHANGED:
         throw new CustomException(
           'The goal balance changed while this was processing. Please try again.',
@@ -869,7 +871,11 @@ export class SavingsPlansService {
       actions: {
         can_deposit: status === SavingsPlanStatus.ACTIVE,
         can_withdraw: open && !locked && plan.balance_kobo > 0,
-        can_break: locked && plan.balance_kobo > 0,
+        // The one early withdrawal (up to 50%, no fee).
+        can_break:
+          locked &&
+          !plan.early_withdrawn_at &&
+          earlyWithdrawalMaxKobo(plan.balance_kobo) >= MIN_MOVE_KOBO,
         can_delete:
           status !== SavingsPlanStatus.CLOSED &&
           (plan.balance_kobo === 0 || !locked),
@@ -877,6 +883,15 @@ export class SavingsPlansService {
       move_in_flight: (plan.pending_moves ?? []).length > 0,
       matured_at: plan.matured_at,
       broken_at: plan.broken_at,
+      early_withdrawal: {
+        used: !!plan.early_withdrawn_at,
+        at: plan.early_withdrawn_at ?? null,
+        amount_kobo: plan.early_withdrawn_kobo ?? null,
+        max_kobo:
+          locked && !plan.early_withdrawn_at
+            ? earlyWithdrawalMaxKobo(plan.balance_kobo)
+            : 0,
+      },
       closed_at: plan.closed_at,
       created_at: plan.created_at,
     };

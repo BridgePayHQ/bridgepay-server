@@ -1614,7 +1614,7 @@ Savings goals ("Save"; each plan is a **Goal**, either **Flexible** or **Locked*
   |---|---|---|
   | Add money / auto-save (`meta.auto_save`) | `savings-deposit` | DEBIT |
   | Withdraw / maturity payout (`meta.matured`) / withdraw all & delete (`meta.plan_closed`) | `savings-withdrawal` | CREDIT |
-  | Break early: `amount` = goal balance, `fee.total_bridgepay` = penalty, `total_amount` = what the wallet received | `savings-break` | CREDIT |
+  | Early withdrawal from a Locked goal (kind `BREAK`): `amount` = the amount taken out, no fee (`fee.total_bridgepay` 0; goals broken before 14 Nov 2026 show their old penalty here) | `savings-break` | CREDIT |
 
   These rows are excluded from inflow/outflow, the daily transfer limit and admin volume/counts.
 - **Errors**: `SAVINGS_LOCKED` 5101 (Locked goal before maturity; `details.maturity_at`) · `SAVINGS_PLAN_LIMIT` 5102 · `SAVINGS_MIN_AMOUNT` 5103 (`details.min_kobo`) · `SAVINGS_NOT_ENABLED` 5104 · `SAVINGS_QUOTE_EXPIRED` 5105 · `SAVINGS_PLAN_NOT_EMPTY` 5106 · `INSUFFICIENT_FUNDS` 5002 with `details: { available_kobo, shortfall_kobo, flexible_saved_kobo }` (also returned by transfer initiate and confirm, payment request wallet funding and gifts).
@@ -1628,13 +1628,14 @@ Savings goals ("Save"; each plan is a **Goal**, either **Flexible** or **Locked*
   "start_at", "maturity_at", "days_left", "is_locked", "penalty_bps", "terms_version",
   "auto_save": { "enabled", "amount_kobo", "frequency": "DAILY" | "WEEKLY" | "MONTHLY", "day", "next_run_at", "last_run_at", "skipped_in_a_row" },
   "actions": { "can_deposit", "can_withdraw", "can_break", "can_delete" },
+  "early_withdrawal": { "used", "at", "amount_kobo", "max_kobo" },
   "move_in_flight", "matured_at", "broken_at", "closed_at", "created_at" }
 ```
 **Move object**: `{ "id", "reference": "BPV-…", "plan_id", "kind": "DEPOSIT" | "AUTO_SAVE" | "WITHDRAWAL" | "BREAK" | "MATURITY_PAYOUT", "direction": "in" | "out", "amount_kobo", "penalty_kobo", "wallet_change_kobo", "status", "failure_reason", "initiated_by", "created_at", "completed_at" }`.
 **Money-move response** (deposit, withdraw, break): `{ "move": <move>, "plan": <goal>, "available_kobo" }`.
 
 ### Savings: Config
-- **URL**: `/savings/config` (`GET`) → `{ "enabled", "types": [ { "type", "label" } ], "lock_day_options": [30, 60, 90, 180, 365], "min_lock_days", "max_lock_days", "penalty_bps", "penalty_min_kobo", "min_move_kobo", "max_open_plans", "min_kyc_tier", "auto_save": { "frequencies", "run_hour_lagos", "pause_after_skips" }, "terms": { "version", "text" } }`. The apps show savings only when `enabled` is true and never hardcode these values. The terms text is a draft until approved.
+- **URL**: `/savings/config` (`GET`) → `{ "enabled", "types": [ { "type", "label" } ], "lock_day_options": [30, 60, 90, 180, 365], "min_lock_days", "max_lock_days", "penalty_bps" (0), "penalty_min_kobo" (0), "early_withdrawal_max_pct" (50), "min_move_kobo", "max_open_plans", "min_kyc_tier", "auto_save": { "frequencies", "run_hour_lagos", "pause_after_skips" }, "terms": { "version", "text" } }`. The apps show savings only when `enabled` is true and never hardcode these values. The terms text is a draft until approved.
 
 ### Savings: Summary
 - **URL**: `/savings/summary` (`GET`) → `{ "available_kobo", "flexible_kobo", "fixed_kobo", "total_saved_kobo", "active_plans" }`.
@@ -1644,7 +1645,7 @@ Savings goals ("Save"; each plan is a **Goal**, either **Flexible** or **Locked*
 
 ### Savings: Create Goal
 - **URL**: `/savings/plans` (`POST`), `X-Idempotency-Key` required, throttled 10/min.
-- **Body**: `{ "pin", "name" (≤40), "type": "FLEXIBLE" | "FIXED", "target_kobo"?, "icon"?, "color"? ("#RRGGBB"), "initial_amount_kobo"?, "auto_save"?: { "enabled", "amount_kobo", "frequency", "day"? } }`. `FIXED` also needs one of `"lock_days"` (from config) or `"maturity_date": "YYYY-MM-DD"` (30 days to 5 years ahead), plus `"accept_terms": true` and `"terms_version"` = the config version. The lock counts from creation; the goal matures at 00:00 Lagos on its date.
+- **Body**: `{ "pin", "name" (≤40), "type": "FLEXIBLE" | "FIXED", "target_kobo" (required, ≥ min_move_kobo, ₦100), "icon"?, "color"? ("#RRGGBB"), "initial_amount_kobo"?, "auto_save"?: { "enabled", "amount_kobo", "frequency", "day"? } }`. `FIXED` also needs one of `"lock_days"` (from config) or `"maturity_date": "YYYY-MM-DD"` (30 days to 5 years ahead), plus `"accept_terms": true` and `"terms_version"` = the config version. The lock counts from creation; the goal matures at 00:00 Lagos on its date.
 - **Response** `201`: goal object + `"initial_deposit": <move> | null`.
 - **Errors**: `SAVINGS_PLAN_LIMIT` (10 open goals), `SAVINGS_MIN_AMOUNT` (₦100), `INSUFFICIENT_FUNDS`, `400` validation, `403` KYC tier below 1 or account not active.
 
@@ -1652,7 +1653,7 @@ Savings goals ("Save"; each plan is a **Goal**, either **Flexible** or **Locked*
 - **URL**: `/savings/plans/:id` (`GET`) → goal object. Only the owner's goals; otherwise `404`.
 
 ### Savings: Update Goal
-- **URL**: `/savings/plans/:id` (`PATCH`) — `{ "name"?, "target_kobo"? (null removes), "icon"?, "color"?, "auto_save"?, "pin"? }`. Turning auto-save on or changing it needs `pin` (`PIN_REQUIRED` otherwise); `{ "auto_save": { "enabled": false } }` needs no PIN. Auto-save runs at 08:00 Lagos (WEEKLY `day` 0–6, MONTHLY `day` 1–28); a short wallet skips that run and notifies, and 3 skips in a row pause it.
+- **URL**: `/savings/plans/:id` (`PATCH`) — `{ "name"?, "target_kobo"? (changes it; ≥ min_move_kobo; a target cannot be removed, null is rejected), "icon"?, "color"?, "auto_save"?, "pin"? }`. Turning auto-save on or changing it needs `pin` (`PIN_REQUIRED` otherwise); `{ "auto_save": { "enabled": false } }` needs no PIN. Auto-save runs at 08:00 Lagos (WEEKLY `day` 0–6, MONTHLY `day` 1–28); a short wallet skips that run and notifies, and 3 skips in a row pause it.
 
 ### Savings: Add Money
 - **URL**: `/savings/plans/:id/deposits` (`POST`), `X-Idempotency-Key` — `{ "amount_kobo", "pin" }`. Active goals only (a Locked goal takes top-ups until maturity; the date does not move). Response: money-move response.
@@ -1660,11 +1661,11 @@ Savings goals ("Save"; each plan is a **Goal**, either **Flexible** or **Locked*
 ### Savings: Withdraw
 - **URL**: `/savings/plans/:id/withdrawals` (`POST`), `X-Idempotency-Key` — `{ "amount_kobo", "pin" }`. Flexible goals, or Locked goals once matured; a Locked goal before maturity → `SAVINGS_LOCKED`. The ₦100 minimum does not apply when the amount empties the goal.
 
-### Savings: Break Quote
-- **URL**: `/savings/plans/:id/break-quote` (`GET`) → `{ "quote_id", "balance_kobo", "penalty_kobo", "you_receive_kobo", "penalty_bps", "expires_at" }` (valid 5 minutes). Penalty: the goal's `penalty_bps` of the balance, at least ₦50, never more than the balance.
+### Savings: Early Withdrawal Limits (break-quote)
+- **URL**: `/savings/plans/:id/break-quote` (`GET`) → `{ "balance_kobo", "min_kobo", "max_kobo", "max_pct": 50, "penalty_kobo": 0, "stays_locked_kobo", "maturity_at" }`. Read only; nothing is stored. `max_kobo` = 50% of the balance, rounded down. Already used → `SAVINGS_LOCKED`; less than ₦100 available to take → `INVALID_TRANSACTION`.
 
-### Savings: Break Early
-- **URL**: `/savings/plans/:id/break` (`POST`), `X-Idempotency-Key` — `{ "quote_id", "pin" }`. Takes the whole balance, credits the wallet with `you_receive_kobo`, and the goal becomes `BROKEN`. An expired quote or a changed balance → `SAVINGS_QUOTE_EXPIRED`.
+### Savings: Early Withdrawal (break)
+- **URL**: `/savings/plans/:id/break` (`POST`), `X-Idempotency-Key` — `{ "amount_kobo", "pin" }` (`quote_id` from older apps is ignored). A Locked goal allows **one** early withdrawal before maturity, of any amount from ₦100 up to 50% of its balance, with **no fee** (savings earns no interest). The goal stays `ACTIVE` and locked; the rest is paid out in full at maturity, and the user can keep adding money. The limit and "once" are checked in the same database update that takes the money, so two requests at once can't both succeed. Over the limit → `INVALID_TRANSACTION` with `details.max_kobo`; already used → `SAVINGS_LOCKED`.
 
 ### Savings: Delete Goal
 - **URL**: `/savings/plans/:id` (`DELETE`) — `{ "pin", "withdraw_remaining"? }`. An empty goal closes. With money: `withdraw_remaining: true` moves it to the wallet first, then closes ("Withdraw all & delete", Flexible or matured only); without it → `SAVINGS_PLAN_NOT_EMPTY`; a Locked goal with money before maturity → `SAVINGS_LOCKED`. A closed goal keeps its history. Response: goal object + `"withdrawal": <move> | null`.
@@ -1700,7 +1701,7 @@ Savings goals ("Save"; each plan is a **Goal**, either **Flexible** or **Locked*
 - **URL**: `/admin/consumer-credits/:id/recheck` (`POST`, SUPER_ADMIN / ADMIN) — looks for a `pending` or `unconfirmed` credit on the statement now and credits the wallet if found (once; safe to repeat). Returns the updated record. Other statuses are returned unchanged.
 
 
-- Early-break penalties stay in the user's SafeHaven sub-account until swept to `SAFEHAVEN_REVENUE_ACCOUNT` (reference `BPT-SVP-…`, ignored by the webhook), daily at 02:30 Lagos, only when `SAVINGS_PENALTY_SWEEP_ENABLED="true"`. It takes min(penalties owed − already swept, SafeHaven balance − wallet − savings − transfers in flight), nothing under ₦50. Admin revenue counts a penalty only once its sweep has completed.
+- Early-break penalties (only on goals broken before 14 Nov 2026; there is no early-withdrawal fee now) stay in the user's SafeHaven sub-account until swept to `SAFEHAVEN_REVENUE_ACCOUNT` (reference `BPT-SVP-…`, ignored by the webhook), daily at 02:30 Lagos, only when `SAVINGS_PENALTY_SWEEP_ENABLED="true"`. It takes min(penalties owed − already swept, SafeHaven balance − wallet − savings − transfers in flight), nothing under ₦50. Admin revenue counts a penalty only once its sweep has completed.
 
 ## 🟡 Referral & Commission
 
