@@ -220,6 +220,7 @@ describe('Savings ledger (integration)', () => {
       {
         pin: PIN,
         name: 'Rent',
+        target_kobo: naira(500_000),
         type: SavingsPlanType.FLEXIBLE,
         ...(initial !== undefined && { initial_amount_kobo: naira(initial) }),
       },
@@ -232,6 +233,7 @@ describe('Savings ledger (integration)', () => {
       {
         pin: PIN,
         name: 'Car',
+        target_kobo: naira(500_000),
         type: SavingsPlanType.FIXED,
         lock_days: 90,
         accept_terms: true,
@@ -365,36 +367,72 @@ describe('Savings ledger (integration)', () => {
     ).toBe(ErrorCodes.SAVINGS_LOCKED);
   });
 
-  it('breaking early credits balance − penalty and records the penalty owed', async () => {
+  it('early withdrawal: no fee, up to 50%, and the rest stays locked', async () => {
     const goal = await createLocked(20_000);
     const quote = await plans.breakQuote(userId, goal.id);
-    expect(quote.penalty_kobo).toBe(naira(500)); // 2.5% of ₦20,000
-    await plans.breakPlan(userId, goal.id, { pin: PIN, quote_id: quote.quote_id }, key());
+    expect(quote.max_kobo).toBe(naira(10_000)); // 50% of ₦20,000
+    expect(quote.penalty_kobo).toBe(0);
+    await plans.breakPlan(userId, goal.id, { pin: PIN, amount_kobo: naira(8_000) }, key());
 
-    expect((await plan(goal.id)).status).toBe(SavingsPlanStatus.BROKEN);
-    expect((await plan(goal.id)).balance_kobo).toBe(0);
-    expect(await wallet()).toBe(naira(47_000 + 19_500));
-    expect(await ledger.unsweptPenaltiesKobo(userId)).toBe(naira(500));
-    // The penalty stays in SafeHaven, owed to BridgePay until swept.
+    const after = await plan(goal.id);
+    expect(after.status).toBe(SavingsPlanStatus.ACTIVE); // still locked
+    expect(after.balance_kobo).toBe(naira(12_000));
+    expect(after.early_withdrawn_kobo).toBe(naira(8_000));
+    expect(await wallet()).toBe(naira(47_000 + 8_000));
     const w = (await walletModel.findOne({ user_id: userId }).lean())!;
-    expect(w.owed_kobo).toBe(naira(500));
-    expect(w.saved_kobo).toBe(0);
-    expect(w.master_balance).toBe(naira(67_000));
+    expect(w.owed_kobo).toBe(0); // no fee
+    expect(w.saved_kobo).toBe(naira(12_000));
+    expect(w.master_balance).toBe(naira(67_000)); // nothing moved at SafeHaven
 
     const row = await txModel.findOne({ user_id: userId, type: TransactionType.SAVINGS_BREAK });
-    const json = row!.toJSON() as unknown as { previous_balance: number; total_amount: number };
-    // P0.11: previous balance = balance − (amount − penalty).
-    expect(json.previous_balance).toBe(naira(47_000));
-    expect(json.total_amount).toBe(19_500);
+    const json = row!.toJSON() as unknown as { total_amount: number; description: string };
+    expect(json.total_amount).toBe(8_000);
+    expect(json.description).toBe('Early withdrawal from Car goal');
+
+    // Still locked: no ordinary withdrawal.
+    expect(
+      await codeOf(plans.withdraw(userId, goal.id, { pin: PIN, amount_kobo: naira(1_000) }, key())),
+    ).toBe(ErrorCodes.SAVINGS_LOCKED);
   });
 
-  it('a stale break quote is refused', async () => {
+  it('early withdrawal: more than 50% is refused and nothing moves', async () => {
     const goal = await createLocked(20_000);
-    const quote = await plans.breakQuote(userId, goal.id);
-    await plans.deposit(userId, goal.id, { pin: PIN, amount_kobo: naira(1_000) }, key());
     expect(
-      await codeOf(plans.breakPlan(userId, goal.id, { pin: PIN, quote_id: quote.quote_id }, key())),
-    ).toBe(ErrorCodes.SAVINGS_QUOTE_EXPIRED);
+      await codeOf(plans.breakPlan(userId, goal.id, { pin: PIN, amount_kobo: naira(10_000) + 1 }, key())),
+    ).toBe(ErrorCodes.INVALID_TRANSACTION);
+    expect((await plan(goal.id)).balance_kobo).toBe(naira(20_000));
+    expect((await plan(goal.id)).early_withdrawn_at).toBeNull();
+    expect(await wallet()).toBe(naira(47_000));
+  });
+
+  it('early withdrawal: only once per goal, even with two taps at the same time', async () => {
+    const goal = await createLocked(20_000);
+    const results = await Promise.allSettled([
+      plans.breakPlan(userId, goal.id, { pin: PIN, amount_kobo: naira(10_000) }, key()),
+      plans.breakPlan(userId, goal.id, { pin: PIN, amount_kobo: naira(10_000) }, key()),
+    ]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect((await plan(goal.id)).balance_kobo).toBe(naira(10_000));
+    expect(await wallet()).toBe(naira(47_000 + 10_000));
+
+    // Later attempts are refused too, whatever the amount.
+    await plans.deposit(userId, goal.id, { pin: PIN, amount_kobo: naira(5_000) }, key());
+    expect(
+      await codeOf(plans.breakPlan(userId, goal.id, { pin: PIN, amount_kobo: naira(100) }, key())),
+    ).toBe(ErrorCodes.SAVINGS_LOCKED);
+    expect(await codeOf(plans.breakQuote(userId, goal.id))).toBe(ErrorCodes.SAVINGS_LOCKED);
+    expect(
+      (plans.toView(await plan(goal.id), new Date()) as { actions: { can_break: boolean } }).actions.can_break,
+    ).toBe(false);
+  });
+
+  it('after an early withdrawal, the rest is paid out in full at maturity', async () => {
+    const goal = await createLocked(20_000);
+    await plans.breakPlan(userId, goal.id, { pin: PIN, amount_kobo: naira(6_000) }, key());
+    await planModel.updateOne({ _id: goal.id }, { $set: { maturity_at: new Date(Date.now() - 1_000) } });
+    await maturity.runDue();
+    expect((await plan(goal.id)).balance_kobo).toBe(0);
+    expect(await wallet()).toBe(naira(67_000));
   });
 
   it('a matured goal pays out to the wallet automatically, once', async () => {

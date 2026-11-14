@@ -52,6 +52,7 @@ export enum SavingsMoveFailure {
   INSUFFICIENT_PLAN = 'Insufficient plan balance',
   PLAN_NOT_OPEN = 'The plan no longer accepts this move',
   BALANCE_CHANGED = 'The plan balance changed; get a new quote',
+  EARLY_WITHDRAWAL_NOT_ALLOWED = 'Already used, or over the early-withdrawal limit',
   RESOLVED_BY_OPS = 'Closed by operations',
 }
 

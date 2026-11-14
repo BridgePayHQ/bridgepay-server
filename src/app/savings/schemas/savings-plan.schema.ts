@@ -147,8 +147,16 @@ export class SavingsPlan {
   @Prop({ type: Date, default: null })
   matured_at: Date | null;
 
+  /** Legacy: whole-goal breaks before 14 Nov 2026. */
   @Prop({ type: Date, default: null })
   broken_at: Date | null;
+
+  /** A Locked goal's one early withdrawal (up to 50%, no fee): when, and how much. */
+  @Prop({ type: Date, default: null })
+  early_withdrawn_at: Date | null;
+
+  @Prop({ type: Number, default: null, validate: WHOLE_KOBO })
+  early_withdrawn_kobo: number | null;
 
   @Prop({ type: Date, default: null })
   closed_at: Date | null;

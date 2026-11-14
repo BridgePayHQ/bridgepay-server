@@ -22,7 +22,7 @@ _Related: [SAVINGS_IMPLEMENTATION_PLAN.md](./SAVINGS_IMPLEMENTATION_PLAN.md) · 
 Owner: founder / compliance. Can start now, in parallel with Phases 2–3.
 
 - [ ] **SafeHaven check (recommended):** confirm the partnership agreement covers offering savings goals on their sub-accounts and the customer-facing wording ("Savings", "Goal", "Flexible", "Locked"). The early-break fee is BridgePay's own charge, like the transfer fee; it needs no SafeHaven approval, only clear terms.
-- [ ] **Lawyer review** of the savings terms. The in-app terms text is a placeholder (`DRAFT_TERMS_TEXT` in `src/app/savings/savings-config.ts`). When approved, update the text and change `DEFAULT_TERMS_VERSION` next to it. Later: make both editable from the admin dashboard.
+- [ ] **Lawyer review** of the savings terms. The in-app terms text is a plain-language draft (`SAVINGS_TERMS_TEXT` in `src/app/savings/savings-config.ts`). When approved, update the text and change `DEFAULT_TERMS_VERSION` next to it. Later: make both editable from the admin dashboard.
 - [ ] **Confirm product rules** (placeholders in `savings-config.ts`):
   - Lock lengths: 30 / 60 / 90 / 180 / 365 days, or a custom date 30 days to 5 years ahead
   - Early-break fee: 2.5% of the balance, at least ₦50 (`DEFAULT_PENALTY_BPS` in `savings-config.ts`)
@@ -163,7 +163,7 @@ Note: a wallet that wasn't in the applied report corrects itself to SafeHaven on
 1. [ ] Set `SAVINGS_ALLOWLIST` to staff user ids, then `SAVINGS_ENABLED=true`. Staff use it for real for a few days.
 2. [ ] Add about 50 beta users to the allowlist.
 3. [ ] Check reconciliation every day; keep ops alerts on.
-4. [ ] When the terms stating the fee are final: `SAVINGS_PENALTY_SWEEP_ENABLED=true`.
+4. [x] ~~Turn the penalty sweep on~~: not needed. Since 14 Nov 2026 there is no early-break fee (savings earns no interest); a Locked goal allows one early withdrawal of up to 50% instead. Keep `SAVINGS_PENALTY_SWEEP_ENABLED=false`; it stays for a possible future fee.
 5. [ ] Test the kill switch once in production (off, then on) and confirm withdrawals keep working while off.
 
 **Exit:** two weeks with no unexplained reconciliation differences and no money-related support issues.
@@ -183,11 +183,11 @@ Only three new variables. Local dev values are at the bottom of `bridgepay-serve
 |---|---|---|
 | `SAVINGS_ENABLED` | `false` until Phase 5 | Kill switch: off blocks new goals, deposits, auto-save on. Money out always works. |
 | `SAVINGS_ALLOWLIST` | staff ids, then beta ids, then empty | Optional. Who can use savings while it's in beta. Empty = everyone. |
-| `SAVINGS_PENALTY_SWEEP_ENABLED` | `false` until the terms are final | Sweeps early-break fees to `SAFEHAVEN_REVENUE_ACCOUNT` daily. |
+| `SAVINGS_PENALTY_SWEEP_ENABLED` | `false` (no early-break fee since 14 Nov 2026) | Sweeps early-break fees to `SAFEHAVEN_REVENUE_ACCOUNT` daily. Kept for a possible future fee. |
 
 Fixed in code instead of env:
 
-- Penalty (2.5%, min ₦50) and terms version: constants in `src/app/savings/savings-config.ts`.
+- Early withdrawal (one per Locked goal, up to 50%, no fee: `EARLY_WITHDRAWAL_MAX_BPS`), penalty (0) and terms version: constants in `src/app/savings/savings-config.ts`.
 - Daily reconciliation, the 30-minute balance sync, transfer-fee sweeps and credit verification: always on; they switch off only when SafeHaven is mocked (local dev and tests).
 - The migration script's production host: `DEFAULT_PRODUCTION_HOSTS` in `src/app/wallets/wallet-master-migration.ts`.
 

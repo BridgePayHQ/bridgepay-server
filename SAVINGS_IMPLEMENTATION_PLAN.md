@@ -124,7 +124,7 @@ Conventions follow `NEST_CODING_STYLE.md`: thin controllers, `JwtGuard`, `@Curre
 **`SavingsPlan`** (`savings_plans`)
 - `user_id`, `name`, `icon`, `color`
 - `type`: `FLEXIBLE | FIXED`
-- `balance_kobo`, `target_kobo?`
+- `balance_kobo`, `target_kobo` (required on new goals, ≥ ₦100; null only on goals created before 14 Nov 2026)
 - `status`: `ACTIVE | MATURED | BROKEN | CLOSED`
 - `start_at`, `maturity_at?` (fixed only; compared at the start of the day, Lagos time)
 - `penalty_bps` (snapshot at creation, so later changes to the rules don't affect existing plans)
@@ -183,7 +183,7 @@ This copies `merchants/services/purpose-moves.service.ts`. Each step is one guar
 | GET | `/savings/config` | Plan lengths, penalty %, minimums, plan limit, terms text and version. Clients never hardcode these |
 | GET | `/savings/summary` | `{ available_kobo, total_saved_kobo, flexible_kobo, fixed_kobo, active_plans }` |
 | GET | `/savings/plans?status=` | List (paginated) |
-| POST | `/savings/plans` | `X-Idempotency-Key`. `{ pin, name, type, target_kobo?, lock_days or maturity_date (fixed), initial_amount_kobo?, auto_save?, accept_terms: true, terms_version, icon, color }`. Creates the plan and the first deposit together |
+| POST | `/savings/plans` | `X-Idempotency-Key`. `{ pin, name, type, target_kobo (required, ≥ ₦100), lock_days or maturity_date (fixed), initial_amount_kobo?, auto_save?, accept_terms: true, terms_version, icon, color }`. Creates the plan and the first deposit together |
 | GET | `/savings/plans/:id` | Plan, progress, days left, next auto-save |
 | PATCH | `/savings/plans/:id` | `{ name, target_kobo, icon, color, auto_save }`. Turning auto-save on needs `pin` |
 | POST | `/savings/plans/:id/deposits` | `X-Idempotency-Key`. `{ amount_kobo, pin }` |

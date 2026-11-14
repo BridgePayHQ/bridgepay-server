@@ -14,14 +14,30 @@ export const MIN_LOCK_DAYS = 30;
 export const MAX_LOCK_DAYS = 5 * 365;
 
 /**
- * D2: early-break penalty in basis points (250 = 2.5%). Snapshotted on each
- * Locked plan when it is created, so changing it only affects new plans.
+ * D2: early-break penalty in basis points. 0 since 14 Nov 2026: savings earns
+ * no interest, so there is no fee for taking money out of a Locked goal early;
+ * instead only part of it can come out (EARLY_WITHDRAWAL_MAX_BPS). Goals
+ * created before then keep their snapshotted penalty_bps, and the penalty
+ * sweep (SAVINGS_PENALTY_SWEEP_ENABLED) stays for those and for later use.
  */
-export const DEFAULT_PENALTY_BPS = 250;
+export const DEFAULT_PENALTY_BPS = 0;
 /** D2: minimum penalty, ₦50. */
 export const MIN_PENALTY_KOBO = 5_000;
 /** How long a break quote stays valid. */
 export const BREAK_QUOTE_TTL_MS = 5 * 60 * 1_000;
+
+/**
+ * A Locked goal allows ONE early withdrawal, of any amount up to this share
+ * of its balance at that moment (5_000 = 50%), with no fee. The rest stays
+ * locked until the maturity date and is then paid out in full.
+ */
+export const EARLY_WITHDRAWAL_MAX_BPS = 5_000;
+
+/** The most that can come out of a Locked goal early (whole kobo, rounded down). */
+export function earlyWithdrawalMaxKobo(balanceKobo: number): number {
+  if (balanceKobo <= 0) return 0;
+  return Math.floor((balanceKobo * EARLY_WITHDRAWAL_MAX_BPS) / 10_000);
+}
 
 /** D5: auto-save pauses after this many skipped runs in a row. */
 export const AUTO_SAVE_MAX_SKIPS = 3;
@@ -36,22 +52,25 @@ export const MIN_KYC_TIER = 1;
 
 /**
  * Version of the savings terms a user accepts for each Locked plan (stored on
- * the plan as the record of what they agreed to). Change it whenever
- * DRAFT_TERMS_TEXT changes. Later both will be set from the admin dashboard.
+ * the plan as the record of what they agreed to; never shown to users).
+ * Change it whenever SAVINGS_TERMS_TEXT changes. Later both will be set from
+ * the admin dashboard.
  */
-export const DEFAULT_TERMS_VERSION = '2026-11-draft';
+export const DEFAULT_TERMS_VERSION = '2026-11-14';
 
 /**
- * Placeholder terms. Must be replaced with the text approved by SafeHaven
- * and the lawyer before launch (compliance gate, plan §1).
+ * The Locked-goal terms users see, one point per line (the apps keep the line
+ * breaks). Plain language, only what the user needs to know. Have it reviewed
+ * by the lawyer before launch (compliance gate, plan §1).
  */
-export const DRAFT_TERMS_TEXT =
-  'Savings goals are part of the balance of your own account with Safe Haven ' +
-  'Microfinance Bank. BridgePay sets money aside in a goal on your instruction; ' +
-  'it is not a deposit with BridgePay and earns no interest. A Locked goal ' +
-  'cannot be withdrawn before its maturity date except by breaking it early, ' +
-  'which costs the penalty shown before you confirm. At maturity the money ' +
-  'returns to your available balance automatically.';
+export const SAVINGS_TERMS_TEXT = [
+  '• Your money stays in your BridgePay account, set aside for this goal. It does not earn interest.',
+  '• This goal is locked until the date you choose.',
+  `• Before that date, you can make one early withdrawal of up to ${EARLY_WITHDRAWAL_MAX_BPS / 100}% of the goal. The rest stays locked until the date.`,
+  '• You can keep adding money while it is locked, yourself or with auto-save.',
+  '• On the date, everything in the goal returns to your available balance automatically.',
+  '• A Locked goal with money in it cannot be deleted before its date.',
+].join('\n');
 
 export interface SavingsSettings {
   enabled: boolean;

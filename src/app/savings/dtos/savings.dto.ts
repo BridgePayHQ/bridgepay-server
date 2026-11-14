@@ -20,7 +20,7 @@ import {
   SavingsPlanStatus,
   SavingsPlanType,
 } from '../schemas/savings-plan.schema';
-import { MAX_TARGET_KOBO } from '../savings-config';
+import { MAX_TARGET_KOBO, MIN_MOVE_KOBO } from '../savings-config';
 
 const PIN_RULE = /^\d{4}$/;
 const COLOR_RULE = /^#[0-9a-fA-F]{6}$/;
@@ -73,12 +73,12 @@ export class CreateSavingsPlanDto extends PinDto {
   @IsEnum(SavingsPlanType)
   type: SavingsPlanType;
 
-  @ApiPropertyOptional({ description: 'Target in kobo' })
-  @IsOptional()
-  @IsInt()
-  @Min(1)
-  @Max(MAX_TARGET_KOBO)
-  target_kobo?: number;
+  @ApiProperty({ description: 'Target in kobo (required; at least min_move_kobo)', example: 50_000_000 })
+  @Type(() => Number)
+  @IsInt({ message: 'Set a target amount for this goal' })
+  @Min(MIN_MOVE_KOBO, { message: 'The target must be at least ₦100' })
+  @Max(MAX_TARGET_KOBO, { message: 'The target is too large' })
+  target_kobo: number;
 
   @ApiPropertyOptional({
     description: 'FIXED: one of the lengths in GET /savings/config',
@@ -138,13 +138,14 @@ export class UpdateSavingsPlanDto {
   @MaxLength(40)
   name?: string;
 
-  @ApiPropertyOptional({ description: 'Target in kobo; null removes it' })
-  @IsOptional()
-  @ValidateIf((_o, v) => v !== null)
-  @IsInt()
-  @Min(1)
-  @Max(MAX_TARGET_KOBO)
-  target_kobo?: number | null;
+  @ApiPropertyOptional({ description: 'New target in kobo (a goal always has one; it cannot be removed)' })
+  // Skipped only when left out: null (removing the target) is rejected.
+  @ValidateIf((_o, v) => v !== undefined)
+  @Type(() => Number)
+  @IsInt({ message: 'The target must be an amount' })
+  @Min(MIN_MOVE_KOBO, { message: 'The target must be at least ₦100' })
+  @Max(MAX_TARGET_KOBO, { message: 'The target is too large' })
+  target_kobo?: number;
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -179,11 +180,21 @@ export class SavingsAmountDto extends PinDto {
   amount_kobo: number;
 }
 
+/**
+ * A Locked goal's one early withdrawal: any amount up to 50% of the balance
+ * (see GET /savings/plans/:id/break-quote for the limit), no fee.
+ */
 export class BreakSavingsPlanDto extends PinDto {
-  @ApiProperty({ description: 'From GET /savings/plans/:id/break-quote' })
+  @ApiProperty({ description: 'Amount in kobo: at least min_move_kobo, at most max_kobo from the break-quote' })
+  @Type(() => Number)
+  @IsInt({ message: 'Enter the amount to withdraw' })
+  @Min(MIN_MOVE_KOBO, { message: 'The minimum is ₦100' })
+  amount_kobo: number;
+
+  @ApiPropertyOptional({ description: 'Ignored (older app versions sent it)' })
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  quote_id: string;
+  quote_id?: string;
 }
 
 export class DeleteSavingsPlanDto extends PinDto {
