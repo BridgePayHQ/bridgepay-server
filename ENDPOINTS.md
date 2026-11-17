@@ -192,6 +192,14 @@ Finalize login and receive JWT by verifying the password alongside either the Tr
   }
   ```
 
+### 2.3a Auth: Fingerprint / Face ID Sign-in (mobile)
+
+The phone keeps a server-issued secret in its keychain, readable only after the OS biometric check. The server stores only its SHA-256. Each sign-in replaces the secret, so a copied one works once. A wrong secret switches the credential off. A password reset or change switches off every phone's credential. At most 3 phones per person; enabling a 4th switches off the oldest.
+
+- **Enable**: `POST /auth/biometric/enable` (JWT), body `{ "device_name"?: "iPhone 15" }` (≤80) → `{ "credential_id", "secret" }`. Call right after a sign-in; the secret is shown once. Sends a security notification. 5 a minute.
+- **Sign in**: `POST /auth/biometric/login` (public), body `{ "credential_id", "secret" }` (`secret` is 64 hex characters) → same as Verify Login (`accessToken`, `user`, refresh-token cookie) plus `"biometric": { "credential_id", "secret" }`; store the new secret. Replaces password + PIN/OTP. `401 INVALID_CREDENTIALS` when the credential is unknown, switched off or the secret is wrong; `ACCOUNT_DISABLED` for a deactivated, suspended or inactive account. 10 a minute.
+- **Disable**: `POST /auth/biometric/disable` (public), body `{ "credential_id" }` → `null`. Used by "Not you? Switch account" and the settings toggle. 10 a minute.
+
 ### 2.4 Auth: Refresh Token
 
 Silent refresh of access tokens using HTTP-Only refresh cookie. Sets new cookie automatically.
@@ -632,6 +640,16 @@ Finalize transfer with PIN.
   - When SafeHaven confirms, the hold is **captured**: master drops by the amount plus SafeHaven's real charge (from its answer), and the BridgePay fee is owed until swept. A charge above the estimate lowers the available balance by the difference (it really left SafeHaven).
   - `data.status` can be `processing`: SafeHaven answered "Pending", or gave no definite answer (timeout / dropped connection / 5xx). The money **stays held**; the transfer is settled by SafeHaven's status query (recovery job, every minute with backoff, or straight after a debit webhook), and the user is notified. Only a definite failure **releases** the hold (the money was never taken off master, so nothing is "refunded"). Confirming again while it is held returns 409 `IDEMPOTENCY_CONFLICT`.
   - Book transfers update the recipient only once SafeHaven confirms, after writing their `BPT-CR-…` record; the recipient's balance is then synced from SafeHaven.
+  - A transfer that is sent (`completed` or `processing`) saves its recipient as a beneficiary (Recents). Best effort: it never fails the transfer.
+
+### 2.24a Transfers: Beneficiaries (Recents & Favourites)
+
+Every sent transfer saves its recipient, one per kind + bank + account number. The account is still confirmed by name enquiry on every transfer: to send again, pass `identifier` (and `bank_code` for `bank`) to **Resolve Recipient**.
+
+- **List** `GET /beneficiaries?kind=bridgepay|bank&tab=recents|favourites&q=&limit=50` → `[ { "id", "kind", "identifier", "account_number", "account_name", "bank_code", "bank_name", "logo_url", "recipient_username", "avatar_url", "is_favourite", "last_sent_at", "transfer_count" } ]`. `recents` (default) is newest transfer first; `favourites` is newest favourite first. `q` matches name, account number, username or bank. `logo_url` is a bank logo path on this server (bank only); `avatar_url` is a fresh signed URL of a BridgePay recipient's photo, or null. `limit` max 100.
+- **Favourite a transfer's recipient** `POST /beneficiaries/favourites` with `{ "transaction_id", "is_favourite": true }` → `{ "id", "is_favourite" }`. For the success screen; 404 if the transaction isn't the caller's transfer.
+- **Favourite / unfavourite** `PATCH /beneficiaries/:id/favourite` with `{ "is_favourite": boolean }` → `{ "id", "is_favourite" }`.
+- **Remove** `DELETE /beneficiaries/:id` → `{ "removed": true }`. Sending to the account again saves it again.
 
 ### 2.25 Security: Forgot Password
 
@@ -828,6 +846,17 @@ Set transaction PIN.
   ```json
   { "status": "success", "message": "Transaction PIN created successfully" }
   ```
+
+### 2.33a PIN: Verify
+
+Checks the transaction PIN without changing it. The mobile app calls this before saving the PIN behind Face ID / fingerprint for biometric payments. Limited to 5 tries a minute.
+
+- **URL**: `/users/pin/verify`
+- **Method**: `POST`
+- **Auth Required**: Yes (JWT)
+- **Request Body**: `{ "pin": "1234" }`
+- **Success Response**: `{ "status": "success", "message": "Transaction PIN verified", "data": null }`
+- **Errors**: `401` `INVALID_CREDENTIALS` (wrong PIN), `400` `PIN_REQUIRED` (no PIN set), `429` too many tries.
 
 ### 2.34 PIN: Forgot/Reset
 
@@ -1575,7 +1604,7 @@ The kinds of organisation BridgePay accepts, with display labels. One source for
 
 ### Giving: Give
 
-Confirmed with the donor's transaction PIN and subject to their KYC-tier single/daily limits. Minimum ₦100.
+Confirmed with the donor's transaction PIN and subject to their KYC-tier single/daily limits. Minimum ₦10.
 
 - **URL**: `/giving`
 - **Method**: `POST`

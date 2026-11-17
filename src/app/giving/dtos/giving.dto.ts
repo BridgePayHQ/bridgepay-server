@@ -38,8 +38,8 @@ export class OrganisationsQueryDto {
   limit?: number = 20;
 }
 
-/** ₦100 minimum, like withdrawals — SafeHaven's transfer fee dominates below that. */
-export const MIN_GIFT_KOBO = 10_000;
+/** ₦10 minimum. */
+export const MIN_GIFT_KOBO = 1_000;
 
 export class GiveDto {
   @ApiProperty()

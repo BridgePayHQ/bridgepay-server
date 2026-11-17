@@ -10,6 +10,10 @@ import { Admin, AdminSchema } from '../admin/schemas/admin.schema';
 import { Assistant, AssistantSchema } from '../assistants/schemas/assistant.schema';
 import { Address, AddressSchema } from '@common/schemas/address.schema';
 import { RefreshToken, RefreshTokenSchema } from './schemas/refresh-token.schema';
+import {
+  UserDeviceCredential,
+  UserDeviceCredentialSchema,
+} from './schemas/user-device-credential.schema';
 import { WalletsModule } from '../wallets/wallets.module';
 import { OtpService } from './services/otp.service';
 import { TotpService } from './services/totp.service';
@@ -20,6 +24,7 @@ import { RegistrationSessionGuard } from './guards/registration-session.guard';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { RegistrationController } from './controllers/registration.controller';
 import { AuthController } from './controllers/auth.controller';
+import { BiometricAuthController } from './controllers/biometric-auth.controller';
 import { SecurityModule } from '../security/security.module';
 import { AuditModule } from '../audit/audit.module';
 import { KYCModule } from '../master/kyc/kyc.module';
@@ -37,6 +42,7 @@ import { Global, Module, forwardRef } from '@nestjs/common';
       { name: Assistant.name, schema: AssistantSchema },
       { name: Address.name, schema: AddressSchema },
       { name: RefreshToken.name, schema: RefreshTokenSchema },
+      { name: UserDeviceCredential.name, schema: UserDeviceCredentialSchema },
     ]),
     SafeHavenModule,
     WalletsModule,
@@ -53,7 +59,7 @@ import { Global, Module, forwardRef } from '@nestjs/common';
     RegistrationSessionGuard,
     JwtAuthGuard,
   ],
-  controllers: [RegistrationController, AuthController],
+  controllers: [RegistrationController, AuthController, BiometricAuthController],
   exports: [AuthService, OtpService, TotpService, RefreshTokenService, JwtAuthGuard],
 })
 export class AuthModule {}

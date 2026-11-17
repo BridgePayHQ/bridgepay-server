@@ -61,6 +61,14 @@ export class CreatePinDto {
   pin: string;
 }
 
+export class VerifyPinDto {
+  @ApiProperty({ description: '4-digit transaction PIN', example: '1234' })
+  @IsString()
+  @Length(4, 4)
+  @IsNumberString()
+  pin: string;
+}
+
 export class ChangePinDto {
   @ApiProperty({
     description: 'Current 4-digit transaction PIN',
