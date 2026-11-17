@@ -22,6 +22,7 @@ import { SafeHavenModule } from '../../common/http/safehaven/safehaven.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { AuditModule } from '../audit/audit.module';
 import { KYCModule } from '../master/kyc/kyc.module';
+import { BeneficiariesModule } from '../beneficiaries/beneficiaries.module';
 
 import { TransactionCleanupService } from './services/transaction-cleanup.service';
 
@@ -39,6 +40,7 @@ import { TransactionCleanupService } from './services/transaction-cleanup.servic
     NotificationsModule,
     AuditModule,
     KYCModule,
+    BeneficiariesModule,
   ],
   controllers: [TransfersController, AdminTransfersController],
   providers: [

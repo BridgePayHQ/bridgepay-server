@@ -79,6 +79,7 @@ import { GivingService } from '../giving/services/giving.service';
 import { TransfersService } from '../transfers/services/transfers.service';
 import { FeeService } from '../transfers/services/fee.service';
 import { TransferSettlementService } from '../transfers/services/transfer-settlement.service';
+import { BeneficiariesService } from '../beneficiaries/services/beneficiaries.service';
 import { ConsumerFeeSweepService } from '../transfers/services/consumer-fee-sweep.service';
 import { estimateSafeHavenChargeKobo } from '../transfers/safehaven-charges';
 import {
@@ -211,6 +212,7 @@ describe('Savings boundaries (integration)', () => {
         AdminService,
         PaymentRequestsService,
         GivingService,
+        { provide: BeneficiariesService, useValue: { remember: jest.fn() } },
         { provide: ConfigService, useValue: { get: (k: string) => config[k] } },
         { provide: NotificationService, useValue: notifications },
         {

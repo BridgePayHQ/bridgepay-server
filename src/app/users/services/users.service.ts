@@ -4,6 +4,7 @@ import { feeKoboExpr, koboToNaira } from '@common/utils/money.util';
 import {
   BadRequestException,
   ConflictException,
+  HttpStatus,
   Injectable,
   Logger,
   NotFoundException,
@@ -423,6 +424,35 @@ export class UsersService {
       title: 'Transaction PIN Created',
       message: 'Your transaction PIN has been set successfully. Use it to authorize transfers.',
     });
+  }
+
+  /**
+   * Checks the transaction PIN without changing anything. Used by the apps
+   * before storing the PIN behind device biometrics.
+   */
+  async verifyPin(userId: string, pin: string): Promise<void> {
+    const user = await this.userModel
+      .findById(userId)
+      .select('+transaction_pin');
+
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    if (!user.transaction_pin) {
+      throw new CustomException(
+        'Transaction PIN is not set. Please create a PIN first.',
+        HttpStatus.BAD_REQUEST,
+        ErrorCodes.PIN_REQUIRED,
+      );
+    }
+
+    if (!(await bcrypt.compare(pin, user.transaction_pin))) {
+      throw new AuthException(
+        'Incorrect transaction PIN',
+        ErrorCodes.INVALID_CREDENTIALS,
+      );
+    }
   }
 
   /**

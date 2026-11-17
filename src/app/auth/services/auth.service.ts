@@ -6,7 +6,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { FilterQuery, Model } from 'mongoose';
+import { FilterQuery, Model, Types } from 'mongoose';
+import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import { AuthException } from '@common/exceptions/auth.exception';
@@ -19,6 +20,13 @@ import { NotificationService } from '../../notifications/notification.service';
 import { NotificationActivityType } from '../../notifications/schemas/notification.schema';
 import { SessionService } from '../../security/services/session.service';
 import { RefreshTokenService } from './refresh-token.service';
+import {
+  UserDeviceCredential,
+  UserDeviceCredentialDocument,
+} from '../schemas/user-device-credential.schema';
+
+/** Phones per person that can sign in by fingerprint / Face ID. */
+const MAX_DEVICE_CREDENTIALS = 3;
 
 /**
  * Handles multi-step authentication for existing accounts.
@@ -36,6 +44,8 @@ export class AuthService {
     private readonly notificationService: NotificationService,
     private readonly sessionService: SessionService,
     private readonly refreshTokenService: RefreshTokenService,
+    @InjectModel(UserDeviceCredential.name)
+    private readonly deviceCredentialModel: Model<UserDeviceCredentialDocument>,
   ) {}
 
   /**
@@ -231,7 +241,19 @@ export class AuthService {
       );
     }
 
-    // Common successful login actions
+    return this.issueSession(user, method, ipAddress, userAgent);
+  }
+
+  /**
+   * The common end of every successful sign-in: session record, new-IP
+   * notice, access token and a refresh token for the session.
+   */
+  private async issueSession(
+    user: UserDocument,
+    method: string,
+    ipAddress?: string,
+    userAgent?: string,
+  ) {
     const sessionId = await this.sessionService.createSession(
       user._id.toString(),
       ipAddress || 'Unknown',
@@ -569,6 +591,7 @@ export class AuthService {
       },
     );
 
+    await this.revokeDeviceCredentials(user._id.toString(), 'password reset');
     this.logger.log(`Password reset successful for ${user.email}`);
 
     await this.notificationService.enqueueNotification({
@@ -610,6 +633,7 @@ export class AuthService {
       { password: hashedPassword },
     );
 
+    await this.revokeDeviceCredentials(userId, 'password changed');
     this.logger.log(`Password changed for user ${userId}`);
 
     await this.notificationService.enqueueNotification({
@@ -618,5 +642,145 @@ export class AuthService {
       title: 'Password Changed',
       message: 'Your account password has been successfully changed. If you did not make this change, contact support immediately.',
     });
+  }
+
+  // ─── Fingerprint / Face ID sign-in (device credential) ────────────────────
+
+  private hashSecret(secret: string): string {
+    return createHash('sha256').update(secret).digest('hex');
+  }
+
+  private assertCanSignIn(user: UserDocument): void {
+    if (user.is_deactivated || user.status === UserStatus.DEACTIVATED) {
+      throw new AuthException(
+        'Your account has been deactivated. Please contact support for assistance.',
+        ErrorCodes.ACCOUNT_DISABLED,
+      );
+    }
+    if (user.status === UserStatus.SUSPENDED) {
+      throw new AuthException(
+        'Your account has been suspended. Please contact support for assistance.',
+        ErrorCodes.ACCOUNT_DISABLED,
+      );
+    }
+    if (user.status === UserStatus.INACTIVE) {
+      throw new AuthException(
+        'Your account is inactive. Please contact support for assistance.',
+        ErrorCodes.ACCOUNT_DISABLED,
+      );
+    }
+  }
+
+  /**
+   * Turns on biometric sign-in for the phone the user just signed in on.
+   * Returns the secret once; the phone keeps it behind its own biometric
+   * check. At most MAX_DEVICE_CREDENTIALS phones per person; the oldest
+   * is switched off first.
+   */
+  async enableDeviceCredential(userId: string, deviceName?: string | null) {
+    const user = await this.userModel.findById(userId);
+    if (!user) {
+      throw new AuthException('Account not found', ErrorCodes.RESOURCE_NOT_FOUND);
+    }
+    this.assertCanSignIn(user);
+
+    const active = await this.deviceCredentialModel
+      .find({ user_id: userId, revoked_at: null })
+      .sort({ created_at: 1 })
+      .select('_id')
+      .lean();
+    const excess = active.length - (MAX_DEVICE_CREDENTIALS - 1);
+    if (excess > 0) {
+      await this.deviceCredentialModel.updateMany(
+        { _id: { $in: active.slice(0, excess).map((c) => c._id) } },
+        { $set: { revoked_at: new Date(), revoke_reason: 'replaced by a newer phone' } },
+      );
+    }
+
+    const secret = randomBytes(32).toString('hex');
+    const credential = await this.deviceCredentialModel.create({
+      user_id: userId,
+      secret_hash: this.hashSecret(secret),
+      device_name: deviceName?.slice(0, 80) ?? null,
+    });
+
+    await this.notificationService.enqueueNotification({
+      receiver_id: userId,
+      activity_type: NotificationActivityType.SECURITY,
+      title: 'Biometric sign-in turned on',
+      message: `You can now sign in with your fingerprint or face on ${deviceName || 'a new phone'}. If this wasn't you, change your password now.`,
+    });
+
+    return { credential_id: credential._id.toString(), secret };
+  }
+
+  /**
+   * Signs in with a device credential instead of password + PIN/OTP. A
+   * wrong secret switches the credential off at once (someone has the id
+   * but not the phone); a right one is replaced, so each secret works once.
+   */
+  async signInWithDeviceCredential(
+    credentialId: string,
+    secret: string,
+    ipAddress?: string,
+    userAgent?: string,
+  ) {
+    const refused = () =>
+      new AuthException(
+        'Biometric sign-in is no longer set up on this phone. Sign in with your password.',
+        ErrorCodes.INVALID_CREDENTIALS,
+      );
+    if (!Types.ObjectId.isValid(credentialId)) throw refused();
+    const credential = await this.deviceCredentialModel
+      .findOne({ _id: credentialId, revoked_at: null })
+      .select('+secret_hash');
+    if (!credential) throw refused();
+
+    const given = Buffer.from(this.hashSecret(secret), 'hex');
+    const expected = Buffer.from(credential.secret_hash, 'hex');
+    if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
+      await this.deviceCredentialModel.updateOne(
+        { _id: credential._id },
+        { $set: { revoked_at: new Date(), revoke_reason: 'wrong secret' } },
+      );
+      this.logger.warn(
+        `Device credential ${credentialId} for user ${credential.user_id} used with a wrong secret; switched off`,
+      );
+      throw refused();
+    }
+
+    const user = await this.userModel.findById(credential.user_id);
+    if (!user) throw refused();
+    this.assertCanSignIn(user);
+
+    const nextSecret = randomBytes(32).toString('hex');
+    await this.deviceCredentialModel.updateOne(
+      { _id: credential._id },
+      { $set: { secret_hash: this.hashSecret(nextSecret), last_used_at: new Date() } },
+    );
+    await this.userModel.updateOne({ _id: user._id }, { $set: { last_login: moment.utc().toDate() } });
+
+    const session = await this.issueSession(user, 'biometric', ipAddress, userAgent);
+    return {
+      ...session,
+      biometric: { credential_id: credentialId, secret: nextSecret },
+    };
+  }
+
+  /** "Not you?" or turning it off on the phone: this phone stops signing in by biometrics. */
+  async disableDeviceCredential(credentialId: string): Promise<void> {
+    if (!Types.ObjectId.isValid(credentialId)) return;
+    await this.deviceCredentialModel.updateOne(
+      { _id: credentialId, revoked_at: null },
+      { $set: { revoked_at: new Date(), revoke_reason: 'turned off on the phone' } },
+    );
+  }
+
+  /** Switches off biometric sign-in on every phone, e.g. after a password change. */
+  private async revokeDeviceCredentials(userId: string, reason: string): Promise<void> {
+    await this.deviceCredentialModel.updateMany(
+      { user_id: userId, revoked_at: null },
+      { $set: { revoked_at: new Date(), revoke_reason: reason } },
+    );
   }
 }

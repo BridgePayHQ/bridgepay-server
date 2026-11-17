@@ -67,6 +67,7 @@ import {
 import { TransfersService } from './services/transfers.service';
 import { FeeService } from './services/fee.service';
 import { TransferSettlementService } from './services/transfer-settlement.service';
+import { BeneficiariesService } from '../beneficiaries/services/beneficiaries.service';
 import { ConsumerFeeSweepService } from './services/consumer-fee-sweep.service';
 import { estimateSafeHavenChargeKobo } from './safehaven-charges';
 
@@ -167,6 +168,7 @@ describe('Consumer transfers (integration)', () => {
         WalletLedgerService,
         TransferLookupService,
         FeeService,
+        { provide: BeneficiariesService, useValue: { remember: jest.fn() } },
         { provide: ConfigService, useValue: { get: (k: string) => config[k] } },
         { provide: NotificationService, useValue: notifications },
         { provide: SafeHavenService, useValue: safeHaven },

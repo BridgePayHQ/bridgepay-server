@@ -46,6 +46,7 @@ import { logoFor } from '../../merchants/bank-logos';
 import { classifyProviderFailure } from '../../merchants/provider-outcome';
 import { estimateSafeHavenChargeKobo } from '../safehaven-charges';
 import { TransferSettlementService } from './transfer-settlement.service';
+import { BeneficiariesService } from '../../beneficiaries/services/beneficiaries.service';
 
 @Injectable()
 export class TransfersService {
@@ -67,6 +68,7 @@ export class TransfersService {
     private readonly feeService: FeeService,
     private readonly savingsLedger: SavingsLedgerService,
     private readonly settlement: TransferSettlementService,
+    private readonly beneficiaries: BeneficiariesService,
   ) {}
 
   // ── Step 0: Bank List ────────────────────────────────────────────────────
@@ -502,7 +504,7 @@ export class TransfersService {
       );
     }
 
-    return this.executeTransfer(senderId, pendingTx, {
+    const result = await this.executeTransfer(senderId, pendingTx, {
       amount,
       fees,
       holdKobo,
@@ -515,6 +517,12 @@ export class TransfersService {
         ? (this.configService.get<string>('SAFEHAVEN_BANK_CODE') ?? '999240')
         : (pendingTx.meta.bank_code as string),
     });
+
+    // Sent (completed or held as processing): save the recipient for
+    // Recents. Best effort, never awaited by the user's transfer.
+    void this.beneficiaries.remember(pendingTx._id.toString());
+
+    return result;
   }
 
   /** Back to PENDING (nothing debited), so the user can retry. */

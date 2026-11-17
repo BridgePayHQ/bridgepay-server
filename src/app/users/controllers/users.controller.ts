@@ -14,6 +14,7 @@ import {
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { Request } from 'express';
+import { Throttle } from '@nestjs/throttler';
 import { ResponseMessage, HateoasLinks } from '@common/decorators';
 import { UsersService } from '../services/users.service';
 
@@ -22,7 +23,7 @@ import { UpdateNotificationPreferencesDto } from '../dtos/update-notification-pr
 import { SaveFcmTokenDto } from '../dtos/save-fcm-token.dto';
 import { UpdateAddressDto } from '../dtos/address.dto';
 import { TransactionFiltersDto } from '../dtos/transactions-filter.dto';
-import { CreatePinDto, ChangePinDto, ResetPinDto } from '../dtos/security.dto';
+import { CreatePinDto, ChangePinDto, ResetPinDto, VerifyPinDto } from '../dtos/security.dto';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 
 interface AuthenticatedRequest extends Request {
@@ -220,6 +221,19 @@ export class UsersController {
     @Body() dto: CreatePinDto,
   ) {
     await this.usersService.createPin(req.user.id, dto.pin);
+    return null;
+  }
+
+  @Post('pin/verify')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @ApiOperation({ summary: 'Check the transaction PIN (e.g. before turning on biometric payments)' })
+  @ResponseMessage('Transaction PIN verified')
+  async verifyPin(
+    @NestRequest() req: AuthenticatedRequest,
+    @Body() dto: VerifyPinDto,
+  ) {
+    await this.usersService.verifyPin(req.user.id, dto.pin);
     return null;
   }
 
