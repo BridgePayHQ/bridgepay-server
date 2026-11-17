@@ -593,9 +593,19 @@ Lookup account details before transfer.
   ```json
   {
     "status": "success",
-    "data": { "account_name": "JOHN DOE", "account_number": "0123456789" }
+    "data": {
+      "user_id": null,
+      "name": "JOHN DOE",
+      "username": null,
+      "account_number": "0123456789",
+      "bank_name": "Access Bank",
+      "bank_code": "000013",
+      "session_id": "…",
+      "avatar_url": null
+    }
   }
   ```
+- Without `bank_code` it's a BridgePay (book) transfer resolved by account number, username, email or phone: `user_id`, `username` (`@handle`) and `bank_name: "BridgePay"` are set, `session_id` is null, and `avatar_url` is a freshly signed link to the recipient's profile picture, or null when they have none (show the BridgePay logo then). Bank recipients always have `avatar_url: null`.
 
 ### 2.23 Transfers: Initiate
 
