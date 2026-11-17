@@ -46,6 +46,7 @@ import { logoFor } from '../../merchants/bank-logos';
 import { classifyProviderFailure } from '../../merchants/provider-outcome';
 import { estimateSafeHavenChargeKobo } from '../safehaven-charges';
 import { TransferSettlementService } from './transfer-settlement.service';
+import { StorageService } from '@common/storage/storage.service';
 import { BeneficiariesService } from '../../beneficiaries/services/beneficiaries.service';
 
 @Injectable()
@@ -69,6 +70,7 @@ export class TransfersService {
     private readonly savingsLedger: SavingsLedgerService,
     private readonly settlement: TransferSettlementService,
     private readonly beneficiaries: BeneficiariesService,
+    private readonly storageService: StorageService,
   ) {}
 
   // ── Step 0: Bank List ────────────────────────────────────────────────────
@@ -108,6 +110,7 @@ export class TransfersService {
         bank_name: bank?.name ?? 'External Bank',
         bank_code: response.bankCode,
         session_id: response.sessionId,
+        avatar_url: null,
       };
     }
 
@@ -121,6 +124,14 @@ export class TransfersService {
       user_id: user._id.toString(),
     });
 
+    // Stored picture URLs are pre-signed and expire, so sign a fresh one
+    // from the key. No picture (or a failure) is fine: the apps show the
+    // BridgePay logo instead.
+    const pictureKey = (user.profilePicture as { key?: string } | undefined)?.key;
+    const avatarUrl = pictureKey
+      ? await this.storageService.getFileUrl(pictureKey).catch(() => null)
+      : null;
+
     return {
       user_id: user._id.toString(),
       name:
@@ -131,6 +142,7 @@ export class TransfersService {
       bank_name: account ? 'BridgePay' : null,
       bank_code: null,
       session_id: null,
+      avatar_url: avatarUrl,
     };
   }
 
