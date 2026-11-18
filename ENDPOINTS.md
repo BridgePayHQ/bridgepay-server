@@ -1669,6 +1669,18 @@ Confirmed with the donor's transaction PIN and subject to their KYC-tier single/
   ```
 - **Errors**: `401` wrong PIN · `400` insufficient balance / over tier limit · `502` bank transfer failed (hold released, balance unchanged) or no definite answer (held) · `503` SafeHaven balance unavailable · `404` organisation not approved or purpose not found.
 
+## 🧾 Bills (electricity, airtime, data, cable TV)
+
+Paid from the wallet through SafeHaven. `type` is `electricity`, `airtime`, `data` or `cable`. All routes need a JWT.
+
+- `GET /bills/categories?type=` lists providers.
+- `GET /bills/categories/:id/products?type=` lists data and cable TV plans.
+- `POST /bills/verify` with `{ type, category_id, customer_number }` checks a meter or smart card. Returns `customer_name`, `address`, `vend_type`, `min_amount_kobo`, `max_amount_kobo`.
+- `POST /bills/pay` with `{ type, category_id, customer_number, amount_kobo, bundle_code?, pin }` and an `X-Idempotency-Key` header. Returns `status` (`completed`, `processing` or `failed`) and `token` for prepaid electricity.
+- `GET /bills/payments/:reference` returns one of your payments.
+
+The amount is held first. It is released only if SafeHaven refuses the payment or shows the money is safe. A payment with no clear answer stays `processing`, is rechecked automatically, and goes to review after 24 hours.
+
 ## 🐷 Savings (goals)
 
 Savings goals ("Save"; each plan is a **Goal**, either **Flexible** or **Locked**) are ledger buckets inside the user's own SafeHaven sub-account; there's no second account. `wallet.balance` (and the dashboard's `naira_balance`) is the **available** balance; the dashboard's `lock_balance` is the total in goals. Moves between the wallet and a goal are ledger-only: instant, free, no SafeHaven call. Money leaving a goal only goes to the user's own wallet. Full design: `SAVINGS_IMPLEMENTATION_PLAN.md`.

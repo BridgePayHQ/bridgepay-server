@@ -27,6 +27,7 @@ import { PaymentRequestsModule } from './app/payment-requests/payment-requests.m
 import { AssistantsModule } from './app/assistants/assistants.module';
 import { MerchantsModule } from './app/merchants/merchants.module';
 import { GivingModule } from './app/giving/giving.module';
+import { BillsModule } from './app/bills/bills.module';
 import { SavingsLedgerModule } from './app/savings/savings-ledger.module';
 import { SavingsModule } from './app/savings/savings.module';
 import { WalletLedgerModule } from './app/wallets/wallet-ledger.module';
@@ -163,6 +164,7 @@ import { AppController } from './app.controller';
     AssistantsModule,
     MerchantsModule,
     GivingModule,
+    BillsModule,
     SavingsModule,
   ],
   controllers: [AppController],

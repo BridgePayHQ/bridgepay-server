@@ -11,6 +11,7 @@ import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { IdentityResource } from './resources/identity/identity.resource';
 import { AccountsResource } from './resources/accounts/accounts.resource';
 import { TransfersResource } from './resources/transfers/transfers.resource';
+import { VasResource } from './resources/vas/vas.resource';
 import { SafeHavenAuthService } from './safehaven-auth.service';
 
 /**
@@ -78,6 +79,11 @@ export class SafeHavenService {
     return new TransfersResource(this.client);
   }
 
+  /** Electricity, airtime, data and cable TV. */
+  vas(): VasResource {
+    return new VasResource(this.client);
+  }
+
   // ─── Interceptors ─────────────────────────────────────────────────────────
 
   private setupInterceptors(): void {
@@ -130,6 +136,10 @@ export class SafeHavenService {
           'identityNumber',
           'debitAccountNumber',
           'accountNumber',
+          'entityNumber',
+          'meterNumber',
+          'cardNumber',
+          'phoneNumber',
         ]);
         const body = config.data
           ? Object.fromEntries(
@@ -149,9 +159,9 @@ export class SafeHavenService {
 
     this.client.interceptors.response.use(
       (response) => {
-        // Name enquiries return a person's name and account number.
-        const loggedBody = response.config.url?.includes(
-          '/transfers/name-enquiry',
+        // Name enquiries and bill answers carry names, addresses and tokens.
+        const loggedBody = /\/transfers\/name-enquiry|\/vas\/(verify|pay|transaction)/.test(
+          response.config.url ?? '',
         )
           ? '[REDACTED]'
           : JSON.stringify(response.data);
@@ -230,7 +240,8 @@ export class SafeHavenService {
         // failed. The caller treats the timeout as an unknown outcome and
         // the status check settles it.
         const safeToRepeat =
-          method === 'GET' || /\/transfers\/(tqs|name-enquiry)\/?$/.test(url);
+          method === 'GET' ||
+          /\/(transfers\/(tqs|name-enquiry)|vas\/verify)\/?$/.test(url);
 
         if (
           isTransientError &&

@@ -1,0 +1,55 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
+import {
+  IsEnum,
+  IsInt,
+  IsMongoId,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+  Min,
+} from 'class-validator';
+import { BillType } from '../bills.util';
+
+const trimmed = ({ value }: { value: unknown }) =>
+  typeof value === 'string' ? value.trim() : value;
+
+export class BillTypeQueryDto {
+  @ApiProperty({ enum: BillType })
+  @IsEnum(BillType)
+  type: BillType;
+}
+
+export class VerifyBillDto {
+  @ApiProperty({ enum: BillType })
+  @IsEnum(BillType)
+  type: BillType;
+
+  @ApiProperty({ description: 'Provider id from GET /bills/categories' })
+  @IsMongoId()
+  category_id: string;
+
+  @ApiProperty({ description: 'Meter, smart card or phone number' })
+  @Transform(trimmed)
+  @IsString()
+  @MaxLength(20)
+  customer_number: string;
+}
+
+export class PayBillDto extends VerifyBillDto {
+  @ApiProperty({ description: 'Amount in kobo, in whole naira', example: 500000 })
+  @IsInt()
+  @Min(100)
+  amount_kobo: number;
+
+  @ApiPropertyOptional({ description: 'Required for data and cable TV' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  bundle_code?: string;
+
+  @ApiProperty({ description: 'Transaction PIN' })
+  @Matches(/^\d{4}$/, { message: 'PIN must be 4 digits' })
+  pin: string;
+}

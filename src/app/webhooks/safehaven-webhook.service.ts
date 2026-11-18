@@ -101,6 +101,9 @@ export class SafeHavenWebhookPayload {
 
 // ─── Service ──────────────────────────────────────────────────────────────────
 
+/** How long after a bill its SafeHaven debit webhook is expected. */
+const BILL_DEBIT_MATCH_MS = 30 * 60 * 1_000;
+
 @Injectable()
 export class SafeHavenWebhookService {
   private readonly logger = new Logger(SafeHavenWebhookService.name);
@@ -502,6 +505,11 @@ export class SafeHavenWebhookService {
       }
 
       if (existingTx) {
+        // A bill is settled from SafeHaven's bill status, not a debit webhook.
+        if ((existingTx.meta as Record<string, unknown> | undefined)?.bill) {
+          await this.syncUser(String(account.user_id), 'bill debit webhook');
+          return;
+        }
         // An in-app gift is settled by GivingService / GivingRecoveryService
         // (status query), which also books the organisation's side. Marking
         // it COMPLETED here would strand a Pending gift unbooked (P0.10, F1).
@@ -584,6 +592,22 @@ export class SafeHavenWebhookService {
     // The money has left the sub-account: master follows SafeHaven by a
     // sync (P0.8). The webhook's amount is used only for the history row.
     const amountInKobo = nairaToKobo(data.amount!);
+
+    // SafeHaven's debit for a bill may carry its own reference, not ours. The
+    // bill is already in the history, so don't list the same money twice.
+    const matchingBill = await this.transactionModel.findOne({
+      user_id: account.user_id,
+      type: TransactionType.BILL_PAYMENT,
+      mode: TransactionMode.DEBIT,
+      amount: amountInKobo,
+      status: { $in: [TransactionStatus.PROCESSING, TransactionStatus.COMPLETED] },
+      created_at: { $gte: new Date(Date.now() - BILL_DEBIT_MATCH_MS) },
+    });
+    if (matchingBill) {
+      await this.syncUser(String(account.user_id), 'bill debit webhook');
+      return;
+    }
+
     const txReference =
       data.paymentReference ?? data.sessionId ?? `SH-DR-${ulid()}`;
     const hashedIdempotencyKey = createHash('sha256')

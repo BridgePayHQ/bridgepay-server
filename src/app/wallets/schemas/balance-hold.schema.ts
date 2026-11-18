@@ -30,6 +30,7 @@ export enum HoldKind {
   TRANSFER = 'transfer',
   GIFT = 'gift',
   PAYMENT_REQUEST = 'payment_request',
+  BILL = 'bill',
   /** Created by the migration for money held under the old model. */
   LEGACY = 'legacy',
 }
