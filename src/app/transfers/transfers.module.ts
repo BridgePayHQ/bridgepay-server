@@ -3,6 +3,7 @@ import { MongooseModule } from '@nestjs/mongoose';
 import { TransfersController } from './controllers/transfers.controller';
 import { TransfersService } from './services/transfers.service';
 import { FeeService } from './services/fee.service';
+import { BankSuggestionsService } from './services/bank-suggestions.service';
 import { User, UserSchema } from '../users/schemas/user.schema';
 import { WalletsModule } from '../wallets/wallets.module';
 import { Account, AccountSchema } from '../auth/schemas/account.schema';
@@ -33,7 +34,12 @@ import { TransactionCleanupService } from './services/transaction-cleanup.servic
     KYCModule,
   ],
   controllers: [TransfersController],
-  providers: [TransfersService, FeeService, TransactionCleanupService],
+  providers: [
+    TransfersService,
+    FeeService,
+    TransactionCleanupService,
+    BankSuggestionsService,
+  ],
   exports: [TransfersService],
 })
 export class TransfersModule {

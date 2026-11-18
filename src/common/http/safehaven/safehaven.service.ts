@@ -129,6 +129,7 @@ export class SafeHavenService {
           'number',
           'identityNumber',
           'debitAccountNumber',
+          'accountNumber',
         ]);
         const body = config.data
           ? Object.fromEntries(
@@ -148,8 +149,14 @@ export class SafeHavenService {
 
     this.client.interceptors.response.use(
       (response) => {
+        // Name enquiries return a person's name and account number.
+        const loggedBody = response.config.url?.includes(
+          '/transfers/name-enquiry',
+        )
+          ? '[REDACTED]'
+          : JSON.stringify(response.data);
         this.logger.log(
-          `SafeHaven ← ${response.status} ${response.config.method?.toUpperCase()} ${response.config.url} — RAW: ${JSON.stringify(response.data)}`,
+          `SafeHaven ← ${response.status} ${response.config.method?.toUpperCase()} ${response.config.url} — RAW: ${loggedBody}`,
         );
 
         // SafeHaven occasionally returns HTTP 200/201 but with an internal error
@@ -165,9 +172,11 @@ export class SafeHavenService {
           body.statusCode &&
           !['200', '201', 200, 201].includes(body.statusCode)
         ) {
-          this.logger.warn(
-            `SafeHaven returned internal error [${body.statusCode}] on ${response.config.method?.toUpperCase()} ${response.config.url}: ${body.message || 'No message'}`,
-          );
+          if (!response.config['_probe']) {
+            this.logger.warn(
+              `SafeHaven returned internal error [${body.statusCode}] on ${response.config.method?.toUpperCase()} ${response.config.url}: ${body.message || 'No message'}`,
+            );
+          }
           throw new BadRequestException(
             body.message || 'SafeHaven rejected the request with an internal error',
           );
@@ -180,10 +189,13 @@ export class SafeHavenService {
         const data = error.response?.data;
         const url = error.config?.url ?? 'unknown';
         const method = error.config?.method?.toUpperCase() ?? 'UNKNOWN';
+        const isProbe = Boolean(error.config?.['_probe']);
 
-        this.logger.error(
-          `SafeHaven ← ${status} ${method} ${url} — RAW: ${JSON.stringify(data ?? error.message)}`,
-        );
+        if (!isProbe) {
+          this.logger.error(
+            `SafeHaven ← ${status} ${method} ${url} — RAW: ${JSON.stringify(data ?? error.message)}`,
+          );
+        }
 
         // SafeHaven returns 403 "Expired token" instead of 401 for expired tokens.
         // Force-refresh and retry the request exactly once.
@@ -212,7 +224,7 @@ export class SafeHavenService {
           status === HttpStatus.REQUEST_TIMEOUT ||
           isTimeout;
 
-        if (isTransientError && !error.config?.['_retryTransient']) {
+        if (isTransientError && !isProbe && !error.config?.['_retryTransient']) {
           this.logger.warn(
             `SafeHaven transient error [${status}/${error.code ?? 'TIMEOUT'}] on ${method} ${url} — retrying once...`,
           );
@@ -222,10 +234,12 @@ export class SafeHavenService {
           return this.client.request(error.config!);
         }
 
-        this.logger.error(
-          `SafeHaven error [${status}] on ${method} ${url}: ${error.message}`,
-          data ? JSON.stringify(data) : undefined,
-        );
+        if (!isProbe) {
+          this.logger.error(
+            `SafeHaven error [${status}] on ${method} ${url}: ${error.message}`,
+            data ? JSON.stringify(data) : undefined,
+          );
+        }
 
         if (status === HttpStatus.BAD_REQUEST) {
           throw new BadRequestException(

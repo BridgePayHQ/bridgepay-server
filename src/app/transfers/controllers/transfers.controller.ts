@@ -16,11 +16,14 @@ import {
   ApiBearerAuth,
   ApiHeader,
 } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { Request } from 'express';
 import { ResponseMessage, HateoasLinks, Idempotent } from '@common/decorators';
 import { IdempotencyInterceptor } from '@common/interceptors/idempotency.interceptor';
 import { TransfersService } from '../services/transfers.service';
+import { BankSuggestionsService } from '../services/bank-suggestions.service';
 import {
+  BankSuggestionsDto,
   ResolveRecipientDto,
   InitiateTransferDto,
   ConfirmTransferDto,
@@ -40,7 +43,10 @@ interface AuthenticatedRequest extends Request {
 @UseGuards(JwtAuthGuard)
 @Controller('transfers')
 export class TransfersController {
-  constructor(private readonly transfersService: TransfersService) {}
+  constructor(
+    private readonly transfersService: TransfersService,
+    private readonly bankSuggestionsService: BankSuggestionsService,
+  ) {}
 
   @Get('banks')
   @HttpCode(HttpStatus.OK)
@@ -48,6 +54,25 @@ export class TransfersController {
   @ResponseMessage('Banks retrieved successfully')
   async getBanks() {
     return this.transfersService.getBanks();
+  }
+
+  @Post('bank-suggestions')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ApiOperation({ summary: 'Find banks that hold an account number' })
+  @ResponseMessage('Bank suggestions retrieved successfully')
+  @HateoasLinks((_, req) => ({
+    resolve: {
+      href: `${req.protocol}://${req.get('host')}/api/v1/transfers/resolve`,
+      method: 'POST',
+      title: 'Confirm the account name at a bank',
+    },
+  }))
+  async getBankSuggestions(
+    @NestRequest() req: AuthenticatedRequest,
+    @Body() dto: BankSuggestionsDto,
+  ) {
+    return this.bankSuggestionsService.suggest(req.user.id, dto.account_number);
   }
 
   @Post('resolve')
