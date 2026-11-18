@@ -1,3 +1,4 @@
+import type { AxiosRequestConfig } from 'axios';
 import { SafeHavenResourceAbstract } from '../resource.abstract';
 
 export interface RawBank {
@@ -16,11 +17,18 @@ export type Bank = Omit<
   'alias' | 'routingKey' | 'logoImage' | 'categoryId' | 'nubanCode'
 > & {
   code: string;
+  nubanCode?: string | null;
 };
 
 export interface NameEnquiryRequest {
   bankCode: string;
   accountNumber: string;
+}
+
+export interface NameEnquiryOptions {
+  timeoutMs?: number;
+  /** A speculative check: failures are expected, so don't retry or alert. */
+  probe?: boolean;
 }
 
 export interface NameEnquiryResponse {
@@ -70,16 +78,25 @@ export class TransfersResource extends SafeHavenResourceAbstract {
       name: bank.name,
       bankCode: bank.bankCode, // Keeping both for compatibility if needed
       code: bank.bankCode,
+      nubanCode: bank.nubanCode,
     }));
   }
 
   /**
    * Perform name enquiry to resolve account details
    */
-  async nameEnquiry(payload: NameEnquiryRequest): Promise<NameEnquiryResponse> {
+  async nameEnquiry(
+    payload: NameEnquiryRequest,
+    options: NameEnquiryOptions = {},
+  ): Promise<NameEnquiryResponse> {
+    const config: AxiosRequestConfig & { _probe?: boolean } = {
+      ...(options.timeoutMs ? { timeout: options.timeoutMs } : {}),
+      ...(options.probe ? { _probe: true } : {}),
+    };
     const response = await this.client.post<NameEnquiryResponse>(
       '/transfers/name-enquiry',
       payload,
+      config,
     );
     return this.processResponse<NameEnquiryResponse>(response);
   }

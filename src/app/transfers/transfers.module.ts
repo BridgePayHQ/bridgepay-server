@@ -4,6 +4,7 @@ import { TransfersController } from './controllers/transfers.controller';
 import { AdminTransfersController } from './controllers/admin-transfers.controller';
 import { TransfersService } from './services/transfers.service';
 import { FeeService } from './services/fee.service';
+import { BankSuggestionsService } from './services/bank-suggestions.service';
 import { TransferSettlementService } from './services/transfer-settlement.service';
 import { ConsumerFeeSweepService } from './services/consumer-fee-sweep.service';
 import { User, UserSchema } from '../users/schemas/user.schema';
@@ -47,6 +48,7 @@ import { TransactionCleanupService } from './services/transaction-cleanup.servic
     TransfersService,
     FeeService,
     TransactionCleanupService,
+    BankSuggestionsService,
     TransferSettlementService,
     ConsumerFeeSweepService,
   ],

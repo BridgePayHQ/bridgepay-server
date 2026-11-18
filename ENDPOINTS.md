@@ -607,6 +607,32 @@ Lookup account details before transfer.
   ```
 - Without `bank_code` it's a BridgePay (book) transfer resolved by account number, username, email or phone: `user_id`, `username` (`@handle`) and `bank_name: "BridgePay"` are set, `session_id` is null, and `avatar_url` is a freshly signed link to the recipient's profile picture, or null when they have none (show the BridgePay logo then). Bank recipients always have `avatar_url: null`.
 
+### 2.22.1 Transfers: Bank Suggestions
+
+Find banks that hold a 10-digit account number. Checks at most 8 likely banks
+through name enquiry. Account names are not returned: call
+`/transfers/resolve` for the bank the user picks. `verified` is `false` when the
+check could not finish or the user's hourly limit (20 new numbers) was reached.
+
+- **URL**: `/transfers/bank-suggestions`
+- **Method**: `POST`
+- **Auth Required**: Yes (JWT)
+- **Rate Limit**: 10 requests per minute
+- **Request Body**:
+  ```json
+  { "account_number": "0123456789" }
+  ```
+- **Success Response**:
+  ```json
+  {
+    "status": "success",
+    "data": {
+      "banks": [{ "name": "GTBank", "bank_code": "000013" }],
+      "verified": true
+    }
+  }
+  ```
+
 ### 2.23 Transfers: Initiate
 
 Start an idempotent transfer.

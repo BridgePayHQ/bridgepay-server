@@ -5,8 +5,16 @@ import {
   IsOptional,
   Min,
   Length,
+  Matches,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+
+export class BankSuggestionsDto {
+  @ApiProperty({ example: '0123456789', description: '10-digit account number' })
+  @IsString()
+  @Matches(/^\d{10}$/, { message: 'account_number must be 10 digits' })
+  account_number: string;
+}
 
 export class ResolveRecipientDto {
   @ApiProperty({
