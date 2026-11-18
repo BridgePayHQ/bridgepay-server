@@ -183,6 +183,15 @@ export class Assistant {
   @Prop({ required: false, nullable: true, default: null, select: false })
   transaction_pin?: string;
 
+  @Prop({ select: false, default: 0 })
+  transaction_pin_attempts?: number;
+
+  @Prop({ select: false })
+  transaction_pin_locked_until?: Date;
+
+  @Prop({ select: false, default: 0 })
+  transaction_pin_lock_count?: number;
+
   @Prop({ select: false })
   totp_secret?: string;
 

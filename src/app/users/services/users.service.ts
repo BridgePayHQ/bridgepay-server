@@ -10,7 +10,6 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
-import { AuthException } from '@common/exceptions/auth.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { UserStatus } from '@common/enums/status.enum';
 import { OtpService } from '../../auth/services/otp.service';
@@ -47,6 +46,13 @@ import {
   WalletLedgerService,
 } from '../../wallets/services/wallet-ledger.service';
 import { CustomException } from '@common/exceptions/custom.exception';
+import {
+  CLEAR_PIN_ATTEMPTS,
+  verifyTransactionPin,
+} from '@common/utils/transaction-pin-attempts';
+
+/** Wrong codes allowed before an emailed PIN reset code is cancelled. */
+const PIN_RESET_OTP_MAX_ATTEMPTS = 5;
 
 /**
  * The dashboard reads SafeHaven at most this often per user (each load in
@@ -461,12 +467,7 @@ export class UsersService {
       );
     }
 
-    if (!(await bcrypt.compare(pin, user.transaction_pin))) {
-      throw new AuthException(
-        'Incorrect transaction PIN',
-        ErrorCodes.INVALID_CREDENTIALS,
-      );
-    }
+    await verifyTransactionPin(this.userModel, userId, user.transaction_pin, pin);
   }
 
   /**
@@ -489,13 +490,7 @@ export class UsersService {
       throw new ConflictException('Transaction PIN is not set');
     }
 
-    const isMatch = await bcrypt.compare(oldPin, user.transaction_pin);
-    if (!isMatch) {
-      throw new AuthException(
-        'Incorrect old PIN.',
-        ErrorCodes.INVALID_CREDENTIALS,
-      );
-    }
+    await verifyTransactionPin(this.userModel, userId, user.transaction_pin, oldPin);
 
     const hashedPin = await bcrypt.hash(newPin, 10);
     await this.userModel.updateOne(
@@ -530,6 +525,7 @@ export class UsersService {
       {
         security_otp: otp,
         security_otp_expires_at: expiresAt,
+        security_otp_attempts: 0,
       },
     );
 
@@ -538,31 +534,68 @@ export class UsersService {
   }
 
   /**
-   * Resets transaction PIN using OTP.
+   * Resets transaction PIN using OTP, which also lifts any PIN lock. Errors are
+   * not 401s: the apps would refresh the session and resend the same code.
    */
   async resetPin(userId: string, otp: string, newPin: string): Promise<void> {
+    // Counted before checking, so parallel requests cannot get extra guesses.
     const user = await this.userModel
-      .findById(userId)
-      .select('+security_otp +security_otp_expires_at');
+      .findByIdAndUpdate(userId, { $inc: { security_otp_attempts: 1 } }, { new: true })
+      .select('+security_otp +security_otp_expires_at +security_otp_attempts');
 
     if (!user) {
       throw new NotFoundException('User not found');
     }
 
-    if (!user.security_otp || user.security_otp !== otp) {
-      throw new AuthException('Incorrect OTP.', ErrorCodes.INVALID_CREDENTIALS);
+    const attempts = user.security_otp_attempts ?? 0;
+    if (
+      !user.security_otp ||
+      user.security_otp !== otp ||
+      attempts > PIN_RESET_OTP_MAX_ATTEMPTS
+    ) {
+      if (attempts >= PIN_RESET_OTP_MAX_ATTEMPTS) {
+        await this.userModel.updateOne(
+          { _id: userId },
+          {
+            $unset: { security_otp: 1, security_otp_expires_at: 1 },
+            $set: { security_otp_attempts: 0 },
+          },
+        );
+        throw new CustomException(
+          'Too many wrong codes. Please request a new one.',
+          HttpStatus.TOO_MANY_REQUESTS,
+          ErrorCodes.OTP_ATTEMPTS_EXCEEDED,
+        );
+      }
+      throw new CustomException(
+        'Incorrect OTP.',
+        HttpStatus.FORBIDDEN,
+        ErrorCodes.INVALID_CREDENTIALS,
+      );
     }
 
     if (this.otpService.isExpired(user.security_otp_expires_at!)) {
-      throw new AuthException('OTP has expired.', ErrorCodes.TOKEN_EXPIRED);
+      throw new CustomException(
+        'OTP has expired.',
+        HttpStatus.BAD_REQUEST,
+        ErrorCodes.TOKEN_EXPIRED,
+      );
     }
 
     const hashedPin = await bcrypt.hash(newPin, 10);
-    await (this.userModel).updateOne(
+    await this.userModel.updateOne(
       { _id: userId },
       {
-        transaction_pin: hashedPin,
-        $unset: { security_otp: 1, security_otp_expires_at: 1 },
+        $set: {
+          ...CLEAR_PIN_ATTEMPTS.$set,
+          transaction_pin: hashedPin,
+          security_otp_attempts: 0,
+        },
+        $unset: {
+          ...CLEAR_PIN_ATTEMPTS.$unset,
+          security_otp: 1,
+          security_otp_expires_at: 1,
+        },
       },
     );
 

@@ -1,6 +1,6 @@
 import { createHash } from 'crypto';
 import { koboToNaira, nairaToKobo } from '@common/utils/money.util';
-import * as bcrypt from 'bcrypt';
+import { verifyTransactionPin } from '@common/utils/transaction-pin-attempts';
 import {
   Injectable,
   Logger,
@@ -25,7 +25,6 @@ import {
 } from '../../audit/safehaven-audit-log.service';
 import { SettingsService } from '../../master/settings/services/settings.service';
 import { NotificationService } from '../../notifications/notification.service';
-import { AuthException } from '@common/exceptions/auth.exception';
 import { CustomException } from '@common/exceptions/custom.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import {
@@ -409,10 +408,12 @@ export class AssistantService {
         );
       }
 
-      const pinMatch = await bcrypt.compare(dto.pin, assistant.transaction_pin);
-      if (!pinMatch) {
-        throw new AuthException('Incorrect transaction PIN', ErrorCodes.INVALID_CREDENTIALS);
-      }
+      await verifyTransactionPin(
+        this.assistantModel,
+        assistantId,
+        assistant.transaction_pin,
+        dto.pin,
+      );
     } catch (err) {
       await this.transactionModel.findByIdAndUpdate(pendingTx._id, {
         $set: { status: TransactionStatus.PENDING },
@@ -818,10 +819,12 @@ export class AssistantService {
         );
       }
 
-      const pinMatch = await bcrypt.compare(dto.pin, assistant.transaction_pin);
-      if (!pinMatch) {
-        throw new AuthException('Incorrect transaction PIN', ErrorCodes.INVALID_CREDENTIALS);
-      }
+      await verifyTransactionPin(
+        this.assistantModel,
+        assistantId,
+        assistant.transaction_pin,
+        dto.pin,
+      );
     } catch (err) {
       await this.transactionModel.findByIdAndUpdate(pendingTx._id, {
         $set: { status: TransactionStatus.PENDING },

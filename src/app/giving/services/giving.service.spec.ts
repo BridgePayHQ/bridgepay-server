@@ -48,7 +48,14 @@ describe('GivingService: who donors can find and give to', () => {
     create: jest.fn(),
     updateOne: jest.fn(),
   };
-  const userModel = { findById: jest.fn() };
+  const userModel = {
+    findById: jest.fn(),
+    // The PIN attempt counter.
+    findOneAndUpdate: jest.fn(() => ({
+      lean: jest.fn().mockResolvedValue({ transaction_pin_attempts: 1 }),
+    })),
+    updateOne: jest.fn(),
+  };
   /** The wallet ledger: live sync + guarded hold, then capture or release. */
   const ledger = { reserve: jest.fn(), release: jest.fn(), capture: jest.fn() };
   const accountModel = { findOne: jest.fn() };
