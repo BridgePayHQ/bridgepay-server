@@ -402,19 +402,33 @@ export class UsersService {
   }
 
   /**
-   * Sets the user's transaction PIN.
+   * Sets the user's first transaction PIN. An existing PIN can only be replaced
+   * through change PIN (old PIN) or reset PIN (email OTP).
    */
   async createPin(userId: string, pin: string): Promise<void> {
-    const user = await this.userModel.findById(userId);
+    const user = await this.userModel
+      .findById(userId)
+      .select('+transaction_pin');
     if (!user) {
       throw new NotFoundException('User not found');
     }
 
+    const pinAlreadySet = new ConflictException(
+      'A transaction PIN is already set. Use change PIN to update it.',
+    );
+    if (user.transaction_pin) {
+      throw pinAlreadySet;
+    }
+
     const hashedPin = await bcrypt.hash(pin, 10);
-    await this.userModel.updateOne(
-      { _id: userId },
+    // The filter stops two simultaneous requests from both setting a PIN.
+    const { matchedCount } = await this.userModel.updateOne(
+      { _id: userId, transaction_pin: null },
       { transaction_pin: hashedPin },
     );
+    if (matchedCount === 0) {
+      throw pinAlreadySet;
+    }
 
     this.logger.log(`Transaction PIN created for user ${userId}`);
 

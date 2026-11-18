@@ -869,7 +869,7 @@ Two phases:
 
 ### 2.33 PIN: Create
 
-Set transaction PIN.
+Set the first transaction PIN. If a PIN already exists this returns `409 Conflict`; use change PIN or reset PIN to replace it.
 
 - **URL**: `/users/pin`
 - **Method**: `POST`
