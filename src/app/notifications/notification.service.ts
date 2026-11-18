@@ -46,6 +46,17 @@ export class NotificationService {
   }
 
   /**
+   * Sends a socket event to everyone in a room (e.g. all payment assistants).
+   */
+  emitToRoom(room: string, event: string, payload: any) {
+    try {
+      this.notificationGateway.sendToRoom(room, event, payload);
+    } catch (error: unknown) {
+      this.logger.warn(`Failed to emit socket event ${event} to ${room}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /**
    * Sends a socket event directly to a user.
    */
   emitSocketEvent(userId: string, event: string, payload: any) {
@@ -60,10 +71,29 @@ export class NotificationService {
    * Saves a notification to the database synchronously, then enqueues it for delivery
    */
   async enqueueNotification(payload: NotificationPayload) {
+    // reference_id is stored as an ObjectId. A non-ObjectId (e.g. a transfer
+    // reference string) used to throw and drop the whole notification; keep
+    // it in metadata instead and still deliver.
+    if (payload.reference_id && !Types.ObjectId.isValid(payload.reference_id)) {
+      this.logger.warn(
+        `Notification "${payload.title}" has a non-ObjectId reference_id (${payload.reference_id}); keeping it in metadata.reference.`,
+      );
+      payload = {
+        ...payload,
+        reference_id: undefined,
+        metadata: { ...(payload.metadata ?? {}), reference: payload.reference_id },
+      };
+    }
     try {
       this.logger.debug(`Synchronously saving notification for user: ${payload.receiver_id}`);
 
-      // 1. Deduplicate
+      // 1. Deduplicate the same event, not every event about the same thing.
+      // A transfer can be reported twice (the API response and the webhook)
+      // with the same title, so that collapses to one. But one payment
+      // request goes through several steps under the same reference_id
+      // ("Request Processing", then "Action Required: Confirm Your Payment",
+      // ...): matching on the reference alone dropped every step after the
+      // first, so the title is part of the key.
       if (
         payload.reference_id &&
         (payload.activity_type === NotificationActivityType.TRANSFER ||
@@ -73,11 +103,12 @@ export class NotificationService {
           receiver_id: payload.receiver_id,
           activity_type: payload.activity_type,
           reference_id: new Types.ObjectId(payload.reference_id),
+          title: payload.title,
         });
 
         if (existingNotification) {
           this.logger.log(
-            `Deduplication: Notification already exists for user ${payload.receiver_id}, activity ${payload.activity_type}, ref ${payload.reference_id} — skipping.`
+            `Deduplication: "${payload.title}" already sent to user ${payload.receiver_id} for ref ${payload.reference_id} — skipping.`
           );
           return;
         }

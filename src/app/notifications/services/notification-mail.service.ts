@@ -1,4 +1,5 @@
 import * as moment from 'moment';
+import { formatKobo } from '@common/utils/money.util';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
@@ -189,7 +190,7 @@ export class NotificationMailService {
     await this.mailService.sendMail({
       from: this.fromAddress,
       to: user.email,
-      subject: `BridgePay Credit Alert: ₦${tx ? (tx.amount / 100).toLocaleString('en-NG', { minimumFractionDigits: 2 }) : ''} Received`,
+      subject: `BridgePay Credit Alert: ₦${tx ? formatKobo(tx.amount) : ''} Received`,
       html,
       text: `${notification.title}\n\n${notification.message}`,
     });
@@ -219,7 +220,7 @@ export class NotificationMailService {
     await this.mailService.sendMail({
       from: this.fromAddress,
       to: user.email,
-      subject: `BridgePay Debit Alert: ₦${(tx.amount / 100).toLocaleString('en-NG', { minimumFractionDigits: 2 })} Transferred`,
+      subject: `BridgePay Debit Alert: ₦${formatKobo(tx.amount)} Transferred`,
       html,
       text: `${notification.title}\n\n${notification.message}`,
     });
@@ -1325,7 +1326,7 @@ export class NotificationMailService {
     // Parse amount from Transaction (kobo to Naira) or fallback to Notification title/message
     let displayAmount = 'N/A';
     if (tx) {
-      displayAmount = `NGN ${(tx.amount / 100).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      displayAmount = `NGN ${formatKobo(tx.amount)}`;
     } else {
       // Fallback: extract from title or message using regex
       const match = notification.message.match(/₦([0-9,.]+)/) || notification.message.match(/NGN\s*([0-9,.]+)/i);
@@ -1341,7 +1342,7 @@ export class NotificationMailService {
     if (rawBalance !== null && rawBalance !== undefined && rawBalance !== 'N/A') {
       const balanceNum = Number(rawBalance);
       if (!isNaN(balanceNum)) {
-        displayBalance = `NGN ${(balanceNum / 100).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        displayBalance = `NGN ${formatKobo(balanceNum)}`;
       }
     }
 

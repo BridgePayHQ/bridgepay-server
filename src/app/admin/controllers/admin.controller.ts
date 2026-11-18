@@ -35,11 +35,24 @@ import { JwtAuthGuard } from '@app/auth/guards/jwt-auth.guard';
 import { RolesGuard } from '@app/auth/guards/roles.guard';
 import { Roles, ResponseMessage, CurrentUser } from '@common/decorators';
 import { UserRole } from '@common/enums/roles.enum';
+import { bankLogoDirectory } from '@app/merchants/bank-logos';
 
 @ApiTags('Admin')
 @Controller('admin')
 export class AdminController {
   constructor(private readonly adminService: AdminService) {}
+
+  // ─── Bank logos ───────────────────────────────────────────────────────────
+
+  @Get('banks/logos')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Bank logo index (code and normalised name → logo path)' })
+  @ResponseMessage('Bank logos retrieved')
+  getBankLogos() {
+    return bankLogoDirectory();
+  }
 
   // ─── Dashboard ────────────────────────────────────────────────────────────
 

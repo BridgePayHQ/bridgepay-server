@@ -8,7 +8,10 @@ import { ResponseMessage } from '@common/interceptors/response.interceptor';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { NotificationService } from '../notification.service';
-import { Patch, Param } from '@nestjs/common';
+import { Patch, Param, Post, Body, HttpCode, HttpStatus, Headers } from '@nestjs/common';
+import { UserRole } from '@common/enums/roles.enum';
+import { WebPushService } from '../services/web-push.service';
+import { WebPushSubscribeDto, WebPushUnsubscribeDto } from '../dtos/web-push.dto';
 
 @ApiTags('Notifications')
 @ApiBearerAuth()
@@ -19,7 +22,46 @@ export class NotificationsController {
     @InjectModel(Notification.name)
     private readonly notificationModel: PaginateModel<NotificationDocument>,
     private readonly notificationService: NotificationService,
+    private readonly webPushService: WebPushService,
   ) {}
+
+  // ── Web Push (VAPID) ───────────────────────────────────────────────────────
+  // Declared before ':id' so 'web-push' is never read as a notification id.
+
+  @Get('web-push/public-key')
+  @ApiOperation({ summary: 'VAPID public key for browser push subscriptions' })
+  @ResponseMessage('Web push key retrieved')
+  getWebPushPublicKey() {
+    const publicKey = this.webPushService.getPublicKey();
+    return { enabled: publicKey !== null, public_key: publicKey };
+  }
+
+  @Post('web-push/subscribe')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Save this browser's push subscription" })
+  @ResponseMessage('Web push subscription saved')
+  async subscribeWebPush(
+    @CurrentUser('id') ownerId: string,
+    @CurrentUser('roles') roles: string[] | undefined,
+    @Body() dto: WebPushSubscribeDto,
+    @Headers('user-agent') userAgent?: string,
+  ) {
+    const ownerType = roles?.includes(UserRole.PAYMENT_ASSISTANT) ? 'assistant' : 'user';
+    await this.webPushService.subscribe(ownerId, ownerType, dto, userAgent);
+    return { subscribed: true };
+  }
+
+  @Post('web-push/unsubscribe')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Remove this browser's push subscription" })
+  @ResponseMessage('Web push subscription removed')
+  async unsubscribeWebPush(
+    @CurrentUser('id') ownerId: string,
+    @Body() dto: WebPushUnsubscribeDto,
+  ) {
+    await this.webPushService.unsubscribe(ownerId, dto.endpoint);
+    return { subscribed: false };
+  }
 
   @Get()
   @ResponseMessage('Notifications retrieved successfully')

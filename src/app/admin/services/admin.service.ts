@@ -1,4 +1,5 @@
 import { timingSafeEqual, randomBytes, createHash } from 'crypto';
+import { feeKoboExpr, koboToNaira } from '@common/utils/money.util';
 import { BadRequestException, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { Parser } from 'json2csv';
 import moment from 'moment';
@@ -16,7 +17,11 @@ import { ColdInviteAdminDto, InviteAdminDto, UpdateAdminProfileDto } from '../dt
 import { GetUsersDto, GetUserByIdQueryDto, UserDetailsSection } from '../dtos/get-users.dto';
 import { GetAdminsDto } from '../dtos/get-admins.dto';
 import { PlatformTransactionFiltersDto, PlatformTransactionSection, TransferTypeFilter } from '../dtos/platform-transactions.dto';
-import { TransactionType } from '../../transactions/schemas/transaction.schema';
+import {
+  TransactionType,
+  SAVINGS_TRANSACTION_TYPES,
+} from '../../transactions/schemas/transaction.schema';
+import { SavingsLedgerService } from '../../savings/services/savings-ledger.service';
 import { Wallet, WalletDocument } from '../../wallets/schemas/wallet.schema';
 import { Account, AccountDocument } from '../../auth/schemas/account.schema';
 import { Address, AddressDocument } from '@common/schemas/address.schema';
@@ -29,6 +34,26 @@ import { AuthException } from '@common/exceptions/auth.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { SessionService } from '../../security/services/session.service';
 import { RefreshTokenService } from '../../auth/services/refresh-token.service';
+
+/**
+ * A book transfer is recorded twice: the sender's DEBIT and the recipient's
+ * CREDIT mirror (transfers.service confirmBookTransfer). Volume metrics count
+ * only the DEBIT leg.
+ */
+const COMMISSION_PAYOUT_TYPES = [
+  TransactionType.PAYMENT_REQUEST_COMMISSION,
+  TransactionType.REFERRAL_COMMISSION,
+];
+
+/**
+ * Savings moves are between a user's own wallet and their goals: not
+ * customer volume, not transactions to count (plan §4.6).
+ */
+const NOT_SAVINGS = { type: { $nin: SAVINGS_TRANSACTION_TYPES } };
+
+const EXCLUDE_BOOK_CREDIT_MIRROR = {
+  $nor: [{ type: TransactionType.BOOK_TRANSFER, mode: 'CREDIT' }],
+};
 
 @Injectable()
 export class AdminService {
@@ -49,27 +74,54 @@ export class AdminService {
     private readonly jwtService: JwtService,
     private readonly sessionService: SessionService,
     private readonly refreshTokenService: RefreshTokenService,
+    private readonly savingsLedger: SavingsLedgerService,
   ) {}
 
   async getDashboardSummary() {
-    const [usersCount, txCount, volumeResult, revenueResult] = await Promise.all([
+    const completed = { status: TransactionStatus.COMPLETED };
+    const [usersCount, txCount, volumeResult, revenueResult, commissionResult, penaltiesKobo] = await Promise.all([
       this.userModel.countDocuments(),
-      this.transactionModel.countDocuments(),
+      this.transactionModel.countDocuments(NOT_SAVINGS),
       this.transactionModel.aggregate([
-        { $match: { status: TransactionStatus.COMPLETED } },
+        {
+          $match: {
+            ...completed,
+            ...EXCLUDE_BOOK_CREDIT_MIRROR,
+            // Commission payouts and savings moves are internal money
+            // movements, not customer volume.
+            type: { $nin: [...COMMISSION_PAYOUT_TYPES, ...SAVINGS_TRANSACTION_TYPES] },
+          },
+        },
         { $group: { _id: null, total: { $sum: '$amount' } } }
       ]) as Promise<Array<{ total: number }>>,
+      // Gross revenue: BridgePay's own fees. VAT is excluded — it's collected
+      // on behalf of government, not earned.
       this.transactionModel.aggregate([
-        { $match: { status: TransactionStatus.COMPLETED } },
-        { $group: { _id: null, total: { $sum: '$fee.bridgepay_fee' } } }
-      ]) as Promise<Array<{ total: number }>>
+        { $match: { ...completed, ...NOT_SAVINGS } },
+        { $group: { _id: null, total: { $sum: feeKoboExpr('bridgepay_fee') } } }
+      ]) as Promise<Array<{ total: number }>>,
+      // Commissions BridgePay pays out of those fees (payment assistants and referrers).
+      this.transactionModel.aggregate([
+        { $match: { ...completed, type: { $in: COMMISSION_PAYOUT_TYPES } } },
+        { $group: { _id: null, total: { $sum: '$amount' } } }
+      ]) as Promise<Array<{ total: number }>>,
+      // Savings early-break penalties count once BridgePay has received
+      // them (completed sweeps), not when charged.
+      this.savingsLedger.collectedPenaltiesKobo(),
     ]);
 
+    const grossRevenueKobo = (revenueResult[0]?.total || 0) + penaltiesKobo;
+    const commissionsKobo = commissionResult[0]?.total || 0;
+
+    // All sums are in kobo; every value is returned in naira.
     return {
       all_users: usersCount,
       total_transactions: txCount,
-      total_transactions_volume: volumeResult[0]?.total || 0,
-      total_revenue: revenueResult[0]?.total || 0,
+      total_transactions_volume: koboToNaira(volumeResult[0]?.total || 0),
+      /** Net revenue: BridgePay fees (ex-VAT) minus commissions paid out. */
+      total_revenue: koboToNaira(grossRevenueKobo - commissionsKobo),
+      gross_revenue: koboToNaira(grossRevenueKobo),
+      commissions_paid: koboToNaira(commissionsKobo),
     };
   }
 
@@ -81,7 +133,8 @@ export class AdminService {
     const monthlyStats: Array<{ _id: { month: number }, total: number, success: number }> = await this.transactionModel.aggregate([
       {
         $match: {
-          created_at: { $gte: startDate, $lte: endDate }
+          created_at: { $gte: startDate, $lte: endDate },
+          ...NOT_SAVINGS,
         }
       },
       {
@@ -333,7 +386,8 @@ export class AdminService {
 
     const [aggregation, result] = await Promise.all([
       this.transactionModel.aggregate<{ _id: string | null; totalCount: number; successfulCount: number; totalVolume: number; totalRevenue: number }>([
-        { $match: filterQuery },
+        // Savings rows stay in the list but out of the counts and volume.
+        { $match: filterQuery.type ? filterQuery : { ...filterQuery, ...NOT_SAVINGS } },
         {
           $group: {
             _id: null,
@@ -345,7 +399,13 @@ export class AdminService {
               $sum: {
                 $cond: [
                   { $in: ['$status', [TransactionStatus.COMPLETED, 'successful', 'success']] },
-                  { $add: [{ $divide: ['$amount', 100] }, { $ifNull: ['$fee.total_bridgepay', 0] }] },
+                  {
+                    $cond: [
+                      { $and: [{ $eq: ['$type', TransactionType.BOOK_TRANSFER] }, { $eq: ['$mode', 'CREDIT'] }] },
+                      0, // mirror leg of a book transfer — already counted on the DEBIT side
+                      { $add: ['$amount', feeKoboExpr('total_bridgepay')] },
+                    ],
+                  },
                   0
                 ]
               }
@@ -354,7 +414,7 @@ export class AdminService {
               $sum: {
                 $cond: [
                   { $in: ['$status', [TransactionStatus.COMPLETED, 'successful', 'success']] },
-                  { $ifNull: ['$fee.bridgepay_fee', 0] },
+                  feeKoboExpr('bridgepay_fee'),
                   0
                 ]
               }
@@ -387,11 +447,11 @@ export class AdminService {
     return {
       transactions: mappedDocs,
       metrics: {
-        totalVolumeProcessed: metrics.totalVolume,
+        totalVolumeProcessed: koboToNaira(metrics.totalVolume),
         totalTransactions: metrics.totalCount,
         successfulTransactions: metrics.successfulCount,
         balance: 0, // Mocked as 0 for now
-        revenueGenerated: metrics.totalRevenue,
+        revenueGenerated: koboToNaira(metrics.totalRevenue),
       },
       meta: {
         totalDocs: result.totalDocs,
@@ -454,7 +514,7 @@ export class AdminService {
     }
 
     const aggregation = await this.transactionModel.aggregate<{ _id: string; totalCount: number; totalVolume: number }>([
-      { $match: query },
+      { $match: query.type ? query : { ...query, ...NOT_SAVINGS } },
       {
         $group: {
           _id: '$status',
@@ -463,7 +523,9 @@ export class AdminService {
             $sum: {
               $cond: [
                 { $in: ['$status', [TransactionStatus.COMPLETED, 'successful', 'success']] },
-                { $add: ['$amount', { $ifNull: ['$fee.total_bridgepay', 0] }] },
+                // Both operands in kobo (fee was previously added in naira,
+                // undercounting fees 100x after the / 100 below).
+                { $add: ['$amount', feeKoboExpr('total_bridgepay')] },
                 0
               ]
             }
@@ -487,7 +549,7 @@ export class AdminService {
 
     return {
       totalTransactions,
-      totalVolume: totalVolume / 100,
+      totalVolume: koboToNaira(totalVolume),
       pendingTransactions,
       totalPaymentRequests,
     };
@@ -550,9 +612,10 @@ export class AdminService {
     }
 
     if (section === UserDetailsSection.BANK_INFO) {
-      const [wallet, account] = await Promise.all([
+      const [wallet, account, saved] = await Promise.all([
         this.walletModel.findOne({ user_id: userId }),
         this.accountModel.findOne({ user_id: userId }),
+        this.savingsLedger.savedBreakdown(userId),
       ]);
 
       return {
@@ -560,7 +623,31 @@ export class AdminService {
         account_no: account?.account_number || 'N/A',
         bank_name: account?.bank || 'N/A',
         currency: wallet?.currency_code || 'NGN',
-        balance: wallet ? wallet.balance / 100 : 0,
+        /**
+         * Available (spendable) = master − saved − held − owed. May be
+         * negative: SafeHaven holds less than savings + holds + owed.
+         */
+        balance: wallet ? koboToNaira(wallet.balance) : 0,
+        /** SafeHaven's balance for the sub-account (copied by the last sync). */
+        master_balance: koboToNaira(wallet?.master_balance ?? 0),
+        master_synced_at: wallet?.master_synced_at ?? null,
+        /** In savings goals; part of the same SafeHaven account, not spendable. */
+        saved_balance: koboToNaira(
+          wallet?.ledger_initialised_at ? (wallet.saved_kobo ?? 0) : saved.total_saved_kobo,
+        ),
+        saved_flexible: koboToNaira(saved.flexible_kobo),
+        saved_locked: koboToNaira(saved.fixed_kobo),
+        /** Outgoing payments SafeHaven hasn't confirmed yet. */
+        held_balance: koboToNaira(wallet?.held_kobo ?? 0),
+        /** BridgePay fees and penalties in the sub-account, not yet swept. */
+        owed_balance: koboToNaira(wallet?.owed_kobo ?? 0),
+        /** = master (everything in the SafeHaven sub-account). */
+        total_balance: koboToNaira(
+          wallet?.ledger_initialised_at
+            ? (wallet.master_balance ?? 0)
+            : (wallet?.balance ?? 0) + saved.total_saved_kobo,
+        ),
+        ledger_initialised: Boolean(wallet?.ledger_initialised_at),
         date_opening: String(account?.get('createdAt') || account?.get('created_at') || 'N/A'),
       };
     }

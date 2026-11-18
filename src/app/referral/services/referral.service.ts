@@ -1,4 +1,5 @@
 import { randomBytes } from 'crypto';
+import { koboToNaira } from '@common/utils/money.util';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
@@ -110,7 +111,7 @@ export class ReferralService {
       referral_code: await this.getUserReferralCode(userId),
       total_referrals: totalReferrals,
       active_transactors: activeTransactors,
-      total_commissions_earned_naira: totalEarningsKobo / 100,
+      total_commissions_earned_naira: koboToNaira(totalEarningsKobo),
     };
   }
 
@@ -135,8 +136,8 @@ export class ReferralService {
         const { transaction_amount_kobo, ...rest } = e;
         return {
           ...rest,
-          commission_naira: e.commission_kobo / 100,
-          bridgepay_fee_naira: e.bridgepay_fee_kobo / 100,
+          commission_naira: koboToNaira(e.commission_kobo),
+          bridgepay_fee_naira: koboToNaira(e.bridgepay_fee_kobo),
         };
       }),
       meta: {

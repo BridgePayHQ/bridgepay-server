@@ -88,6 +88,12 @@ Receiver for SafeHaven event notifications.
 - **Auth Required**: Shared Secret (`x-ibs-signature` header)
 - **Success Response**:
   - **Code**: 200 OK
+- **The balance never comes from a webhook's amount** (`WALLET_BALANCE_MODEL.md`). Every webhook that names a user's sub-account (credit or debit, including internal transfers such as fee sweeps `BPT-SWP-`, penalty sweeps `BPT-SVP-`, commissions `BPT-COM-`, payment requests `BPT-PR-`, refunds `BPT-REF-`) makes the server read that sub-account's balance from SafeHaven (`getAccount`) and copy it into `wallet.master_balance`; the available balance is recomputed from it. A forged webhook therefore changes nothing. With `SAFEHAVEN_MOCK_ENABLED` (never in production) there is no SafeHaven balance, so a credit webhook adds its amount to master (once per reference).
+- **Credits: the history row and notification** ("Wallet Credited", `wallet.credited`) wait for SafeHaven's statement. The claim is held (`consumer_pending_credits`) and the `CREDIT` row is written only once the statement shows it, for the statement's amount less SafeHaven's fee. Usually immediate; otherwise checked again after 1, 2, 5, 10, 15, 30 minutes and then hourly for 24 hours, then left `unconfirmed` (no row) for operations. A forged credit gets no row. Skipped only when SafeHaven is mocked.
+- **Outside debits** (SafeHaven's own charges, no matching BridgePay transaction): master is synced from SafeHaven and a COMPLETED `DEBIT` row recorded. If that leaves the available balance below zero (SafeHaven now holds less than the user's savings + holds + fees owed) the row gets `meta.overdrawn: true` and `meta.shortfall_kobo`, and operations are alerted; the apps show 0.
+- **In-app gifts** (`BPD-`) are settled by giving recovery (status query), not by the debit webhook.
+- **Consumer transfers** (`BPT-DR-`): a debit webhook saying `Completed` or `Failed`/`Reversed`/`Cancelled` is checked with SafeHaven's status query before the held transfer is captured or released; the webhook alone never settles it. Other statuses (`Created`, `Processing`) change nothing but the sync.
+- **Money back from the user's own transfer** (a credit to the sender carrying the transfer's reference, `reversalReference` or session id) reaches the balance only through the sync. While the transfer is held, the transfer is checked with SafeHaven and, if it failed, released once; that credit then gets no history row (`duplicate`: the user was already told the money is available again). Money back from a transfer already `completed` gets its row after the statement check.
 
 ---
 
@@ -185,6 +191,14 @@ Finalize login and receive JWT by verifying the password alongside either the Tr
     }
   }
   ```
+
+### 2.3a Auth: Fingerprint / Face ID Sign-in (mobile)
+
+The phone keeps a server-issued secret in its keychain, readable only after the OS biometric check. The server stores only its SHA-256. Each sign-in replaces the secret, so a copied one works once. A wrong secret switches the credential off. A password reset or change switches off every phone's credential. At most 3 phones per person; enabling a 4th switches off the oldest.
+
+- **Enable**: `POST /auth/biometric/enable` (JWT), body `{ "device_name"?: "iPhone 15" }` (≤80) → `{ "credential_id", "secret" }`. Call right after a sign-in; the secret is shown once. Sends a security notification. 5 a minute.
+- **Sign in**: `POST /auth/biometric/login` (public), body `{ "credential_id", "secret" }` (`secret` is 64 hex characters) → same as Verify Login (`accessToken`, `user`, refresh-token cookie) plus `"biometric": { "credential_id", "secret" }`; store the new secret. Replaces password + PIN/OTP. `401 INVALID_CREDENTIALS` when the credential is unknown, switched off or the secret is wrong; `ACCOUNT_DISABLED` for a deactivated, suspended or inactive account. 10 a minute.
+- **Disable**: `POST /auth/biometric/disable` (public), body `{ "credential_id" }` → `null`. Used by "Not you? Switch account" and the settings toggle. 10 a minute.
 
 ### 2.4 Auth: Refresh Token
 
@@ -391,10 +405,27 @@ Retrieve balance and core metadata.
       },
       "naira_balance": 5000.5,
       "usd_equivalent": 3.33,
-      "account": { "account_number": "0123456789", "bank_name": "SafeHaven" }
+      "lock_balance": 20000,
+      "master_balance": 25000.5,
+      "balance_synced_at": "2026-11-10T09:30:00.000Z",
+      "account": {
+        "account_number": "0123456789",
+        "account_name": "John Doe",
+        "bank_name": "SafeHaven",
+        "status": "Active",
+        "can_debit": true,
+        "can_credit": true
+      }
     }
   }
   ```
+- **Fields** (`WALLET_BALANCE_MODEL.md`):
+  - `naira_balance`: the **available** balance, `max(0, master − saved − held − owed)`: what the user can spend now. Never above what SafeHaven holds for them.
+  - `usd_equivalent`: `naira_balance` at the manual USD rate.
+  - `lock_balance`: Σ savings goals (`saved_kobo`), not spendable.
+  - `master_balance`: everything in the user's SafeHaven sub-account, as last synced (`null` for a wallet not yet on the ledger model). Includes savings, payments held while SafeHaven confirms them and BridgePay fees not yet swept.
+  - `balance_synced_at`: when SafeHaven was last read. The dashboard reads SafeHaven at most every 15 seconds per user; in between (or if SafeHaven can't be read) it shows the last synced figures.
+  - `account.status`, `can_debit`, `can_credit`: from the last SafeHaven read.
 
 ### 2.14 Profile: Update Employment
 
@@ -540,9 +571,12 @@ Get list of supported banks.
   ```json
   {
     "status": "success",
-    "data": [{ "bank_name": "Safe Haven MFB", "bank_code": "000013" }]
+    "data": [
+      { "_id": "...", "name": "GTBank", "bankCode": "000013", "code": "000013", "logo_url": "/public/bank-logos/guaranty-trust-bank.png" }
+    ]
   }
   ```
+  `logo_url` is a path on this server (prefix it with the server origin, not `/api/v1`), or `null` when no logo is known; the app then shows the bank's initial. Same logos as `GET /merchant/transfers/banks` (see `src/app/merchants/bank-logos.ts`).
 
 ### 2.22 Transfers: Resolve Recipient
 
@@ -559,9 +593,19 @@ Lookup account details before transfer.
   ```json
   {
     "status": "success",
-    "data": { "account_name": "JOHN DOE", "account_number": "0123456789" }
+    "data": {
+      "user_id": null,
+      "name": "JOHN DOE",
+      "username": null,
+      "account_number": "0123456789",
+      "bank_name": "Access Bank",
+      "bank_code": "000013",
+      "session_id": "…",
+      "avatar_url": null
+    }
   }
   ```
+- Without `bank_code` it's a BridgePay (book) transfer resolved by account number, username, email or phone: `user_id`, `username` (`@handle`) and `bank_name: "BridgePay"` are set, `session_id` is null, and `avatar_url` is a freshly signed link to the recipient's profile picture, or null when they have none (show the BridgePay logo then). Bank recipients always have `avatar_url: null`.
 
 ### 2.22.1 Transfers: Bank Suggestions
 
@@ -609,6 +653,7 @@ Start an idempotent transfer.
     "data": { "_id": "TRANS_ID_123" }
   }
   ```
+- **Errors**: `INSUFFICIENT_FUNDS` 5002 when the wallet (the available balance; savings are never counted) can't cover `amount + BridgePay fee + estimated SafeHaven charge`, with `details: { available_kobo, shortfall_kobo, flexible_saved_kobo }` (same as confirm), so the app can offer "Move ₦X from Flexible and send".
 
 ### 2.24 Transfers: Confirm
 
@@ -626,6 +671,21 @@ Finalize transfer with PIN.
   ```json
   { "status": "success", "message": "Transfer completed successfully" }
   ```
+- **Notes** (Phase 0, Nov 2026):
+  - Confirm first reads the sender's SafeHaven balance (live sync), then **holds** `amount + BridgePay fee + estimated SafeHaven charge` (₦10.75 / ₦16.13 for bank transfers, ₦0 for book transfers) in one guarded update, so two transfers at once can never both pass when only one fits. A short available balance → `INSUFFICIENT_FUNDS` with `{ available_kobo, shortfall_kobo, flexible_saved_kobo }`, and the transfer stays `pending`. If SafeHaven can't be read and the balance wasn't synced in the last 10 minutes → 503 `PROVIDER_UNAVAILABLE`.
+  - When SafeHaven confirms, the hold is **captured**: master drops by the amount plus SafeHaven's real charge (from its answer), and the BridgePay fee is owed until swept. A charge above the estimate lowers the available balance by the difference (it really left SafeHaven).
+  - `data.status` can be `processing`: SafeHaven answered "Pending", or gave no definite answer (timeout / dropped connection / 5xx). The money **stays held**; the transfer is settled by SafeHaven's status query (recovery job, every minute with backoff, or straight after a debit webhook), and the user is notified. Only a definite failure **releases** the hold (the money was never taken off master, so nothing is "refunded"). Confirming again while it is held returns 409 `IDEMPOTENCY_CONFLICT`.
+  - Book transfers update the recipient only once SafeHaven confirms, after writing their `BPT-CR-…` record; the recipient's balance is then synced from SafeHaven.
+  - A transfer that is sent (`completed` or `processing`) saves its recipient as a beneficiary (Recents). Best effort: it never fails the transfer.
+
+### 2.24a Transfers: Beneficiaries (Recents & Favourites)
+
+Every sent transfer saves its recipient, one per kind + bank + account number. The account is still confirmed by name enquiry on every transfer: to send again, pass `identifier` (and `bank_code` for `bank`) to **Resolve Recipient**.
+
+- **List** `GET /beneficiaries?kind=bridgepay|bank&tab=recents|favourites&q=&limit=50` → `[ { "id", "kind", "identifier", "account_number", "account_name", "bank_code", "bank_name", "logo_url", "recipient_username", "avatar_url", "is_favourite", "last_sent_at", "transfer_count" } ]`. `recents` (default) is newest transfer first; `favourites` is newest favourite first. `q` matches name, account number, username or bank. `logo_url` is a bank logo path on this server (bank only); `avatar_url` is a fresh signed URL of a BridgePay recipient's photo, or null. `limit` max 100.
+- **Favourite a transfer's recipient** `POST /beneficiaries/favourites` with `{ "transaction_id", "is_favourite": true }` → `{ "id", "is_favourite" }`. For the success screen; 404 if the transaction isn't the caller's transfer.
+- **Favourite / unfavourite** `PATCH /beneficiaries/:id/favourite` with `{ "is_favourite": boolean }` → `{ "id", "is_favourite" }`.
+- **Remove** `DELETE /beneficiaries/:id` → `{ "removed": true }`. Sending to the account again saves it again.
 
 ### 2.25 Security: Forgot Password
 
@@ -823,6 +883,17 @@ Set transaction PIN.
   { "status": "success", "message": "Transaction PIN created successfully" }
   ```
 
+### 2.33a PIN: Verify
+
+Checks the transaction PIN without changing it. The mobile app calls this before saving the PIN behind Face ID / fingerprint for biometric payments. Limited to 5 tries a minute.
+
+- **URL**: `/users/pin/verify`
+- **Method**: `POST`
+- **Auth Required**: Yes (JWT)
+- **Request Body**: `{ "pin": "1234" }`
+- **Success Response**: `{ "status": "success", "message": "Transaction PIN verified", "data": null }`
+- **Errors**: `401` `INVALID_CREDENTIALS` (wrong PIN), `400` `PIN_REQUIRED` (no PIN set), `429` too many tries.
+
 ### 2.34 PIN: Forgot/Reset
 
 Initiate or complete PIN reset via email OTP.
@@ -1007,13 +1078,75 @@ Update notification delivery preferences. All fields are optional — send only 
 
 ---
 
+### 2.42 Notifications: Register Device Push Token
+
+Registers this device's Expo push token so it can receive FCM push notifications. A user can be
+signed in on multiple devices at once — this adds to the user's set of tokens rather than
+replacing it (deduped, so re-registering the same token is a no-op).
+
+- **URL**: `/users/fcm-token`
+- **Method**: `PATCH`
+- **Auth Required**: Yes (JWT)
+- **Request Body**:
+  ```json
+  {
+    "fcmToken": "ExponentPushToken[xxxxxxxxxxxxxxxxxxxx]"
+  }
+  ```
+- **Success Response**:
+  ```json
+  {
+    "status": "success",
+    "message": "FCM token registered successfully",
+    "data": null
+  }
+  ```
+
+---
+
+### 2.43 Notifications: Remove Device Push Token
+
+Removes this device's Expo push token (e.g. on logout), without affecting tokens registered by
+the user's other devices.
+
+- **URL**: `/users/fcm-token`
+- **Method**: `DELETE`
+- **Auth Required**: Yes (JWT)
+- **Request Body**:
+  ```json
+  {
+    "fcmToken": "ExponentPushToken[xxxxxxxxxxxxxxxxxxxx]"
+  }
+  ```
+- **Success Response**:
+  ```json
+  {
+    "status": "success",
+    "message": "FCM token removed successfully",
+    "data": null
+  }
+  ```
+
+---
+
 ## 🏛️ Merchant (organisations)
 
-> **SafeHaven webhooks for organisations are not trusted on their own.** SafeHaven documents no webhook signature, so a webhook is only a nudge. A credit to an organisation's sub-account is booked only once it appears on that sub-account's SafeHaven statement (`GET /accounts/:id/statement`, matched by session id, payment reference, transaction id or narration part), for the statement's amount; until then it is a pending credit that is looked for again on a back-off for 24 hours, then left `unconfirmed` (nothing credited) for operations. A transfer webhook is settled from SafeHaven's status query (`POST /transfers/tqs`) using the session id SafeHaven returned when the transfer was sent: NIP `00` completes it, an explicit Failed/Reversed refunds it, anything else leaves it open. Consumer wallet credits are handled outside this module and still trust the payload.
+> **SafeHaven webhooks for organisations are not trusted on their own.** SafeHaven documents no webhook signature, so a webhook is only a nudge. A credit to an organisation's sub-account is booked only once it appears on that sub-account's SafeHaven statement (`GET /accounts/:id/statement`, matched by session id, payment reference, transaction id or narration part), for the statement's amount; until then it is a pending credit that is looked for again on a back-off for 24 hours, then left `unconfirmed` (nothing credited) for operations. A transfer webhook is settled from SafeHaven's status query (`POST /transfers/tqs`) using the session id SafeHaven returned when the transfer was sent: NIP `00` completes it, an explicit Failed/Reversed refunds it, anything else leaves it open. Consumer wallets are handled outside this module: their balance is always SafeHaven's own (see 1.4).
 
 The merchant mobile app is the only client. Staff sign in with `UserRole.MERCHANT`
 tokens; the refresh cookie is scoped to `/api/v1/merchant/auth`. Money fields are
 integer kobo.
+
+
+### 2.44 Notifications: Web Push (browsers)
+
+Web Push (VAPID) for bridgepay-client and bridgepay-assistant: alerts reach a browser with no BridgePay tab open. Users and payment assistants use the same endpoints (the server tells them apart by the token's roles).
+
+- **Public key** `GET /notifications/web-push/public-key` → `{ "enabled": true, "public_key": "BN..." }`. `enabled: false` (and `public_key: null`) when the server has no VAPID keys; the app then does not offer it.
+- **Subscribe** `POST /notifications/web-push/subscribe`, body: the browser's `PushSubscription.toJSON()`, `{ "endpoint": "https://fcm.googleapis.com/fcm/send/...", "keys": { "p256dh": "...", "auth": "..." } }` → `{ "subscribed": true }`. One per browser; subscribing again moves it to the signed-in account. Only the browsers' push services are accepted as `endpoint` (Google FCM, Mozilla, Apple, Windows); anything else is `400`.
+- **Unsubscribe** `POST /notifications/web-push/unsubscribe`, body `{ "endpoint": "..." }` → `{ "subscribed": false }`. Call on sign-out.
+
+When a notification is delivered and the person has **no socket connected**, it is also sent by Web Push to each of their browsers, under the same preference as the socket alert. With a tab open, the socket alert covers it. The push payload is `{ "title", "body", "url", "tag" }`; `url` is the page to open (users: `/payment-requests?sheet=<id>`, `/transactions/<id>` or `/`; assistants: `/my-work` or `/dashboard`). Subscriptions the push service reports gone are deleted. Server config: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (generate with `npx web-push generate-vapid-keys`).
 
 ### Merchant Register: Send Email Code
 
@@ -1410,6 +1543,12 @@ Every organisation type (business and non-profit) can send money from a purpose 
 - **Create** — `POST /merchant/transfers` (10 a minute)
   Header `X-Idempotency-Key`; body `{ "quote_id": "...", "pin": "1234" }`. Same response as creating a withdrawal, with `"kind": "transfer"`. A quote made by `/merchant/withdrawals/quote` is refused with `404`. The recipient's statement reads `<organisation name>: <narration>`, or `Transfer from <organisation name>` without a note.
 
+### Admin: Bank Logos
+
+- **URL**: `/admin/banks/logos` (`GET`, admin roles)
+- **Success Response**: `{ "data": { "by_code": { "000013": "/public/bank-logos/guaranty-trust-bank.png", ... }, "by_name": { "guaranty trust": "/public/bank-logos/guaranty-trust-bank.png", "gtbank": "...", ... } } }`
+- The logo index the transfer bank lists use (`src/app/merchants/bank-logos.ts`), for screens that only know a bank's code or name. Look up by NIP code first, then by the name normalised as `normaliseBankName` does (lower case, `&` → `and`, punctuation removed, the words plc, limited, ltd, nigeria, nig, of, the, bank, banks, mfb, microfinance, company, co dropped). Paths are on this server: prefix them with the server origin, not `/api/v1`. No SafeHaven call.
+
 ### Admin: Merchants
 
 - **URL**: `/admin/merchants?status=&search=&page=&limit=` (`GET`), `/admin/merchants/:id` (`GET`), `/admin/merchants/overview?month=YYYY-MM` (`GET`)
@@ -1501,7 +1640,7 @@ The kinds of organisation BridgePay accepts, with display labels. One source for
 
 ### Giving: Give
 
-Confirmed with the donor's transaction PIN and subject to their KYC-tier single/daily limits. Minimum ₦100.
+Confirmed with the donor's transaction PIN and subject to their KYC-tier single/daily limits. Minimum ₦10.
 
 - **URL**: `/giving`
 - **Method**: `POST`
@@ -1515,6 +1654,8 @@ Confirmed with the donor's transaction PIN and subject to their KYC-tier single/
   }
   ```
   `anonymous` hides the donor's name from the organisation (NFR-24); `share_email` lets the organisation see the donor's email (MER-31).
+- **Errors** (among others): `INSUFFICIENT_FUNDS` 5002 when the available balance can't cover the gift, with `details: { available_kobo, shortfall_kobo, flexible_saved_kobo }`. Savings are never used.
+- **Balance**: the donor's SafeHaven balance is read first, then the gift is held (guarded) and sent; on Completed the hold is captured, on a definite failure released (the money never left), with no definite answer it stays held for the recovery job.
 - **Success Response**:
   ```json
   {
@@ -1522,7 +1663,110 @@ Confirmed with the donor's transaction PIN and subject to their KYC-tier single/
     "data": { "id", "reference": "BPD-…", "donation_reference": "BPD-…", "organisation": { "id", "name" }, "purpose": { "id", "name" }, "amount_kobo": 500000, "anonymous": false, "status": "completed", "created_at" }
   }
   ```
-- **Errors**: `401` wrong PIN · `400` insufficient balance / over tier limit · `502` bank transfer failed (balance restored) · `404` organisation not approved or purpose not found.
+- **Errors**: `401` wrong PIN · `400` insufficient balance / over tier limit · `502` bank transfer failed (hold released, balance unchanged) or no definite answer (held) · `503` SafeHaven balance unavailable · `404` organisation not approved or purpose not found.
+
+## 🐷 Savings (goals)
+
+Savings goals ("Save"; each plan is a **Goal**, either **Flexible** or **Locked**) are ledger buckets inside the user's own SafeHaven sub-account; there's no second account. `wallet.balance` (and the dashboard's `naira_balance`) is the **available** balance; the dashboard's `lock_balance` is the total in goals. Moves between the wallet and a goal are ledger-only: instant, free, no SafeHaven call. Money leaving a goal only goes to the user's own wallet. Full design: `SAVINGS_IMPLEMENTATION_PLAN.md`.
+
+- **Base**: `/api/v1/savings` · **Auth**: Bearer (JwtGuard) · amounts in **kobo**.
+- **Switches**: `SAVINGS_ENABLED`, `SAVINGS_ALLOWLIST` (comma-separated user ids; empty = everyone). Off: creating goals, deposits and turning auto-save on return `SAVINGS_NOT_ENABLED` (5104); withdrawals, breaks, deletes and maturity payouts keep working.
+- **PIN**: `pin` (4 digits) is required to create, add money, withdraw, break, delete, and turn auto-save on or change it. Checked like the transfer PIN (`401` on a wrong PIN).
+- **Idempotency**: `X-Idempotency-Key` (8–128 chars) is required on every `POST` that moves money or creates a goal. A retry with the same key returns the first result and never moves money twice.
+- **Transactions**: every completed move writes **one** row in the transactions table, with `reference` = the move's `BPV-…` reference, `meta.channel = "Savings"` and `meta.savings_plan_id`, `plan_name`, `plan_type`, `move_kind`:
+
+  | Move | `type` | `mode` |
+  |---|---|---|
+  | Add money / auto-save (`meta.auto_save`) | `savings-deposit` | DEBIT |
+  | Withdraw / maturity payout (`meta.matured`) / withdraw all & delete (`meta.plan_closed`) | `savings-withdrawal` | CREDIT |
+  | Early withdrawal from a Locked goal (kind `BREAK`): `amount` = the amount taken out, no fee (`fee.total_bridgepay` 0; goals broken before 14 Nov 2026 show their old penalty here) | `savings-break` | CREDIT |
+
+  These rows are excluded from inflow/outflow, the daily transfer limit and admin volume/counts.
+- **Errors**: `SAVINGS_LOCKED` 5101 (Locked goal before maturity; `details.maturity_at`) · `SAVINGS_PLAN_LIMIT` 5102 · `SAVINGS_MIN_AMOUNT` 5103 (`details.min_kobo`) · `SAVINGS_NOT_ENABLED` 5104 · `SAVINGS_QUOTE_EXPIRED` 5105 · `SAVINGS_PLAN_NOT_EMPTY` 5106 · `INSUFFICIENT_FUNDS` 5002 with `details: { available_kobo, shortfall_kobo, flexible_saved_kobo }` (also returned by transfer initiate and confirm, payment request wallet funding and gifts).
+- **Socket**: after each move, `balance_update` (wallet) and `savings_update` `{ plan_id, kind, reference, plan_balance_kobo, plan_status, wallet_balance_kobo }`.
+- **Notifications**: `activity_type: "savings"`, `reference_type: "savings_plan"`, `reference_id` = goal id (goal created, money saved, auto-save done/skipped/paused, goal matured, goal broken early).
+
+**Goal object** (every endpoint that returns a goal):
+```json
+{ "id", "name", "icon", "color", "type": "FLEXIBLE" | "FIXED", "type_label": "Flexible" | "Locked",
+  "status": "ACTIVE" | "MATURED" | "BROKEN" | "CLOSED", "balance_kobo", "target_kobo", "progress_pct",
+  "start_at", "maturity_at", "days_left", "is_locked", "penalty_bps", "terms_version",
+  "auto_save": { "enabled", "amount_kobo", "frequency": "DAILY" | "WEEKLY" | "MONTHLY", "day", "next_run_at", "last_run_at", "skipped_in_a_row" },
+  "actions": { "can_deposit", "can_withdraw", "can_break", "can_delete" },
+  "early_withdrawal": { "used", "at", "amount_kobo", "max_kobo" },
+  "move_in_flight", "matured_at", "broken_at", "closed_at", "created_at" }
+```
+**Move object**: `{ "id", "reference": "BPV-…", "plan_id", "kind": "DEPOSIT" | "AUTO_SAVE" | "WITHDRAWAL" | "BREAK" | "MATURITY_PAYOUT", "direction": "in" | "out", "amount_kobo", "penalty_kobo", "wallet_change_kobo", "status", "failure_reason", "initiated_by", "created_at", "completed_at" }`.
+**Money-move response** (deposit, withdraw, break): `{ "move": <move>, "plan": <goal>, "available_kobo" }`.
+
+### Savings: Config
+- **URL**: `/savings/config` (`GET`) → `{ "enabled", "types": [ { "type", "label" } ], "lock_day_options": [30, 60, 90, 180, 365], "min_lock_days", "max_lock_days", "penalty_bps" (0), "penalty_min_kobo" (0), "early_withdrawal_max_pct" (50), "min_move_kobo", "max_open_plans", "min_kyc_tier", "auto_save": { "frequencies", "run_hour_lagos", "pause_after_skips" }, "terms": { "version", "text" } }`. The apps show savings only when `enabled` is true and never hardcode these values. The terms text is a draft until approved.
+
+### Savings: Summary
+- **URL**: `/savings/summary` (`GET`) → `{ "available_kobo", "flexible_kobo", "fixed_kobo", "total_saved_kobo", "active_plans" }`.
+
+### Savings: List Goals
+- **URL**: `/savings/plans?status=open|all|ACTIVE|MATURED|BROKEN|CLOSED&page=&limit=` (`GET`), default `open` (ACTIVE + MATURED). Paginated `docs` of goal objects.
+
+### Savings: Create Goal
+- **URL**: `/savings/plans` (`POST`), `X-Idempotency-Key` required, throttled 10/min.
+- **Body**: `{ "pin", "name" (≤40), "type": "FLEXIBLE" | "FIXED", "target_kobo" (required, ≥ min_move_kobo, ₦100), "icon"?, "color"? ("#RRGGBB"), "initial_amount_kobo"?, "auto_save"?: { "enabled", "amount_kobo", "frequency", "day"? } }`. `FIXED` also needs one of `"lock_days"` (from config) or `"maturity_date": "YYYY-MM-DD"` (30 days to 5 years ahead), plus `"accept_terms": true` and `"terms_version"` = the config version. The lock counts from creation; the goal matures at 00:00 Lagos on its date.
+- **Response** `201`: goal object + `"initial_deposit": <move> | null`.
+- **Errors**: `SAVINGS_PLAN_LIMIT` (10 open goals), `SAVINGS_MIN_AMOUNT` (₦100), `INSUFFICIENT_FUNDS`, `400` validation, `403` KYC tier below 1 or account not active.
+
+### Savings: Get Goal
+- **URL**: `/savings/plans/:id` (`GET`) → goal object. Only the owner's goals; otherwise `404`.
+
+### Savings: Update Goal
+- **URL**: `/savings/plans/:id` (`PATCH`) — `{ "name"?, "target_kobo"? (changes it; ≥ min_move_kobo; a target cannot be removed, null is rejected), "icon"?, "color"?, "auto_save"?, "pin"? }`. Turning auto-save on or changing it needs `pin` (`PIN_REQUIRED` otherwise); `{ "auto_save": { "enabled": false } }` needs no PIN. Auto-save runs at 08:00 Lagos (WEEKLY `day` 0–6, MONTHLY `day` 1–28); a short wallet skips that run and notifies, and 3 skips in a row pause it.
+
+### Savings: Add Money
+- **URL**: `/savings/plans/:id/deposits` (`POST`), `X-Idempotency-Key` — `{ "amount_kobo", "pin" }`. Active goals only (a Locked goal takes top-ups until maturity; the date does not move). Response: money-move response.
+
+### Savings: Withdraw
+- **URL**: `/savings/plans/:id/withdrawals` (`POST`), `X-Idempotency-Key` — `{ "amount_kobo", "pin" }`. Flexible goals, or Locked goals once matured; a Locked goal before maturity → `SAVINGS_LOCKED`. The ₦100 minimum does not apply when the amount empties the goal.
+
+### Savings: Early Withdrawal Limits (break-quote)
+- **URL**: `/savings/plans/:id/break-quote` (`GET`) → `{ "balance_kobo", "min_kobo", "max_kobo", "max_pct": 50, "penalty_kobo": 0, "stays_locked_kobo", "maturity_at" }`. Read only; nothing is stored. `max_kobo` = 50% of the balance, rounded down. Already used → `SAVINGS_LOCKED`; less than ₦100 available to take → `INVALID_TRANSACTION`.
+
+### Savings: Early Withdrawal (break)
+- **URL**: `/savings/plans/:id/break` (`POST`), `X-Idempotency-Key` — `{ "amount_kobo", "pin" }` (`quote_id` from older apps is ignored). A Locked goal allows **one** early withdrawal before maturity, of any amount from ₦100 up to 50% of its balance, with **no fee** (savings earns no interest). The goal stays `ACTIVE` and locked; the rest is paid out in full at maturity, and the user can keep adding money. The limit and "once" are checked in the same database update that takes the money, so two requests at once can't both succeed. Over the limit → `INVALID_TRANSACTION` with `details.max_kobo`; already used → `SAVINGS_LOCKED`.
+
+### Savings: Delete Goal
+- **URL**: `/savings/plans/:id` (`DELETE`) — `{ "pin", "withdraw_remaining"? }`. An empty goal closes. With money: `withdraw_remaining: true` moves it to the wallet first, then closes ("Withdraw all & delete", Flexible or matured only); without it → `SAVINGS_PLAN_NOT_EMPTY`; a Locked goal with money before maturity → `SAVINGS_LOCKED`. A closed goal keeps its history. Response: goal object + `"withdrawal": <move> | null`.
+
+### Savings: Goal History
+- **URL**: `/savings/plans/:id/moves?page=&limit=` (`GET`) — paginated move objects, newest first, including failed moves (e.g. a skipped auto-save).
+
+### Admin: User Savings
+- **URL**: `/admin/users/:id/savings` (`GET`, SUPER_ADMIN / ADMIN / CUSTOMER_SERVICE) → `{ "available_kobo", "master_kobo", "master_synced_at", "saved_kobo", "held_kobo", "owed_kobo", "ledger_initialised", "flexible_kobo", "fixed_kobo", "total_saved_kobo", "active_plans", "unswept_penalties_kobo", "unswept_fees_kobo", "plans": [<goal>], "recent_moves": [<move>] }`. `available = master − saved − held − owed` (may be negative: SafeHaven holds less than savings + holds + owed). The `bank_info` section of `/admin/users/:id` returns, in naira, `balance` (available), `master_balance`, `master_synced_at`, `saved_balance`, `saved_flexible`, `saved_locked`, `held_balance`, `owed_balance`, `total_balance` (= master) and `ledger_initialised`.
+- **URL**: `/admin/users/:id/wallet/sync` (`POST`, SUPER_ADMIN / ADMIN) — reads the user's SafeHaven balance now and returns the wallet components: `{ "wallet_id", "user_id", "master_kobo", "saved_kobo", "held_kobo", "owed_kobo", "available_kobo", "master_synced_at", "master_version", "initialised", "synced", "fetched_from_safehaven", "mocked", "error", "active_holds": [{ "reference", "amount_kobo", "kind", "status", "created_at" }] }`. `synced: false` with `error` means SafeHaven couldn't be read and the stored master was kept. A wallet not yet on the ledger model is filled in by this call. 404 if the user has no wallet.
+
+### Admin: Ledger Reconciliation
+- Daily at 03:00 Lagos (always on; skipped only when SafeHaven is mocked): per user, SafeHaven balance vs wallet + savings + unswept penalties + unswept transfer fees + transfers in flight; any difference is logged as an error.
+- **URL**: `/admin/savings/reconciliation?status=match|mismatch|skipped|error&page=&limit=` (`GET`, SUPER_ADMIN / ADMIN) → paginated `{ "user_id", "run_date", "status", "safehaven_kobo", "master_kobo", "wallet_kobo", "saved_kobo", "plans_kobo", "held_kobo", "holds_kobo", "owed_kobo", "expected_owed_kobo", "unswept_penalties_kobo", "unswept_fees_kobo", "in_flight_kobo", "pending_credits_kobo", "difference_kobo", "master_corrected", "note" }`. A `mismatch` is any of: `difference_kobo` (= SafeHaven − master) ≠ 0 (a missed webhook; the check then syncs master, `master_corrected: true`), `saved_kobo ≠ plans_kobo` (Σ goals), `held_kobo ≠ holds_kobo` (Σ open balance holds), `owed_kobo ≠ expected_owed_kobo` (unswept fees + penalties from the sweep records), or an available balance below zero; `note` lists them. `wallet_kobo` is the available balance. `pending_credits_kobo` (credits whose row waits for the statement) is informational.
+- **URL**: `/admin/savings/reconciliation/users/:id` (`POST`) — reconcile one user now.
+
+### Admin: Held Transfers (consumer)
+- Bank and book transfers holding the sender's money while SafeHaven's answer is awaited (status `processing`). `meta.needs_review = true` once there's been no final status for 24 hours, or a request was interrupted around the wallet debit.
+- **URL**: `/admin/transfers/held?needs_review=&page=&limit=` (`GET`, SUPER_ADMIN / ADMIN) → paginated transactions, oldest first. Useful `meta` fields: `held_kobo`, `safehaven_charge_hold_kobo`, `safehaven_session_id`, `outcome_unknown`, `status_checks`, `review_reason`.
+- **URL**: `/admin/transfers/:id/resolve` (`POST`, SUPER_ADMIN / ADMIN) — `{ "outcome": "completed" | "failed", "note" }` after checking the transfer with SafeHaven. `completed` books it as paid (charges, book-transfer recipient credit, fee sweep); `failed` refunds the held amount. Refused unless the transfer is still held. Logged with the admin id and stored on the transaction (`meta.resolved_by`, `meta.resolution_note`).
+
+### Admin: Consumer Fee Sweeps
+- Each completed consumer transfer's BridgePay fee is swept from the user's SafeHaven sub-account to `SAFEHAVEN_REVENUE_ACCOUNT` (or `SAFEHAVEN_DEBIT_ACCOUNT`), recorded in `fee_sweeps` first (reference `BPT-SWP-…`, ignored by the webhook). Statuses `pending`, `processing`, `completed`, `failed` (refused; retried every 10 minutes with backoff, 6 attempts, then left for a person; a retry uses a fresh reference), `needs_review` (no definite answer; counted as swept). Until a sweep takes it, the fee counts as "unswept" in the savings ledger rule. Always on.
+- **URL**: `/admin/fee-sweeps?status=&user_id=&page=&limit=` (`GET`, SUPER_ADMIN / ADMIN) → paginated `{ "user_id", "source_reference", "transaction_id", "reference", "previous_references", "amount_kobo", "status", "attempts", "next_attempt_at", "provider_session_id", "failure_reason", "status_checks", "completed_at", "created_at" }`, newest first.
+- **URL**: `/admin/fee-sweeps/:id/retry` (`POST`, SUPER_ADMIN / ADMIN) — retries a `failed` sweep now, whatever its attempt count. Returns the updated record.
+
+### Admin: Resolve Stuck Savings Move
+- **URL**: `/admin/savings/moves/:id/resolve` (`POST`, SUPER_ADMIN / ADMIN) — `{ "action": "resume" | "fail", "note" }`. `resume` finishes the move's remaining steps (safe to repeat); `fail` closes a move none of whose money legs ran. Logged with the admin id and stored on the move.
+
+### Admin: Held Customer Credits
+- Credit webhooks waiting for (or never given) SafeHaven statement confirmation. Statuses: `pending`, `confirmed`, `unconfirmed` (not on the statement within 24 hours; nothing credited), `duplicate` (the statement line was already credited), `needs_review` (a booking was interrupted; check the wallet against SafeHaven). `unconfirmed` and `needs_review` are emailed to `MERCHANT_OPS_ALERT_EMAILS` with the merchant alerts, together with customer wallets below zero.
+- **URL**: `/admin/consumer-credits?status=&user_id=&page=&limit=` (`GET`, SUPER_ADMIN / ADMIN) → paginated `{ "user_id", "account_number", "reference", "payment_reference", "session_id", "claimed_amount_kobo", "status", "attempts", "next_check_at", "last_error", "statement_entry_id", "confirmed_amount_kobo", "confirmed_fee_kobo", "confirmed_at", "transaction_id", "created_at" }`, newest first.
+- **URL**: `/admin/consumer-credits/:id/recheck` (`POST`, SUPER_ADMIN / ADMIN) — looks for a `pending` or `unconfirmed` credit on the statement now and credits the wallet if found (once; safe to repeat). Returns the updated record. Other statuses are returned unchanged.
+
+
+- Early-break penalties (only on goals broken before 14 Nov 2026; there is no early-withdrawal fee now) stay in the user's SafeHaven sub-account until swept to `SAFEHAVEN_REVENUE_ACCOUNT` (reference `BPT-SVP-…`, ignored by the webhook), daily at 02:30 Lagos, only when `SAVINGS_PENALTY_SWEEP_ENABLED="true"`. It takes min(penalties owed − already swept, SafeHaven balance − wallet − savings − transfers in flight), nothing under ₦50. Admin revenue counts a penalty only once its sweep has completed.
 
 ## 🟡 Referral & Commission
 
@@ -2086,4 +2330,121 @@ Update an existing KYC tier by its level number.
 - **Success Response**:
   ```json
   { "status": "success", "message": "Tier updated successfully", "data": { ... } }
+  ```
+
+---
+
+## 💳 4. Payment Requests
+
+All endpoints require `Authorization: Bearer <token>`.
+
+### 4.1 Create Payment Request
+
+Submit a new payment request. Requires an idempotency key header.
+
+- **URL**: `/api/v1/payment-requests`
+- **Method**: `POST`
+- **Auth Required**: Yes (User JWT)
+- **Headers**: `X-Idempotency-Key: <uuid>`
+- **Request Body**:
+  ```json
+  {
+    "target_amount": 50,
+    "target_currency": "USD",
+    "website_name": "Netflix",
+    "website_url": "https://netflix.com/checkout",
+    "is_checkout_session": false,
+    "username": "user@example.com",
+    "password": "password123",
+    "comments": "Please use the annual plan option"
+  }
+  ```
+- **Success Response**:
+  ```json
+  { "status": "success", "message": "Payment request created successfully", "data": { "_id": "...", "status": "PENDING", "total_ngn_amount": 88800, ... } }
+  ```
+
+### 4.2 Fund Payment Request
+
+Fund a payment request via wallet (immediate) or bank transfer (async).
+
+- **URL**: `/api/v1/payment-requests/:id/fund`
+- **Method**: `POST`
+- **Auth Required**: Yes (User JWT)
+- **Request Body**:
+  ```json
+  { "funding_method": "WALLET" }
+  ```
+  or
+  ```json
+  { "funding_method": "BANK_TRANSFER" }
+  ```
+- **WALLET Response**: Request transitions to `FUNDED` once SafeHaven completes the transfer to the payment-request account. The user's SafeHaven balance is read first and the total held (guarded); one wallet funding at a time per request. If SafeHaven answers "Pending" the response is `{ "status": "PENDING", "message": "Your payment is being confirmed with the bank…" }` and the money stays held until the status query (every 5 minutes) captures it (→ `FUNDED`) or releases it.
+- **WALLET Errors**: `INSUFFICIENT_FUNDS` 5002 when the available balance can't cover the total (amount + service fee + VAT), with `details: { available_kobo, shortfall_kobo, flexible_saved_kobo }`. Savings are never used. `409 IDEMPOTENCY_CONFLICT` while another wallet funding of the same request is running. `502` with no definite answer from SafeHaven (held, never sent twice).
+- **Refunds** (assistant rejects, admin cancels a funded request, dispute resolved with refund): a real SafeHaven transfer from the payment-request account back to the user's sub-account (`BPT-REF-…`), once per request; the user's balance then follows SafeHaven. A refund transfer that is refused or unanswered is left `processing` with `meta.needs_review` for operations (nothing is credited on a guess).
+- **BANK_TRANSFER Response**: Returns virtual account details; request transitions to `FUNDING_INITIATED` and auto-funds on webhook credit.
+
+### 4.3 List Payment Requests
+
+Get paginated list of all payment requests for the authenticated user.
+
+- **URL**: `/api/v1/payment-requests`
+- **Method**: `GET`
+- **Auth Required**: Yes (User JWT)
+- **Query Params**: `page`, `limit`, `sort`, `status` (optional filter)
+- **Success Response**: Paginated list of payment requests.
+
+### 4.4 Get Payment Request _(deprecated)_
+
+Retrieve a single payment request by ID. **Deprecated** — use `GET /api/v1/payment-requests/:id/view` instead. Returns a `Deprecation: true` response header.
+
+- **URL**: `/api/v1/payment-requests/:id`
+- **Method**: `GET`
+- **Auth Required**: Yes (User JWT)
+
+### 4.4a Get Payment Request (v2)
+
+Retrieve a single payment request by ID. Replaces the deprecated `GET /:id` endpoint — no HATEOAS links overhead.
+
+- **URL**: `/api/v1/payment-requests/:id/view`
+- **Method**: `GET`
+- **Auth Required**: Yes (User JWT)
+- **Success Response**: Payment request object.
+
+### 4.5 Cancel Payment Request
+
+Cancel a PENDING or FUNDING_INITIATED payment request.
+
+- **URL**: `/api/v1/payment-requests/:id`
+- **Method**: `DELETE`
+- **Auth Required**: Yes (User JWT)
+- **Success Response**: Request transitions to `CANCELLED`.
+
+### 4.6 Confirm Payment Request
+
+Confirm the assistant completed the request. Releases the assistant's commission. Only requests in `AWAITING_CONFIRMATION` can be confirmed.
+
+- **URL**: `/api/v1/payment-requests/:id/confirm`
+- **Method**: `POST`
+- **Auth Required**: Yes (User JWT)
+- **Success Response**:
+  ```json
+  { "status": "success", "message": "Payment request confirmed successfully", "data": { ... } }
+  ```
+
+### 4.7 Dispute Payment Request
+
+Dispute a request the assistant marked as completed. Moves it to `DISPUTED` for admin review. Only requests in `AWAITING_CONFIRMATION` can be disputed.
+
+- **URL**: `/api/v1/payment-requests/:id/dispute`
+- **Method**: `POST`
+- **Auth Required**: Yes (User JWT)
+- **Request Body**:
+  ```json
+  { "reason": "The item I ordered was not delivered" }
+  ```
+  `reason` is required, max 500 characters.
+- **Success Response**:
+  ```json
+  { "status": "success", "message": "Dispute submitted successfully", "data": { ... } }
   ```

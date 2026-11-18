@@ -9,6 +9,7 @@ export enum NotificationActivityType {
   ACCOUNT = 'account',    // profile, registration, username, address
   KYC = 'kyc',           // identity verification, tier, document events
   SYSTEM = 'system',      // system-wide / fallback
+  SAVINGS = 'savings',    // savings plans: deposits, auto-save, maturity, breaks
 }
 
 @Schema({ collection: 'notifications', timestamps: true })
@@ -52,3 +53,5 @@ NotificationSchema.plugin(mongoosePaginate);
 // Add indexes for common queries
 NotificationSchema.index({ receiver_id: 1, is_read: 1 });
 NotificationSchema.index({ createdAt: -1 });
+// The dedup lookup in NotificationService.enqueueNotification.
+NotificationSchema.index({ receiver_id: 1, reference_id: 1, activity_type: 1 });

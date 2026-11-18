@@ -68,3 +68,6 @@ keys/
 *.p12
 *.pfx
 git-diffs/
+
+# Wallet migration / audit reports (customer balances; never commit)
+*.csv

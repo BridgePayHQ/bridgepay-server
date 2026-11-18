@@ -1,18 +1,16 @@
 import { createHash } from 'crypto';
+import { SavingsLedgerService } from '../../savings/services/savings-ledger.service';
+import { feeToKobo, koboToNaira, nairaToKobo } from '@common/utils/money.util';
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ConfigService } from '@nestjs/config';
 import { Model } from 'mongoose';
 import * as bcrypt from 'bcrypt';
 import { ulid } from 'ulid';
-import { EventEmitter2 } from '@nestjs/event-emitter';
-import {
-  ReferralEvents,
-  ReferralTransactionCompletedPayload,
-} from '../../referral/events/referral.events';
 
 import { User, UserDocument } from '../../users/schemas/user.schema';
-import { WalletService } from '../../wallets/services/wallet.service';
+import { WalletLedgerService } from '../../wallets/services/wallet-ledger.service';
+import { HoldKind } from '../../wallets/schemas/balance-hold.schema';
 import { Account, AccountDocument } from '../../auth/schemas/account.schema';
 import {
   Transaction,
@@ -26,6 +24,10 @@ import { AuthException } from '@common/exceptions/auth.exception';
 import { CustomException } from '@common/exceptions/custom.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
+import type {
+  TransferRequest,
+  TransferResponse,
+} from '@common/http/safehaven/resources/transfers/transfers.resource';
 import {
   InitiateTransferDto,
   ConfirmTransferDto,
@@ -40,6 +42,12 @@ import {
 import { TierService } from '../../master/kyc/services/tier.service';
 import { TierLevel } from '../../master/kyc/schemas/tier.schema';
 import { FeeService, FeeBreakdown } from './fee.service';
+import { logoFor } from '../../merchants/bank-logos';
+import { classifyProviderFailure } from '../../merchants/provider-outcome';
+import { estimateSafeHavenChargeKobo } from '../safehaven-charges';
+import { TransferSettlementService } from './transfer-settlement.service';
+import { StorageService } from '@common/storage/storage.service';
+import { BeneficiariesService } from '../../beneficiaries/services/beneficiaries.service';
 
 @Injectable()
 export class TransfersService {
@@ -51,7 +59,7 @@ export class TransfersService {
     private readonly accountModel: Model<AccountDocument>,
     @InjectModel(Transaction.name)
     private readonly transactionModel: Model<TransactionDocument>,
-    private readonly walletService: WalletService,
+    private readonly ledger: WalletLedgerService,
     private readonly usersService: UsersService,
     private readonly safeHavenService: SafeHavenService,
     private readonly notificationService: NotificationService,
@@ -59,13 +67,22 @@ export class TransfersService {
     private readonly safeHavenAuditLog: SafeHavenAuditLogService,
     private readonly tierService: TierService,
     private readonly feeService: FeeService,
-    private readonly eventEmitter: EventEmitter2,
+    private readonly savingsLedger: SavingsLedgerService,
+    private readonly settlement: TransferSettlementService,
+    private readonly beneficiaries: BeneficiariesService,
+    private readonly storageService: StorageService,
   ) {}
 
   // ── Step 0: Bank List ────────────────────────────────────────────────────
 
+  /**
+   * SafeHaven's banks, each with `logo_url`: a path on this server
+   * (/public/bank-logos/…) or null, the same logos the merchant bank list
+   * carries. The apps prefix it with the server origin.
+   */
   async getBanks() {
-    return this.safeHavenService.transfers().getBanks();
+    const banks = await this.safeHavenService.transfers().getBanks();
+    return banks.map((bank) => ({ ...bank, logo_url: logoFor(bank) }));
   }
 
   // ── Step 1: Resolve Recipient ─────────────────────────────────────────────
@@ -93,6 +110,7 @@ export class TransfersService {
         bank_name: bank?.name ?? 'External Bank',
         bank_code: response.bankCode,
         session_id: response.sessionId,
+        avatar_url: null,
       };
     }
 
@@ -106,6 +124,14 @@ export class TransfersService {
       user_id: user._id.toString(),
     });
 
+    // Stored picture URLs are pre-signed and expire, so sign a fresh one
+    // from the key. No picture (or a failure) is fine: the apps show the
+    // BridgePay logo instead.
+    const pictureKey = (user.profilePicture as { key?: string } | undefined)?.key;
+    const avatarUrl = pictureKey
+      ? await this.storageService.getFileUrl(pictureKey).catch(() => null)
+      : null;
+
     return {
       user_id: user._id.toString(),
       name:
@@ -116,6 +142,7 @@ export class TransfersService {
       bank_name: account ? 'BridgePay' : null,
       bank_code: null,
       session_id: null,
+      avatar_url: avatarUrl,
     };
   }
 
@@ -220,7 +247,7 @@ export class TransfersService {
       };
     }
 
-    const amountInKobo = Math.round(dto.amount * 100);
+    const amountInKobo = nairaToKobo(dto.amount);
 
     const sender = await this.userModel.findById(senderId);
     if (!sender) {
@@ -256,14 +283,25 @@ export class TransfersService {
       type,
       dto.amount,
     );
-    const feeKobo = Math.round(fees.total_bridgepay * 100);
+    const feeKobo = nairaToKobo(fees.total_bridgepay);
+    // The same total confirmTransfer will hold: amount + BridgePay fee +
+    // estimated SafeHaven charge (P0.3). Savings are never counted: the
+    // error tells the apps how much is short and how much is in Flexible.
+    const neededKobo =
+      amountInKobo + feeKobo + estimateSafeHavenChargeKobo(type, amountInKobo);
 
-    const senderWallet = await this.walletService.findByUserId(senderId);
-    if (!senderWallet || senderWallet.balance < amountInKobo + feeKobo) {
-      throw new CustomException(
-        'Insufficient funds',
-        400,
-        ErrorCodes.INSUFFICIENT_FUNDS,
+    // A recent SafeHaven read (throttled): confirm does a live one.
+    const senderWallet = (
+      await this.ledger.syncMaster(senderId, {
+        minIntervalMs: 15_000,
+        reason: 'transfer initiate',
+      })
+    ).wallet;
+    if (!senderWallet || senderWallet.balance < neededKobo) {
+      throw await this.savingsLedger.insufficientFunds(
+        senderId,
+        neededKobo,
+        'Insufficient balance to complete this transfer.',
       );
     }
 
@@ -422,347 +460,352 @@ export class TransfersService {
     const fees = this.feeService.calculate(
       sender.tier as TierLevel,
       pendingTx.type,
-      amount / 100,
+      koboToNaira(amount),
     );
-    const feeKobo = Math.round(fees.total_bridgepay * 100);
-    const totalDebit = amount + feeKobo;
+    const feeKobo = nairaToKobo(fees.total_bridgepay);
+    // SafeHaven's own charge is held up front from an estimate (P0.3), so
+    // the real charge read afterwards can never take the wallet below zero.
+    const holdKobo = estimateSafeHavenChargeKobo(pendingTx.type, amount);
+    const totalDebit = amount + feeKobo + holdKobo;
 
-    // 5. Balance sufficiency check — fail fast before any external calls
-    const wallet = await this.walletService.findByUserId(senderId);
+    // 5. Balance sufficiency check — fail fast before any external calls.
+    // The live check: master is read from SafeHaven now, so the available
+    // balance (master − savings − holds − owed) is real money. Savings are
+    // never spent automatically; the error carries what the apps need to
+    // offer "Move ₦X from Flexible and send" (SAVINGS_IMPLEMENTATION_PLAN.md §0).
+    let wallet: { balance: number } | null;
+    try {
+      wallet = await this.ledger.syncForSpend(senderId);
+    } catch (err) {
+      await this.releaseClaim(pendingTx);
+      throw err;
+    }
     if (!wallet || wallet.balance < totalDebit) {
-      await this.transactionModel.findByIdAndUpdate(pendingTx._id, {
-        $set: { status: TransactionStatus.PENDING },
-      });
-      throw new CustomException(
+      await this.releaseClaim(pendingTx);
+      throw await this.savingsLedger.insufficientFunds(
+        senderId,
+        totalDebit,
         'Insufficient balance to complete this transfer.',
-        400,
-        ErrorCodes.INSUFFICIENT_FUNDS,
       );
     }
 
-    // 6. Handle by Transfer Type
-    if (pendingTx.type === TransactionType.BANK_TRANSFER) {
-      return this.confirmBankTransfer(senderId, pendingTx, amount, fees);
-    } else {
-      return this.confirmBookTransfer(
-        senderId,
-        sender,
-        pendingTx,
-        amount,
-        fees,
+    // 6. Resolve both ends, then send
+    const senderAccount = await this.accountModel.findOne({
+      user_id: senderId,
+    });
+    const isBook = pendingTx.type !== TransactionType.BANK_TRANSFER;
+    const recipientAccountNumber = (pendingTx.meta.account_number ??
+      pendingTx.meta.recipient_account_number) as string | null;
+
+    if (isBook && !pendingTx.recipient_id) {
+      await this.failUnsent(pendingTx, 'Transfer recipient is missing');
+      throw new CustomException(
+        'Transfer recipient is missing — cannot process book transfer',
+        400,
+        ErrorCodes.INVALID_TRANSACTION,
       );
     }
+    if (!senderAccount?.account_number || !recipientAccountNumber) {
+      await this.failUnsent(pendingTx, 'Missing virtual account');
+      throw new CustomException(
+        isBook
+          ? 'Both sender and recipient must have virtual accounts for this transfer'
+          : 'No virtual account found for sender',
+        400,
+        ErrorCodes.TRANSFER_FAILED,
+      );
+    }
+
+    const result = await this.executeTransfer(senderId, pendingTx, {
+      amount,
+      fees,
+      holdKobo,
+      debitAccountNumber: senderAccount.account_number,
+      beneficiaryAccountNumber: recipientAccountNumber,
+      // Book transfers: SafeHaven intra-bank NIP, sender subaccount →
+      // recipient subaccount. SAFEHAVEN_BANK_CODE is 999240 (sandbox) or
+      // 090286 (production).
+      beneficiaryBankCode: isBook
+        ? (this.configService.get<string>('SAFEHAVEN_BANK_CODE') ?? '999240')
+        : (pendingTx.meta.bank_code as string),
+    });
+
+    // Sent (completed or held as processing): save the recipient for
+    // Recents. Best effort, never awaited by the user's transfer.
+    void this.beneficiaries.remember(pendingTx._id.toString());
+
+    return result;
   }
 
-  // ─── External (NIP) Transfer ──────────────────────────────────────────────
+  /** Back to PENDING (nothing debited), so the user can retry. */
+  private async releaseClaim(tx: TransactionDocument): Promise<void> {
+    await this.transactionModel.updateOne(
+      { _id: tx._id, status: TransactionStatus.PROCESSING },
+      {
+        $set: {
+          status: TransactionStatus.PENDING,
+          transaction_status: TransactionStatus.PENDING,
+        },
+        $unset: {
+          'meta.settlement': 1,
+          'meta.debit_started_at': 1,
+          'meta.fee_sweep_tracked': 1,
+          'meta.safehaven_charge_hold_kobo': 1,
+        },
+      },
+    );
+  }
 
-  private async confirmBankTransfer(
+  /** FAILED before anything was debited or sent. */
+  private async failUnsent(tx: TransactionDocument, reason: string) {
+    await this.transactionModel.updateOne(
+      { _id: tx._id, status: TransactionStatus.PROCESSING },
+      {
+        $set: {
+          status: TransactionStatus.FAILED,
+          transaction_status: TransactionStatus.FAILED,
+          'meta.error': reason,
+        },
+      },
+    );
+  }
+
+  // ─── Sending (bank and book) ──────────────────────────────────────────────
+
+  /**
+   * Holds the money, sends the transfer, and settles what can be settled
+   * now (P0.3, P0.4). The rules:
+   *  - The hold is one guarded update (available ≥ amount + fee + charge
+   *    estimate), so two transfers racing can't both pass when one fits.
+   *  - Before the request goes out, any failure is definite: release.
+   *  - The request got no definite answer (timeout, dropped connection,
+   *    5xx, "duplicate"): keep the hold (PROCESSING) and let the status
+   *    query settle it. Never release an unknown outcome.
+   *  - "Failed": release. "Completed": capture. "Pending" (or anything
+   *    else): stays PROCESSING (held) until the status query.
+   *  - After SafeHaven answered, an error is our own bookkeeping: nothing is
+   *    released; the recovery job finishes it.
+   *  - Notifications never sit on the money path.
+   */
+  private async executeTransfer(
     senderId: string,
     pendingTx: TransactionDocument,
-    amount: number,
-    fees: FeeBreakdown,
+    t: {
+      amount: number;
+      fees: FeeBreakdown;
+      holdKobo: number;
+      debitAccountNumber: string;
+      beneficiaryAccountNumber: string;
+      beneficiaryBankCode: string;
+    },
   ): Promise<Record<string, unknown>> {
-    // Step A: Debit sender atomically — amount + BridgePay fee (in kobo)
-    const feeKobo = Math.round(fees.total_bridgepay * 100);
-    const debitResult = await this.walletService.atomicDebit(
-      senderId,
-      amount + feeKobo,
+    const txId = pendingTx._id;
+    const feeKobo = nairaToKobo(t.fees.total_bridgepay);
+    const heldKobo = t.amount + feeKobo + t.holdKobo;
+
+    // Step A: Hold amount + BridgePay fee + SafeHaven charge estimate.
+    await this.transactionModel.updateOne(
+      { _id: txId },
+      {
+        $set: {
+          fee: t.fees,
+          fee_kobo: feeToKobo(t.fees),
+          'meta.settlement': 'open',
+          'meta.debit_started_at': new Date().toISOString(),
+          'meta.fee_sweep_tracked': true,
+          'meta.safehaven_charge_hold_kobo': t.holdKobo,
+        },
+      },
     );
-    if (!debitResult) {
-      throw new CustomException(
-        'Insufficient funds',
-        400,
-        ErrorCodes.INSUFFICIENT_FUNDS,
+    const held = await this.ledger.hold(
+      senderId,
+      pendingTx.reference,
+      heldKobo,
+      HoldKind.TRANSFER,
+      // If the recovery job has to capture it: amount + the charge estimate
+      // leave SafeHaven; the BridgePay fee stays in the sub-account (owed).
+      { takenKobo: t.amount + t.holdKobo, owedKobo: feeKobo },
+    );
+    if (!held.held) {
+      await this.releaseClaim(pendingTx);
+      throw await this.savingsLedger.insufficientFunds(
+        senderId,
+        heldKobo,
+        'Insufficient balance to complete this transfer.',
       );
     }
+    await this.transactionModel.updateOne(
+      { _id: txId },
+      {
+        $set: {
+          balance: held.wallet?.balance ?? null,
+          // "debited" = held (kept for the recovery job and old rows).
+          'meta.debited_at': new Date().toISOString(),
+          'meta.held_kobo': heldKobo,
+        },
+      },
+    );
+    this.notificationService.emitBalanceUpdate(senderId, held.wallet?.balance ?? 0);
 
+    // Step B: Name enquiry. Nothing has been sent yet, so any failure here
+    // is definite and the hold is released. (The SafeHaven pre-check is
+    // the live sync in confirmTransfer: master is SafeHaven's balance.)
+    let payload: TransferRequest;
     try {
-      // Step B: Use sender's own subaccount as the debit source
-      const senderAccount = await this.accountModel.findOne({
-        user_id: senderId,
-      });
-      if (!senderAccount?.account_number) {
-        throw new CustomException(
-          'No virtual account found for sender',
-          400,
-          ErrorCodes.TRANSFER_FAILED,
-        );
-      }
-
-      // Pre-check the SafeHaven subaccount balance before attempting the NIP.
-      // The BridgePay wallet and the SafeHaven subaccount must stay in sync —
-      // they diverge when wallet credits are seeded directly (e.g. test/admin)
-      // instead of coming through SafeHaven's deposit webhook. If the subaccount
-      // is short, SafeHaven will reject with a 400 and the wallet rolls back.
-      if (senderAccount.safehaven_id) {
-        try {
-          const shAccount = await this.safeHavenService
-            .accounts()
-            .getAccount(senderAccount.safehaven_id);
-          this.safeHavenAuditLog.log({
-            user_id: senderId,
-            operation_type: SafeHavenOperationType.ACCOUNT_FETCH,
-            request_payload: { accountId: senderAccount.safehaven_id },
-            raw_response: shAccount as unknown as Record<string, unknown>,
-            outcome: 'success',
-            reference: senderAccount.safehaven_id,
-          });
-          const shBalanceKobo = Math.round(
-            (shAccount.accountBalance ?? 0) * 100,
-          );
-          if (shBalanceKobo < amount) {
-            throw new CustomException(
-              'Your virtual account balance at SafeHaven is insufficient for this transfer. ' +
-                'Please fund your account via your virtual account number and try again.',
-              400,
-              ErrorCodes.INSUFFICIENT_FUNDS,
-            );
-          }
-        } catch (err) {
-          // If it's our own exception, re-throw. For SafeHaven API errors
-          // (e.g. network issues fetching balance), log and proceed — we'll
-          // let SafeHaven itself reject the transfer if the balance is truly short.
-          if (err instanceof CustomException) throw err;
-          this.safeHavenAuditLog.log({
-            user_id: senderId,
-            operation_type: SafeHavenOperationType.ACCOUNT_FETCH,
-            request_payload: { accountId: senderAccount.safehaven_id },
-            outcome: 'failed',
-            error_message: err instanceof Error ? err.message : String(err),
-            reference: senderAccount.safehaven_id,
-          });
-          this.logger.warn(
-            `Could not pre-check SafeHaven subaccount balance for ${senderAccount.safehaven_id}: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        }
-      }
-
       // Always do a fresh name enquiry here — the session_id stored during
-      // initiateTransfer (sourced from the frontend's resolveRecipient call)
-      // can expire at SafeHaven before confirmTransfer is called, causing a
-      // 400 "Invalid reference" rejection that silently rolls back the wallet.
-      const freshEnquiry = await this.safeHavenService.transfers().nameEnquiry({
-        bankCode: pendingTx.meta.bank_code as string,
-        accountNumber: (pendingTx.meta.account_number ?? pendingTx.meta.recipient_account_number) as string,
+      // initiateTransfer can expire at SafeHaven before confirmTransfer.
+      const enquiry = await this.safeHavenService.transfers().nameEnquiry({
+        bankCode: t.beneficiaryBankCode,
+        accountNumber: t.beneficiaryAccountNumber,
       });
       this.safeHavenAuditLog.log({
         user_id: senderId,
         operation_type: SafeHavenOperationType.NAME_ENQUIRY,
         request_payload: {
-          bankCode: pendingTx.meta.bank_code,
-          accountNumber: pendingTx.meta.recipient_account_number,
+          bankCode: t.beneficiaryBankCode,
+          accountNumber: t.beneficiaryAccountNumber,
         },
-        raw_response: freshEnquiry as unknown as Record<string, unknown>,
+        raw_response: enquiry as unknown as Record<string, unknown>,
         outcome: 'success',
-        reference: freshEnquiry.sessionId ?? null,
+        reference: enquiry.sessionId ?? null,
       });
-
-      const transferPayload = {
-        nameEnquiryReference: freshEnquiry.sessionId,
-        debitAccountNumber: senderAccount.account_number,
-        beneficiaryAccountNumber: (pendingTx.meta.account_number ?? pendingTx.meta.recipient_account_number) as string,
-        beneficiaryAccountName: freshEnquiry.accountName,
-        beneficiaryBankCode: pendingTx.meta.bank_code as string,
+      payload = {
+        nameEnquiryReference: enquiry.sessionId,
+        debitAccountNumber: t.debitAccountNumber,
+        beneficiaryAccountNumber: t.beneficiaryAccountNumber,
+        beneficiaryAccountName: enquiry.accountName,
+        beneficiaryBankCode: t.beneficiaryBankCode,
         amount: pendingTx.meta.amount_naira as number,
         narration: pendingTx.description || 'BridgePay Transfer',
         paymentReference: pendingTx.reference,
         saveBeneficiary: false,
       };
-      const safeHavenResponse = await this.safeHavenService
-        .transfers()
-        .transfer(transferPayload);
+      await this.transactionModel.updateOne(
+        { _id: txId },
+        {
+          $set: {
+            'meta.sent_at': new Date().toISOString(),
+            safehaven_request: payload as unknown as Record<string, unknown>,
+          },
+        },
+      );
+    } catch (error) {
+      await this.settlement.failAndRelease(txId, this.errorText(error));
+      throw error;
+    }
+
+    // Step C: The transfer request.
+    let response: TransferResponse;
+    try {
+      response = await this.safeHavenService.transfers().transfer(payload);
+    } catch (error) {
       this.safeHavenAuditLog.log({
         user_id: senderId,
         operation_type: SafeHavenOperationType.TRANSFER,
-        request_payload: transferPayload as unknown as Record<string, unknown>,
-        raw_response: safeHavenResponse as unknown as Record<string, unknown>,
-        outcome: safeHavenResponse.status === 'Failed' ? 'failed' : 'success',
+        request_payload: payload as unknown as Record<string, unknown>,
+        outcome: 'failed',
+        error_message: this.errorText(error),
         reference: pendingTx.reference,
       });
-
-      if (safeHavenResponse.status === 'Failed') {
-        throw new CustomException(
-          safeHavenResponse.message || 'Transfer rejected by provider',
-          400,
-          ErrorCodes.PROVIDER_ERROR,
-        );
+      if (classifyProviderFailure(error) !== 'unknown') {
+        await this.settlement.failAndRelease(txId, this.errorText(error));
+        throw error;
       }
-
-      // Step C: Mark COMPLETED immediately after SafeHaven accepts the transfer.
-      // SafeHaven's accountBalance is the authoritative source of funds; we do
-      // not wait for the account.debit webhook. When the webhook arrives it will
-      // find a COMPLETED transaction and become a no-op.
-      pendingTx.status = TransactionStatus.COMPLETED;
-
-      const shResp = safeHavenResponse as unknown as Record<string, unknown>;
-      const shFeesNaira = (shResp.fees as number) ?? 0;
-      const shVatNaira = (shResp.vat as number) ?? 0;
-      const shStampDutyNaira = (shResp.stampDuty as number) ?? 0;
-      const shTotalChargesNaira = shFeesNaira + shVatNaira + shStampDutyNaira;
-      const shTotalChargesKobo = Math.round(shTotalChargesNaira * 100);
-
-      let finalBalanceKobo = debitResult.balance;
-      if (shTotalChargesKobo > 0) {
-        const updatedWallet = await this.walletService.forceDebit(
-          senderId,
-          shTotalChargesKobo,
-        );
-        if (updatedWallet) {
-          finalBalanceKobo = updatedWallet.balance;
-          this.notificationService.emitBalanceUpdate(senderId, finalBalanceKobo);
-        }
-      }
-
-      pendingTx.balance = finalBalanceKobo;
-      pendingTx.fee = {
-        ...fees,
-        safehaven_fee: shFeesNaira,
-        safehaven_vat: shVatNaira,
-        safehaven_stamp_duty: shStampDutyNaira,
-      };
-      pendingTx.safehaven_request = transferPayload as unknown as Record<
-        string,
-        unknown
-      >;
-      pendingTx.safehaven_response = shResp;
-      await pendingTx.save();
-
-      this.logger.log(
-        `External transfer accepted by SafeHaven (COMPLETED): ref=${pendingTx.reference}, provider_status=${safeHavenResponse.status}, bp_fee=₦${fees.total_bridgepay}`,
-      );
-
-      this.eventEmitter.emit(ReferralEvents.TRANSACTION_COMPLETED, {
-        user_id: senderId,
-        transaction_id: pendingTx._id.toString(),
-        bridgepay_fee_naira: fees.total_bridgepay,
-        amount_kobo: amount,
-      } satisfies ReferralTransactionCompletedPayload);
-
-      // Step D: Sweep the BridgePay fee to the master revenue account
-      if (fees.total_bridgepay > 0) {
-        this.executeFeeSweep(
-          senderId,
-          senderAccount.account_number,
-          fees.total_bridgepay,
-          pendingTx.reference,
-        ).catch((err) =>
-          this.logger.error(
-            `Critical: Fee sweep failed for ref=${pendingTx.reference}: ${err instanceof Error ? err.message : String(err)}`,
-          ),
-        );
-      }
-
-      await this.notificationService.enqueueNotification({
-        receiver_id: senderId,
-        activity_type: NotificationActivityType.TRANSFER,
-        title: 'Transfer Successful',
-        message: `Your transfer of ₦${pendingTx.meta.amount_naira} to ${pendingTx.meta.recipient_name} was successful.`,
-        reference_id: pendingTx._id.toString(),
-        reference_type: 'transaction',
-        metadata: {
-          balance: `₦${(pendingTx.balance / 100).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+      // No definite answer: SafeHaven may have paid. Keep the hold.
+      await this.transactionModel.updateOne(
+        { _id: txId },
+        {
+          $set: {
+            'meta.outcome_unknown': true,
+            'meta.error': this.errorText(error),
+          },
         },
-      });
-
-      // Immediate balance update for sender
-      this.notificationService.emitBalanceUpdate(senderId, pendingTx.balance);
-
-      return this.formatTxResponse(pendingTx);
-    } catch (error) {
-      // Re-credit the full debited amount (transfer + fee)
-      const feeKobo = Math.round(fees.total_bridgepay * 100);
-      await this.walletService.atomicCredit(senderId, amount + feeKobo);
-      this.logger.error(
-        `External transfer failed, sender re-credited: ref=${pendingTx.reference}, error=${error instanceof Error ? error.message : String(error)}`,
       );
+      this.logger.error(
+        `Transfer ${pendingTx.reference} got no definite answer (${this.errorText(error)}); money held until SafeHaven confirms`,
+      );
+      await this.notifyProcessing(senderId, pendingTx);
+      return this.currentResponse(pendingTx);
+    }
+    this.safeHavenAuditLog.log({
+      user_id: senderId,
+      operation_type: SafeHavenOperationType.TRANSFER,
+      request_payload: payload as unknown as Record<string, unknown>,
+      raw_response: response as unknown as Record<string, unknown>,
+      outcome: response.status === 'Failed' ? 'failed' : 'success',
+      reference: pendingTx.reference,
+    });
 
-      pendingTx.status = TransactionStatus.FAILED;
-      pendingTx.meta = {
-        ...pendingTx.meta,
-        error: error instanceof Error ? error.message : String(error),
-      };
-      await pendingTx.save();
+    if (response.status === 'Failed') {
+      await this.settlement.failAndRelease(
+        txId,
+        response.message || 'Transfer rejected by provider',
+      );
+      throw new CustomException(
+        response.message || 'Transfer rejected by provider',
+        400,
+        ErrorCodes.PROVIDER_ERROR,
+      );
+    }
 
+    // Step D: SafeHaven answered. From here an error is our own
+    // bookkeeping: nothing is released, the recovery job finishes it.
+    try {
+      await this.transactionModel.updateOne(
+        { _id: txId },
+        {
+          $set: {
+            safehaven_response: response as unknown as Record<string, unknown>,
+            'meta.safehaven_session_id': response.sessionId ?? null,
+            'meta.provider_status': response.status ?? null,
+          },
+        },
+      );
+      if (response.status === 'Completed') {
+        await this.settlement.complete(txId, response as unknown as Record<string, unknown>, 'transfer response');
+      } else {
+        this.logger.log(
+          `Transfer ${pendingTx.reference} accepted by SafeHaven as ${response.status}; held until confirmed`,
+        );
+        await this.notifyProcessing(senderId, pendingTx);
+      }
+    } catch (error) {
+      this.logger.error(
+        `Transfer ${pendingTx.reference}: SafeHaven answered ${response.status} but recording it failed (${this.errorText(error)}); held for the recovery job`,
+      );
+    }
+    return this.currentResponse(pendingTx);
+  }
+
+  private async currentResponse(
+    tx: TransactionDocument,
+  ): Promise<Record<string, unknown>> {
+    const fresh = await this.transactionModel.findById(tx._id);
+    return this.formatTxResponse(fresh ?? tx);
+  }
+
+  private async notifyProcessing(
+    senderId: string,
+    tx: TransactionDocument,
+  ): Promise<void> {
+    try {
       await this.notificationService.enqueueNotification({
         receiver_id: senderId,
         activity_type: NotificationActivityType.TRANSFER,
-        title: 'Transfer Failed',
-        message: `Your transfer of ₦${pendingTx.meta.amount_naira} to ${pendingTx.meta.recipient_name} failed. Your wallet has been re-credited.`,
-        reference_id: pendingTx._id.toString(),
+        title: 'Transfer Processing',
+        message: `Your transfer of ₦${tx.meta.amount_naira} to ${tx.meta.recipient_name} is being confirmed with the bank. The money is held and will not be sent twice.`,
+        reference_id: tx._id.toString(),
         reference_type: 'transaction',
       });
-
-      throw error;
+    } catch (err) {
+      this.logger.warn(
+        `Processing notification for ${tx.reference} failed: ${this.errorText(err)}`,
+      );
     }
   }
 
-  /**
-   * Move the BridgePay fee from the user's virtual account to the central revenue account.
-   */
-  private async executeFeeSweep(
-    senderId: string,
-    senderAccountNumber: string,
-    feeNaira: number,
-    originalRef: string,
-  ): Promise<void> {
-    const revenueAccount =
-      this.configService.get<string>('SAFEHAVEN_REVENUE_ACCOUNT') ||
-      this.configService.get<string>('SAFEHAVEN_DEBIT_ACCOUNT');
-    const bankCode =
-      this.configService.get<string>('SAFEHAVEN_BANK_CODE') || '999240';
-
-    if (!revenueAccount) {
-      throw new Error(
-        'Neither SAFEHAVEN_REVENUE_ACCOUNT nor SAFEHAVEN_DEBIT_ACCOUNT is configured',
-      );
-    }
-
-    const reference = `BPT-SWP-${originalRef}`;
-
-    try {
-      // 1. Resolve master account to get session ID
-      const enquiry = await this.safeHavenService.transfers().nameEnquiry({
-        bankCode,
-        accountNumber: revenueAccount,
-      });
-
-      // 2. Transfer from user sub-account to revenue account
-      const response = await this.safeHavenService.transfers().transfer({
-        nameEnquiryReference: enquiry.sessionId,
-        debitAccountNumber: senderAccountNumber,
-        beneficiaryAccountNumber: revenueAccount,
-        beneficiaryAccountName: enquiry.accountName,
-        beneficiaryBankCode: bankCode,
-        amount: feeNaira,
-        narration: `BridgePay Fee Sweep: ${originalRef}`,
-        paymentReference: reference,
-        saveBeneficiary: false,
-      });
-
-      this.safeHavenAuditLog.log({
-        user_id: senderId,
-        operation_type: SafeHavenOperationType.TRANSFER,
-        request_payload: {
-          amount: feeNaira,
-          debit: senderAccountNumber,
-          credit: revenueAccount,
-        },
-        raw_response: response as unknown as Record<string, unknown>,
-        outcome: response.status === 'Failed' ? 'failed' : 'success',
-        reference,
-      });
-
-      if (response.status !== 'Failed') {
-        this.logger.log(
-          `Fee sweep successful: ref=${reference}, amount=₦${feeNaira}`,
-        );
-      }
-    } catch (err) {
-      this.logger.error(
-        `Fee sweep failed for ${originalRef}: ${err instanceof Error ? err.message : String(err)}`,
-      );
-      throw err;
-    }
+  private errorText(err: unknown): string {
+    return err instanceof Error ? err.message : String(err);
   }
 
   // ─── Response formatter ───────────────────────────────────────────────────
@@ -783,275 +826,12 @@ export class TransfersService {
 
     return {
       ...obj,
-      amount: amountKobo / 100,
+      amount: koboToNaira(amountKobo),
       balance:
         balanceKobo != null && balanceKobo !== undefined
-          ? balanceKobo / 100
+          ? koboToNaira(balanceKobo)
           : null,
-      total_deductible: amountKobo / 100 + totalBridgepayFee,
+      total_deductible: koboToNaira(amountKobo) + totalBridgepayFee,
     };
-  }
-
-  // ─── Book Transfer (SafeHaven intra-bank NIP under the hood) ─────────────
-
-  private async confirmBookTransfer(
-    senderId: string,
-    sender: UserDocument,
-    pendingTx: TransactionDocument,
-    amount: number,
-    fees: FeeBreakdown,
-  ): Promise<Record<string, unknown>> {
-    const recipientId = pendingTx.recipient_id;
-    if (!recipientId) {
-      throw new CustomException(
-        'Transfer recipient is missing — cannot process book transfer',
-        400,
-        ErrorCodes.INVALID_TRANSACTION,
-      );
-    }
-
-    const recipientAccountNumber = (pendingTx.meta.account_number ?? pendingTx.meta.recipient_account_number) as string | null;
-
-    const senderAccount = await this.accountModel.findOne({
-      user_id: senderId,
-    });
-
-    if (!senderAccount?.account_number || !recipientAccountNumber) {
-      throw new CustomException(
-        'Both sender and recipient must have virtual accounts for this transfer',
-        400,
-        ErrorCodes.TRANSFER_FAILED,
-      );
-    }
-
-    // Step A: Debit sender atomically — amount + BridgePay fee (in kobo)
-    const feeKobo = Math.round(fees.total_bridgepay * 100);
-    const debitResult = await this.walletService.atomicDebit(
-      senderId,
-      amount + feeKobo,
-    );
-    if (!debitResult) {
-      throw new CustomException(
-        'Insufficient funds',
-        400,
-        ErrorCodes.INSUFFICIENT_FUNDS,
-      );
-    }
-
-    try {
-      // Step B: Intra-bank SafeHaven NIP — sender subaccount → recipient subaccount.
-      // SAFEHAVEN_BANK_CODE is 999240 (sandbox) or 090286 (production).
-      const bankCode =
-        this.configService.get<string>('SAFEHAVEN_BANK_CODE') ?? '999240';
-
-      const enquiry = await this.safeHavenService.transfers().nameEnquiry({
-        bankCode,
-        accountNumber: recipientAccountNumber,
-      });
-      this.safeHavenAuditLog.log({
-        user_id: senderId,
-        operation_type: SafeHavenOperationType.NAME_ENQUIRY,
-        request_payload: { bankCode, accountNumber: recipientAccountNumber },
-        raw_response: enquiry as unknown as Record<string, unknown>,
-        outcome: 'success',
-        reference: enquiry.sessionId ?? null,
-      });
-
-      const bookTransferPayload = {
-        nameEnquiryReference: enquiry.sessionId,
-        debitAccountNumber: senderAccount.account_number,
-        beneficiaryAccountNumber: recipientAccountNumber,
-        beneficiaryAccountName: enquiry.accountName,
-        beneficiaryBankCode: bankCode,
-        amount: pendingTx.meta.amount_naira as number,
-        narration: pendingTx.description || 'BridgePay Transfer',
-        paymentReference: pendingTx.reference,
-        saveBeneficiary: false,
-      };
-      const safeHavenResponse = await this.safeHavenService
-        .transfers()
-        .transfer(bookTransferPayload);
-      this.safeHavenAuditLog.log({
-        user_id: senderId,
-        operation_type: SafeHavenOperationType.TRANSFER,
-        request_payload: bookTransferPayload as unknown as Record<
-          string,
-          unknown
-        >,
-        raw_response: safeHavenResponse as unknown as Record<string, unknown>,
-        outcome: safeHavenResponse.status === 'Failed' ? 'failed' : 'success',
-        reference: pendingTx.reference,
-      });
-
-      if (safeHavenResponse.status === 'Failed') {
-        throw new CustomException(
-          safeHavenResponse.message || 'Transfer rejected by provider',
-          400,
-          ErrorCodes.PROVIDER_ERROR,
-        );
-      }
-
-      // Step C: Credit recipient immediately — gives instant UX on both sides.
-      // The credit webhook will arrive shortly and hit the 11000 idempotency
-      // guard (BPT-CR-<ulid> already exists), so no double-credit.
-      const creditResult = await this.walletService.atomicCredit(
-        recipientId,
-        amount,
-      );
-
-      if (!creditResult) {
-        // Recipient wallet is missing — extremely unusual. SafeHaven transfer
-        // already went through, so we cannot rollback. Mark as needing review.
-        this.logger.error(
-          `Book transfer CRITICAL: SafeHaven transfer sent but recipient wallet missing — ref=${pendingTx.reference}, recipient=${recipientId}`,
-        );
-        pendingTx.status = TransactionStatus.COMPLETED;
-        pendingTx.balance = debitResult.balance;
-        pendingTx.fee = { ...fees };
-        pendingTx.meta = { ...pendingTx.meta, reconciliation_needed: true };
-        pendingTx.safehaven_request = bookTransferPayload as unknown as Record<
-          string,
-          unknown
-        >;
-        pendingTx.safehaven_response = safeHavenResponse as unknown as Record<
-          string,
-          unknown
-        >;
-        await pendingTx.save();
-        return this.formatTxResponse(pendingTx);
-      }
-
-      // Step D: Finalise sender's transaction
-      pendingTx.status = TransactionStatus.COMPLETED;
-      pendingTx.balance = debitResult.balance;
-      pendingTx.fee = { ...fees };
-      pendingTx.safehaven_request = bookTransferPayload as unknown as Record<
-        string,
-        unknown
-      >;
-      pendingTx.safehaven_response = safeHavenResponse as unknown as Record<
-        string,
-        unknown
-      >;
-      await pendingTx.save();
-
-      this.eventEmitter.emit(ReferralEvents.TRANSACTION_COMPLETED, {
-        user_id: senderId,
-        transaction_id: pendingTx._id.toString(),
-        bridgepay_fee_naira: fees.total_bridgepay,
-        amount_kobo: amount,
-      } satisfies ReferralTransactionCompletedPayload);
-
-      // Step E: Pre-create recipient's CREDIT transaction.
-      // Reference BPT-CR-<ulid> aligns with what the credit webhook's
-      // toCreditRef() derives, making the webhook arrival a no-op.
-      await this.transactionModel.create({
-        user_id: recipientId,
-        amount,
-        fee: {
-          bridgepay_fee: 0,
-          vat: 0,
-          safehaven_fee: 0,
-          safehaven_vat: 0,
-          safehaven_stamp_duty: 0,
-          total_bridgepay: 0,
-        },
-        balance: creditResult.balance,
-        currency_code: 'NGN',
-        description: pendingTx.description,
-        reference: pendingTx.reference.replace('BPT-DR-', 'BPT-CR-'),
-        type: TransactionType.BOOK_TRANSFER,
-        mode: TransactionMode.CREDIT,
-        status: TransactionStatus.COMPLETED,
-        recipient_id: senderId,
-        meta: {
-          sender_id: senderId,
-          sender_name:
-            `${sender.firstname ?? ''} ${sender.lastname ?? ''}`.trim() ||
-            'BridgePay User',
-          sender_account_number: senderAccount.account_number,
-          sender_bank_name: 'BridgePay',
-          amount_naira: (pendingTx.meta as Record<string, unknown>)
-            ?.amount_naira as number,
-          original_reference: pendingTx.reference,
-        },
-      });
-
-      this.logger.log(
-        `Book transfer completed: ref=${pendingTx.reference}, sender=${senderId}, amount=${amount} kobo`,
-      );
-
-      // Step F: Sweep the BridgePay fee to the master revenue account
-      if (fees.total_bridgepay > 0) {
-        this.executeFeeSweep(
-          senderId,
-          senderAccount.account_number,
-          fees.total_bridgepay,
-          pendingTx.reference,
-        ).catch((err) =>
-          this.logger.error(
-            `Critical: Fee sweep failed for ref=${pendingTx.reference}: ${err instanceof Error ? err.message : String(err)}`,
-          ),
-        );
-      }
-
-      await this.notificationService.enqueueNotification({
-        receiver_id: senderId,
-        activity_type: NotificationActivityType.TRANSFER,
-        title: 'Transfer Successful',
-        message: `Your transfer of ₦${pendingTx.meta.amount_naira} to ${pendingTx.meta.recipient_name} was successful.`,
-        reference_id: pendingTx._id.toString(),
-        reference_type: 'transaction',
-        metadata: {
-          balance: `₦${(pendingTx.balance / 100).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
-        },
-      });
-
-      await this.notificationService.enqueueNotification({
-        receiver_id: recipientId,
-        activity_type: NotificationActivityType.CREDIT,
-        title: 'Funds Received',
-        message: `You have received ₦${pendingTx.meta.amount_naira} from ${sender.firstname} ${sender.lastname}.`,
-        reference_id: pendingTx._id.toString(),
-        reference_type: 'transaction',
-        metadata: {
-          balance: `₦${(creditResult.balance / 100).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
-        },
-      });
-
-      // Immediate balance updates for both parties
-      this.notificationService.emitBalanceUpdate(senderId, pendingTx.balance);
-      this.notificationService.emitBalanceUpdate(
-        recipientId,
-        creditResult.balance,
-      );
-
-      return this.formatTxResponse(pendingTx);
-    } catch (error) {
-      // Re-credit the full debited amount (transfer + fee)
-      const feeKobo = Math.round(fees.total_bridgepay * 100);
-      await this.walletService.atomicCredit(senderId, amount + feeKobo);
-      this.logger.error(
-        `Book transfer failed, sender re-credited: ref=${pendingTx.reference}, error=${error instanceof Error ? error.message : String(error)}`,
-      );
-
-      pendingTx.status = TransactionStatus.FAILED;
-      pendingTx.meta = {
-        ...pendingTx.meta,
-        error: error instanceof Error ? error.message : String(error),
-      };
-      await pendingTx.save();
-
-      await this.notificationService.enqueueNotification({
-        receiver_id: senderId,
-        activity_type: NotificationActivityType.TRANSFER,
-        title: 'Transfer Failed',
-        message: `Your transfer of ₦${pendingTx.meta.amount_naira} to ${pendingTx.meta.recipient_name} failed. Your wallet has been re-credited.`,
-        reference_id: pendingTx._id.toString(),
-        reference_type: 'transaction',
-      });
-
-      throw error;
-    }
   }
 }

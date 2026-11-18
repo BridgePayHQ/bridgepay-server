@@ -1,4 +1,5 @@
 import * as moment from 'moment';
+import { koboToNaira, nairaToKobo } from '@common/utils/money.util';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
@@ -13,6 +14,7 @@ import {
 import { TransactionStatus } from '@common/schemas/status.schema';
 import { Account, AccountDocument } from '../../auth/schemas/account.schema';
 import { WalletService } from '../../wallets/services/wallet.service';
+import { WalletLedgerService } from '../../wallets/services/wallet-ledger.service';
 import { User, UserDocument } from '../../users/schemas/user.schema';
 import {
   Referral,
@@ -43,6 +45,7 @@ export class CommissionService {
     @InjectModel(User.name)
     private readonly userModel: Model<UserDocument>,
     private readonly walletService: WalletService,
+    private readonly walletLedger: WalletLedgerService,
     private readonly safeHavenService: SafeHavenService,
     private readonly configService: ConfigService,
     private readonly notificationService: NotificationService,
@@ -89,7 +92,7 @@ export class CommissionService {
     const rateInfo = this.getRate(referral, now);
     if (!rateInfo) return;
 
-    const bridgepayFeeKobo = Math.round(bridgepayFeeNaira * 100);
+    const bridgepayFeeKobo = nairaToKobo(bridgepayFeeNaira);
     if (bridgepayFeeKobo <= 0) return;
 
     const commissionKobo = Math.round(bridgepayFeeKobo * rateInfo.rate);
@@ -157,7 +160,7 @@ export class CommissionService {
           beneficiaryAccountNumber: referrerAccount.account_number,
           beneficiaryAccountName: enquiry.accountName,
           beneficiaryBankCode: bankCode,
-          amount: commissionKobo / 100,
+          amount: koboToNaira(commissionKobo),
           narration,
           paymentReference: payoutReference,
           saveBeneficiary: false,
@@ -182,10 +185,15 @@ export class CommissionService {
         period: rateInfo.period,
       });
 
-      // 5. Update balances and create internal transaction record
-      const creditResult = await this.walletService.atomicCredit(
+      // 5. The commission is a real SafeHaven transfer into the referrer's
+      // sub-account, so their balance follows SafeHaven (a sync; mocked:
+      // the amount is added to master once). commission_balance is not
+      // involved: commissions are paid straight to the main balance.
+      const creditResult = await this.walletLedger.creditReceived(
         referral.referrer_id,
+        payoutReference,
         commissionKobo,
+        `referral commission ${payoutReference}`,
       );
 
       if (creditResult) {
@@ -213,7 +221,7 @@ export class CommissionService {
         // Immediate balance update for the referrer
         this.notificationService.emitBalanceUpdate(
           referral.referrer_id,
-          creditResult.balance,
+          Math.max(0, creditResult.balance),
         );
       }
 

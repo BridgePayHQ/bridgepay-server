@@ -10,10 +10,28 @@ import cookieParser from 'cookie-parser';
 import * as bodyParser from 'body-parser';
 import { join } from 'path';
 import { AppModule } from './app.module';
+import {
+  DEFAULT_PRODUCTION_HOSTS,
+  describeTarget,
+  isProductionTarget,
+} from './app/wallets/wallet-master-migration';
 import { AppExceptionFilter } from './common/exceptions/app.exception-filter';
 import { ResponseInterceptor } from './common/interceptors/response.interceptor';
 import { XssSanitizationPipe } from './common/pipes/xss.pipe';
 import { winstonLogger } from './config/logger.config';
+import * as dns from 'dns';
+
+// On some Windows networks (IPv6 link-local DNS like fe80::1) Node's resolver
+// falls back to 127.0.0.1, which breaks mongodb+srv:// SRV lookups with
+// "querySrv ECONNREFUSED". If only loopback resolvers are visible, use public
+// ones. Override with DNS_SERVERS=1.1.1.1,8.8.8.8 if needed.
+const dnsOverride = process.env.DNS_SERVERS?.split(',').map((s) => s.trim());
+const onlyLoopbackDns = dns
+  .getServers()
+  .every((s) => s.startsWith('127.') || s === '::1');
+if (dnsOverride?.length || onlyLoopbackDns) {
+  dns.setServers(dnsOverride?.length ? dnsOverride : ['1.1.1.1', '8.8.8.8']);
+}
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -22,6 +40,22 @@ async function bootstrap() {
 
   const configService = app.get(ConfigService);
   const mainLogger = new Logger('Bootstrap');
+
+  // Never run a development or staging server (sandbox or mocked SafeHaven)
+  // against the production database: its jobs and dashboard syncs would
+  // write sandbox/mock answers onto real customers' wallets. Checked before
+  // listening, so no request, webhook or scheduled job runs.
+  const mongoUrl = configService.get<string>('MONGO_URL') ?? '';
+  if (
+    configService.get<string>('NODE_ENV') !== 'production' &&
+    isProductionTarget(describeTarget(mongoUrl), DEFAULT_PRODUCTION_HOSTS)
+  ) {
+    mainLogger.error(
+      `Refusing to start: NODE_ENV is "${configService.get<string>('NODE_ENV') ?? ''}" but MONGO_URL points at the production database (${describeTarget(mongoUrl).hosts.join(', ')}). Use the sandbox database for development.`,
+    );
+    await app.close();
+    process.exit(1);
+  }
 
   // Serve static assets from the public folder
   app.useStaticAssets(join(process.cwd(), 'public'), {

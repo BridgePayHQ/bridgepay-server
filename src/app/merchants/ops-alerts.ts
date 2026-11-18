@@ -12,6 +12,14 @@ export enum OpsAlertKind {
   GIFT_REVIEW = 'gift_review',
   DOCUMENT_REVIEW = 'document_review',
   CLOSURE_REQUESTED = 'closure_requested',
+  /** A user's credit webhook SafeHaven's statement never confirmed (P0.6). */
+  CONSUMER_CREDIT_UNCONFIRMED = 'consumer_credit_unconfirmed',
+  /** A user's wallet below zero after a SafeHaven charge (P0.8). */
+  WALLET_OVERDRAWN = 'wallet_overdrawn',
+  /** A customer's money held (transfer, payment request, gift) or a refund not back, needing a person. */
+  CONSUMER_MONEY_HELD = 'consumer_money_held',
+  /** A customer fee or penalty sweep SafeHaven never settled. */
+  CONSUMER_SWEEP_STUCK = 'consumer_sweep_stuck',
 }
 
 /** Headings in the email, in this order. */
@@ -23,6 +31,11 @@ export const OPS_ALERT_HEADINGS: Record<OpsAlertKind, string> = {
   [OpsAlertKind.ORGANISATION_PENDING]: 'Organisations waiting for approval',
   [OpsAlertKind.DOCUMENT_REVIEW]: 'Documents to check',
   [OpsAlertKind.CLOSURE_REQUESTED]: 'Organisations asking to close',
+  [OpsAlertKind.CONSUMER_CREDIT_UNCONFIRMED]:
+    'Customer credits SafeHaven hasn’t confirmed (nothing credited)',
+  [OpsAlertKind.WALLET_OVERDRAWN]: 'Customer wallets below zero',
+  [OpsAlertKind.CONSUMER_MONEY_HELD]: 'Customer money held or refunds not back (still being checked with SafeHaven)',
+  [OpsAlertKind.CONSUMER_SWEEP_STUCK]: 'Customer fee sweeps SafeHaven hasn’t settled',
 };
 
 export interface OpsAlertItem {
@@ -31,6 +44,12 @@ export interface OpsAlertItem {
   merchant_id: string;
   /** One line for the email, without the organisation's name. */
   summary: string;
+  /**
+   * For items that aren't an organisation's (customer wallets): the name
+   * shown instead of the organisation's, and the admin app path linked.
+   */
+  label?: string;
+  link_path?: string;
 }
 
 export function naira(kobo: number): string {
@@ -86,9 +105,9 @@ export function buildOpsDigest(
     : 'These need someone from operations:';
 
   const name = (i: OpsAlertItem) =>
-    opts.merchantNames.get(i.merchant_id) ?? 'Unknown organisation';
+    i.label ?? opts.merchantNames.get(i.merchant_id) ?? 'Unknown organisation';
   const link = (i: OpsAlertItem) =>
-    base ? `${base}/organisations/${i.merchant_id}` : null;
+    base ? `${base}${i.link_path ?? `/organisations/${i.merchant_id}`}` : null;
 
   const text = [
     intro,

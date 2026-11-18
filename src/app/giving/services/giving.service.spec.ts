@@ -12,7 +12,7 @@ import { TierService } from '../../master/kyc/services/tier.service';
 import { NotificationService } from '../../notifications/notification.service';
 import { Transaction } from '../../transactions/schemas/transaction.schema';
 import { User } from '../../users/schemas/user.schema';
-import { WalletService } from '../../wallets/services/wallet.service';
+import { WalletLedgerService } from '../../wallets/services/wallet-ledger.service';
 import { DonationsService } from '../../merchants/services/donations.service';
 import {
   Merchant,
@@ -22,6 +22,7 @@ import {
 import { Purpose } from '../../merchants/schemas/purpose.schema';
 import { TransactionStatus } from '@common/schemas/status.schema';
 import { GivingService } from './giving.service';
+import { SavingsLedgerService } from '../../savings/services/savings-ledger.service';
 
 const organisationId = new Types.ObjectId();
 
@@ -48,7 +49,8 @@ describe('GivingService: who donors can find and give to', () => {
     updateOne: jest.fn(),
   };
   const userModel = { findById: jest.fn() };
-  const walletService = { atomicDebit: jest.fn(), atomicCredit: jest.fn() };
+  /** The wallet ledger: live sync + guarded hold, then capture or release. */
+  const ledger = { reserve: jest.fn(), release: jest.fn(), capture: jest.fn() };
   const accountModel = { findOne: jest.fn() };
   const tierService = {
     checkTransactionLimit: jest.fn(),
@@ -57,6 +59,8 @@ describe('GivingService: who donors can find and give to', () => {
   const bank = { nameEnquiry: jest.fn(), transfer: jest.fn() };
   const donationsService = { record: jest.fn() };
   let service: GivingService;
+
+  const notificationService = { enqueueNotification: jest.fn() };
 
   beforeEach(async () => {
     jest.clearAllMocks();
@@ -79,12 +83,16 @@ describe('GivingService: who donors can find and give to', () => {
         { provide: getModelToken(Merchant.name), useValue: merchantModel },
         { provide: getModelToken(Purpose.name), useValue: purposeModel },
         { provide: ConfigService, useValue: { get: jest.fn() } },
-        { provide: WalletService, useValue: walletService },
+        { provide: WalletLedgerService, useValue: ledger },
         { provide: TierService, useValue: tierService },
         { provide: SafeHavenService, useValue: { transfers: () => bank } },
         { provide: SafeHavenAuditLogService, useValue: { log: jest.fn() } },
-        { provide: NotificationService, useValue: {} },
+        { provide: NotificationService, useValue: notificationService },
         { provide: DonationsService, useValue: donationsService },
+        {
+          provide: SavingsLedgerService,
+          useValue: { insufficientFunds: jest.fn().mockResolvedValue(new Error('INSUFFICIENT_FUNDS')) },
+        },
       ],
     }).compile();
     service = moduleRef.get(GivingService);
@@ -145,11 +153,11 @@ describe('GivingService: who donors can find and give to', () => {
       ),
     ).rejects.toBeInstanceOf(NotFoundException);
 
-    expect(walletService.atomicDebit).not.toHaveBeenCalled();
+    expect(ledger.reserve).not.toHaveBeenCalled();
     expect(transactionModel.create).not.toHaveBeenCalled();
   });
 
-  describe('when the bank call fails after the donor was debited', () => {
+  describe('when the bank call fails after the donor’s money was held', () => {
     const userId = new Types.ObjectId().toString();
     const purposeId = new Types.ObjectId();
     const txId = new Types.ObjectId();
@@ -184,21 +192,23 @@ describe('GivingService: who donors can find and give to', () => {
       tierService.checkDailyVolume.mockResolvedValue({ allowed: true });
       accountModel.findOne.mockResolvedValue({ account_number: '0100000001' });
       transactionModel.create.mockResolvedValue({ _id: txId, meta: {} });
-      walletService.atomicDebit.mockResolvedValue({ balance: 1_000_000 });
+      ledger.reserve.mockResolvedValue({ held: true, wallet: { balance: 1_000_000 } });
+      ledger.capture.mockResolvedValue({ done: true, wallet: { balance: 500_000 } });
       bank.nameEnquiry.mockResolvedValue({
         sessionId: 'sess-1',
         accountName: 'GRACE CHAPEL LAGOS',
       });
     });
 
-    it('gives the money back when the bank refuses the transfer', async () => {
+    it('releases the hold when the bank refuses the transfer', async () => {
       bank.transfer.mockRejectedValue(
         new BadRequestException('Invalid Account'),
       );
 
       await expect(give()).rejects.toThrow(/couldn’t send this gift/);
 
-      expect(walletService.atomicCredit).toHaveBeenCalledWith(userId, 500_000);
+      expect(ledger.release).toHaveBeenCalledWith(expect.stringMatching(/^BPD-/), expect.any(String));
+      expect(ledger.capture).not.toHaveBeenCalled();
       expect(statusWrites()).toEqual([
         expect.objectContaining({ status: TransactionStatus.FAILED }),
       ]);
@@ -210,13 +220,14 @@ describe('GivingService: who donors can find and give to', () => {
 
       await expect(give()).rejects.toThrow(/couldn’t confirm with the bank/);
 
-      // Not refunded, not failed: the gift stays PROCESSING for the recovery job.
-      expect(walletService.atomicCredit).not.toHaveBeenCalled();
+      // Not released, not failed: the gift stays PROCESSING (held) for the recovery job.
+      expect(ledger.release).not.toHaveBeenCalled();
+      expect(ledger.capture).not.toHaveBeenCalled();
       expect(statusWrites()).toEqual([]);
       expect(donationsService.record).not.toHaveBeenCalled();
     });
 
-    it('never refunds once the bank has accepted, even if saving afterwards fails', async () => {
+    it('never releases once the bank has accepted, even if saving afterwards fails', async () => {
       bank.transfer.mockResolvedValue({
         status: 'Completed',
         reference: 'SH-REF-1',
@@ -228,18 +239,66 @@ describe('GivingService: who donors can find and give to', () => {
 
       await expect(give()).rejects.toThrow('mongo down');
 
-      // Held as PROCESSING for the recovery job: no refund, no FAILED.
-      expect(walletService.atomicCredit).not.toHaveBeenCalled();
+      // PROCESSING for the recovery job: never released, never FAILED.
+      expect(ledger.release).not.toHaveBeenCalled();
       expect(statusWrites()).toEqual([]);
     });
 
-    it('gives the money back when the failure came before any transfer was requested', async () => {
+    it('does not book a gift SafeHaven answered "Pending": it waits for the status query', async () => {
+      bank.transfer.mockResolvedValue({
+        status: 'Pending',
+        reference: 'SH-REF-2',
+        sessionId: 'sess-transfer-2',
+      });
+      transactionModel.create.mockResolvedValue({
+        _id: txId,
+        meta: {},
+        save: jest.fn(),
+        toObject: () => ({
+          _id: txId,
+          reference: 'BPD-X',
+          amount: 500_000,
+          meta: {},
+        }),
+      });
+
+      const view = await give();
+
+      expect(view.status).toBe('processing');
+      // Not booked for the organisation, not captured, not released.
+      expect(donationsService.record).not.toHaveBeenCalled();
+      expect(ledger.release).not.toHaveBeenCalled();
+      expect(ledger.capture).not.toHaveBeenCalled();
+      expect(statusWrites()).toEqual([]);
+      // Flagged so the recovery job settles it by status query.
+      expect(transactionModel.updateOne).toHaveBeenCalledWith(
+        { _id: txId },
+        {
+          $set: expect.objectContaining({
+            'meta.awaiting_bank': true,
+            'meta.provider_status': 'Pending',
+            'meta.provider_session_id': 'sess-transfer-2',
+          }) as unknown,
+        },
+      );
+    });
+
+    it('releases the hold when the failure came before any transfer was requested', async () => {
       bank.nameEnquiry.mockRejectedValue(new Error('socket hang up'));
 
       await expect(give()).rejects.toThrow(/couldn’t send this gift/);
 
       expect(bank.transfer).not.toHaveBeenCalled();
-      expect(walletService.atomicCredit).toHaveBeenCalledWith(userId, 500_000);
+      expect(ledger.release).toHaveBeenCalledWith(expect.stringMatching(/^BPD-/), expect.any(String));
+    });
+
+    it('refuses with the shortfall when the hold is refused (nothing sent)', async () => {
+      ledger.reserve.mockResolvedValue({ held: false, wallet: { balance: 100 }, reason: 'insufficient' });
+      await expect(give()).rejects.toThrow('INSUFFICIENT_FUNDS');
+      expect(bank.transfer).not.toHaveBeenCalled();
+      expect(statusWrites()).toEqual([
+        expect.objectContaining({ status: TransactionStatus.FAILED }),
+      ]);
     });
   });
 });

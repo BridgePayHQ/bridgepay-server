@@ -34,6 +34,17 @@ import {
   MerchantOpsAlert,
   MerchantOpsAlertDocument,
 } from '../schemas/merchant-ops-alert.schema';
+import { Wallet, WalletDocument } from '../../wallets/schemas/wallet.schema';
+import {
+  Transaction,
+  TransactionDocument,
+} from '../../transactions/schemas/transaction.schema';
+import {
+  CONSUMER_CREDIT_OPEN_FOR_OPS,
+  ConsumerCreditStatus,
+  ConsumerPendingCredit,
+  ConsumerPendingCreditDocument,
+} from '../../webhooks/schemas/consumer-pending-credit.schema';
 import {
   buildOpsDigest,
   naira,
@@ -41,6 +52,17 @@ import {
   OpsAlertKind,
   parseAlertRecipients,
 } from '../ops-alerts';
+
+import {
+  ConsumerFeeSweep,
+  ConsumerFeeSweepDocument,
+  ConsumerFeeSweepStatus,
+} from '../../transfers/schemas/consumer-fee-sweep.schema';
+import {
+  PenaltySweepStatus,
+  SavingsPenaltySweep,
+  SavingsPenaltySweepDocument,
+} from '../../savings/schemas/savings-penalty-sweep.schema';
 
 /** Items listed per kind in one email; the rest are counted. */
 const PER_KIND = 25;
@@ -79,6 +101,16 @@ export class MerchantOpsAlertsService {
     private readonly donationModel: Model<DonationDocument>,
     @InjectModel(MerchantKycDocument.name)
     private readonly documentModel: Model<MerchantKycDocumentDocument>,
+    @InjectModel(ConsumerPendingCredit.name)
+    private readonly consumerCreditModel: Model<ConsumerPendingCreditDocument>,
+    @InjectModel(Wallet.name)
+    private readonly walletModel: Model<WalletDocument>,
+    @InjectModel(Transaction.name)
+    private readonly transactionModel: Model<TransactionDocument>,
+    @InjectModel(ConsumerFeeSweep.name)
+    private readonly consumerFeeSweepModel: Model<ConsumerFeeSweepDocument>,
+    @InjectModel(SavingsPenaltySweep.name)
+    private readonly penaltySweepModel: Model<SavingsPenaltySweepDocument>,
     private readonly mailService: MailService,
     private readonly configService: ConfigService,
   ) {}
@@ -166,6 +198,10 @@ export class MerchantOpsAlertsService {
       this.organisationsPending(),
       this.documentsToCheck(),
       this.closureRequests(),
+      this.consumerCreditsUnconfirmed(),
+      this.walletsOverdrawn(),
+      this.consumerMoneyHeld(),
+      this.consumerSweepsStuck(),
     ]);
     const totals = Object.fromEntries(
       groups.map((g) => [g.kind, g.total]),
@@ -356,6 +392,151 @@ export class MerchantOpsAlertsService {
         summary: `asked to close${m.closure_reason ? `: ${m.closure_reason}` : ''}`,
       })),
     };
+  }
+
+  private async consumerCreditsUnconfirmed(): Promise<OpenGroup> {
+    const kind = OpsAlertKind.CONSUMER_CREDIT_UNCONFIRMED;
+    const filter = { status: { $in: CONSUMER_CREDIT_OPEN_FOR_OPS } };
+    const [docs, total] = await Promise.all([
+      this.consumerCreditModel
+        .find(filter)
+        .sort({ created_at: 1 })
+        .limit(PER_KIND)
+        .lean(),
+      this.consumerCreditModel.countDocuments(filter),
+    ]);
+    return {
+      kind,
+      total,
+      items: docs.map((c) => ({
+        kind,
+        ref_id: String(c._id),
+        merchant_id: c.user_id,
+        label: `Customer ${c.account_number ?? c.user_id}`,
+        link_path: `/users/${c.user_id}`,
+        summary:
+          c.status === ConsumerCreditStatus.NEEDS_REVIEW
+            ? `${naira(c.confirmed_amount_kobo ?? c.claimed_amount_kobo)} (${c.reference}): ${c.last_error ?? 'booking interrupted'}`
+            : `${naira(c.claimed_amount_kobo)} announced${c.sender_name ? ` from ${c.sender_name}` : ''} (${c.reference}), not on SafeHaven’s statement`,
+      })),
+    };
+  }
+
+  /**
+   * Customer money a person should look at: a transfer, payment-request
+   * funding or gift still held after 24 hours, or a refund not back. The
+   * jobs keep asking SafeHaven (and retrying refunds); this makes sure
+   * someone knows.
+   */
+  private async consumerMoneyHeld(): Promise<OpenGroup> {
+    const kind = OpsAlertKind.CONSUMER_MONEY_HELD;
+    const filter = {
+      // Held for a person, or reversed after completing with the fee due back.
+      status: { $in: ['processing', 'reversed'] },
+      'meta.needs_review': true,
+    };
+    const [docs, total] = await Promise.all([
+      this.transactionModel
+        .find(filter)
+        .sort({ created_at: 1 })
+        .limit(PER_KIND)
+        .select('_id user_id reference type mode amount meta.review_reason meta.recipient_name')
+        .lean(),
+      this.transactionModel.countDocuments(filter),
+    ]);
+    return {
+      kind,
+      total,
+      items: docs.map((t) => ({
+        kind,
+        ref_id: String(t._id),
+        merchant_id: t.user_id,
+        label: `Customer ${t.user_id}`,
+        link_path: `/users/${t.user_id}`,
+        summary: `${t.type} ${naira(t.amount)}${t.meta?.recipient_name ? ` to ${String(t.meta.recipient_name)}` : ''} (${t.reference}): ${String(t.meta?.review_reason ?? 'needs a person')}`,
+      })),
+    };
+  }
+
+  /**
+   * Customer fee and penalty sweeps that didn't settle: in review, or a fee
+   * sweep that used up its retries. The fee stays owed (not spendable) until
+   * settled, so a stuck one quietly lowers the user's balance.
+   */
+  private async consumerSweepsStuck(): Promise<OpenGroup> {
+    const kind = OpsAlertKind.CONSUMER_SWEEP_STUCK;
+    const feeFilter = {
+      $or: [
+        { status: ConsumerFeeSweepStatus.NEEDS_REVIEW },
+        { status: ConsumerFeeSweepStatus.FAILED, next_attempt_at: null },
+      ],
+    };
+    const penaltyFilter = { status: PenaltySweepStatus.NEEDS_REVIEW };
+    const [fees, feeTotal, penalties, penaltyTotal] = await Promise.all([
+      this.consumerFeeSweepModel.find(feeFilter).sort({ created_at: 1 }).limit(PER_KIND).lean(),
+      this.consumerFeeSweepModel.countDocuments(feeFilter),
+      this.penaltySweepModel.find(penaltyFilter).sort({ created_at: 1 }).limit(PER_KIND).lean(),
+      this.penaltySweepModel.countDocuments(penaltyFilter),
+    ]);
+    const items: OpsAlertItem[] = [
+      ...fees.map((f) => ({
+        kind,
+        ref_id: `fee:${String(f._id)}`,
+        merchant_id: f.user_id,
+        label: `Customer ${f.user_id}`,
+        link_path: `/users/${f.user_id}`,
+        summary: `fee ${naira(f.amount_kobo)} for ${f.source_reference} (${f.status}, ${f.attempts} attempts): ${f.failure_reason ?? ''}`,
+      })),
+      ...penalties.map((p) => ({
+        kind,
+        ref_id: `penalty:${String(p._id)}`,
+        merchant_id: p.user_id,
+        label: `Customer ${p.user_id}`,
+        link_path: `/users/${p.user_id}`,
+        summary: `savings penalty ${naira(p.amount_kobo)} (${p.reference}): ${p.failure_reason ?? 'in review'}`,
+      })),
+    ];
+    return { kind, total: feeTotal + penaltyTotal, items };
+  }
+
+  /**
+   * Wallets whose available balance is below zero: SafeHaven holds less
+   * than the user's savings + holds + owed fees (WALLET_BALANCE_MODEL.md),
+   * e.g. after a SafeHaven charge (P0.8). One alert per overdrawing debit,
+   * so a wallet that recovers and goes negative again is announced again.
+   */
+  private async walletsOverdrawn(): Promise<OpenGroup> {
+    const kind = OpsAlertKind.WALLET_OVERDRAWN;
+    const filter = { balance: { $lt: 0 } };
+    const [wallets, total] = await Promise.all([
+      this.walletModel
+        .find(filter)
+        .sort({ balance: 1 })
+        .limit(PER_KIND)
+        .select('user_id balance')
+        .lean(),
+      this.walletModel.countDocuments(filter),
+    ]);
+    const items = await Promise.all(
+      wallets.map(async (w) => {
+        const debit = await this.transactionModel
+          .findOne({ user_id: w.user_id, 'meta.overdrawn': true })
+          .sort({ created_at: -1 })
+          .select('_id reference')
+          .lean();
+        return {
+          kind,
+          ref_id: debit ? String(debit._id) : `wallet:${String(w._id)}`,
+          merchant_id: w.user_id,
+          label: `Customer ${w.user_id}`,
+          link_path: `/users/${w.user_id}`,
+          // Available = SafeHaven − savings − holds − owed: below zero means
+          // SafeHaven holds less than the user's savings, holds and fees owed.
+          summary: `available balance at ${naira(w.balance)}${debit ? ` after SafeHaven charge ${debit.reference}` : ''}: SafeHaven holds less than this user's savings, holds and fees owed`,
+        };
+      }),
+    );
+    return { kind, total, items };
   }
 
   private async send(
