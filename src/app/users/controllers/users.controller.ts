@@ -238,6 +238,7 @@ export class UsersController {
   }
 
   @Patch('pin/change')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @ApiOperation({ summary: 'Change transaction PIN' })
   @HateoasLinks((_, req) => ({
     'forgot-pin': {
@@ -256,6 +257,7 @@ export class UsersController {
   }
 
   @Post('pin/forgot')
+  @Throttle({ default: { limit: 3, ttl: 60_000 } })
   @ApiOperation({ summary: 'Initiate transaction PIN reset' })
   @HttpCode(HttpStatus.OK)
   @HateoasLinks((_, req) => ({
@@ -311,6 +313,7 @@ export class UsersController {
   }
 
   @Post('pin/reset')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @ApiOperation({ summary: 'Reset transaction PIN with OTP' })
   @HttpCode(HttpStatus.OK)
   @HateoasLinks((_, req) => ({

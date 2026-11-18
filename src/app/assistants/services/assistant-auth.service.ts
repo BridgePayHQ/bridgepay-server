@@ -12,6 +12,7 @@ import { Model } from 'mongoose';
 import { JwtService } from '@nestjs/jwt';
 import { AuthException } from '@common/exceptions/auth.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
+import { verifyTransactionPin } from '@common/utils/transaction-pin-attempts';
 import { UserStatus } from '@common/enums/status.enum';
 import { UserRole } from '@common/enums/roles.enum';
 import { Assistant, AssistantDocument } from '../schemas/assistant.schema';
@@ -212,10 +213,12 @@ export class AssistantAuthService {
         throw new AuthException('Transaction PIN is not set up.', ErrorCodes.VALIDATION_ERROR);
       }
 
-      const pinMatches = await bcrypt.compare(code, assistant.transaction_pin);
-      if (!pinMatches) {
-        throw new AuthException('Incorrect PIN.', ErrorCodes.INVALID_CREDENTIALS);
-      }
+      await verifyTransactionPin(
+        this.assistantModel,
+        assistant._id,
+        assistant.transaction_pin,
+        code,
+      );
 
       await this.assistantModel.updateOne(
         { _id: assistant._id },

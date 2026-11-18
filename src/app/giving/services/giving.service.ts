@@ -1,4 +1,4 @@
-import * as bcrypt from 'bcrypt';
+import { verifyTransactionPin } from '@common/utils/transaction-pin-attempts';
 import { formatKobo, koboToNaira } from '@common/utils/money.util';
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -6,7 +6,6 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import type { PaginateModel } from 'mongoose';
 import { ulid } from 'ulid';
-import { AuthException } from '@common/exceptions/auth.exception';
 import { CustomException } from '@common/exceptions/custom.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
@@ -159,12 +158,7 @@ export class GivingService {
         ErrorCodes.VALIDATION_ERROR,
       );
     }
-    if (!(await bcrypt.compare(dto.pin, user.transaction_pin))) {
-      throw new AuthException(
-        'Incorrect transaction PIN.',
-        ErrorCodes.INVALID_CREDENTIALS,
-      );
-    }
+    await verifyTransactionPin(this.userModel, userId, user.transaction_pin, dto.pin);
 
     const purpose = await this.purposeModel.findOne({
       _id: dto.purpose_id,

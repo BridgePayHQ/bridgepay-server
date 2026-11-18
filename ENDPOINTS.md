@@ -883,6 +883,10 @@ Set the first transaction PIN. If a PIN already exists this returns `409 Conflic
   { "status": "success", "message": "Transaction PIN created successfully" }
   ```
 
+### 2.33-limits PIN attempt limits
+
+Every feature that accepts a transaction PIN (transfers, giving, savings, PIN login, verify and change) shares one counter. A wrong PIN returns `403` with `code: 1002` and the attempts left. The fifth wrong PIN locks it and returns `429` with `code: 5010` and `details.retry_after_seconds`. The lock lasts 15 minutes, doubles each time up to 24 hours, and is cleared by a correct PIN after it ends or by a PIN reset. A PIN reset code is cancelled after 5 wrong tries.
+
 ### 2.33a PIN: Verify
 
 Checks the transaction PIN without changing it. The mobile app calls this before saving the PIN behind Face ID / fingerprint for biometric payments. Limited to 5 tries a minute.

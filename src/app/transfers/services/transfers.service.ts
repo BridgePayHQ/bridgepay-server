@@ -5,7 +5,7 @@ import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ConfigService } from '@nestjs/config';
 import { Model } from 'mongoose';
-import * as bcrypt from 'bcrypt';
+import { verifyTransactionPin } from '@common/utils/transaction-pin-attempts';
 import { ulid } from 'ulid';
 
 import { User, UserDocument } from '../../users/schemas/user.schema';
@@ -20,7 +20,6 @@ import {
 } from '../../transactions/schemas/transaction.schema';
 import { TransactionStatus } from '@common/schemas/status.schema';
 import { UsersService } from '../../users/services/users.service';
-import { AuthException } from '@common/exceptions/auth.exception';
 import { CustomException } from '@common/exceptions/custom.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
@@ -440,13 +439,12 @@ export class TransfersService {
         );
       }
 
-      const pinMatch = await bcrypt.compare(dto.pin, sender.transaction_pin);
-      if (!pinMatch) {
-        throw new AuthException(
-          'Incorrect transaction PIN',
-          ErrorCodes.INVALID_CREDENTIALS,
-        );
-      }
+      await verifyTransactionPin(
+        this.userModel,
+        senderId,
+        sender.transaction_pin,
+        dto.pin,
+      );
     } catch (err) {
       await this.transactionModel.findByIdAndUpdate(pendingTx._id, {
         $set: { status: TransactionStatus.PENDING },

@@ -2,8 +2,7 @@ import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
-import * as bcrypt from 'bcrypt';
-import { AuthException } from '@common/exceptions/auth.exception';
+import { verifyTransactionPin } from '@common/utils/transaction-pin-attempts';
 import { CustomException } from '@common/exceptions/custom.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { UserStatus } from '@common/enums/status.enum';
@@ -82,9 +81,7 @@ export class SavingsAccessService {
   }
 
   /**
-   * Same check as transfers (TransfersService.confirmTransfer) and gifts.
-   * NOTE: consumer PINs have no attempt counter today; when one is added
-   * for transfers, call it from here too so savings share it (plan D7).
+   * Same check and attempt limit as transfers and gifts (plan D7).
    */
   private async checkPin(user: UserDocument, pin: string): Promise<void> {
     if (!user.transaction_pin) {
@@ -94,11 +91,6 @@ export class SavingsAccessService {
         ErrorCodes.PIN_REQUIRED,
       );
     }
-    if (!(await bcrypt.compare(pin, user.transaction_pin))) {
-      throw new AuthException(
-        'Incorrect transaction PIN',
-        ErrorCodes.INVALID_CREDENTIALS,
-      );
-    }
+    await verifyTransactionPin(this.userModel, user._id, user.transaction_pin, pin);
   }
 }

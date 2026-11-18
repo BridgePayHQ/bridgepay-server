@@ -12,6 +12,7 @@ import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import { AuthException } from '@common/exceptions/auth.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
+import { verifyTransactionPin } from '@common/utils/transaction-pin-attempts';
 import { UserStatus } from '@common/enums/status.enum';
 import { User, UserDocument } from '../../users/schemas/user.schema';
 import { OtpService } from './otp.service';
@@ -206,10 +207,7 @@ export class AuthService {
         throw new AuthException('Transaction PIN is not set up.', ErrorCodes.VALIDATION_ERROR);
       }
 
-      const pinMatches = await bcrypt.compare(code, user.transaction_pin);
-      if (!pinMatches) {
-        throw new AuthException('Incorrect PIN.', ErrorCodes.INVALID_CREDENTIALS);
-      }
+      await verifyTransactionPin(this.userModel, user._id, user.transaction_pin, code);
 
       await this.userModel.updateOne({ _id: user._id }, { $set: { last_login: moment.utc().toDate() } });
     } else if (method === 'totp') {
