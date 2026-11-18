@@ -1,0 +1,201 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { InjectModel } from '@nestjs/mongoose';
+import { Cron, CronExpression } from '@nestjs/schedule';
+import { Model } from 'mongoose';
+import { formatKobo } from '@common/utils/money.util';
+import { TransactionStatus } from '@common/schemas/status.schema';
+import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
+import type { VasPayment } from '@common/http/safehaven/resources/vas/vas.resource';
+import {
+  Transaction,
+  TransactionDocument,
+} from '../../transactions/schemas/transaction.schema';
+import { WalletLedgerService } from '../../wallets/services/wallet-ledger.service';
+import { NotificationService } from '../../notifications/notification.service';
+import { NotificationActivityType } from '../../notifications/schemas/notification.schema';
+import { isSafeHavenMocked } from '../../merchants/safehaven-mock';
+import {
+  REVIEW_AFTER_MS,
+  nextStatusCheckAt,
+} from '../../merchants/services/merchant-ledger-recovery.service';
+import { isPrepaid, readVasOutcome } from '../bills.util';
+
+/** Leaves time for the request that created the bill to finish on its own. */
+const STUCK_AFTER_MS = 2 * 60 * 1_000;
+
+export type BillTransaction = Pick<
+  Transaction,
+  'user_id' | 'amount' | 'reference' | 'meta' | 'created_at'
+> & { _id: unknown };
+
+/**
+ * Moves a bill out of PROCESSING. The customer's money stays held until
+ * SafeHaven gives a definite answer: it is released only when SafeHaven shows
+ * the money is safe, and an unclear result goes to a person after 24 hours.
+ */
+@Injectable()
+export class BillSettlementService {
+  private readonly logger = new Logger(BillSettlementService.name);
+
+  constructor(
+    @InjectModel(Transaction.name)
+    private readonly transactionModel: Model<TransactionDocument>,
+    private readonly configService: ConfigService,
+    private readonly ledger: WalletLedgerService,
+    private readonly safeHavenService: SafeHavenService,
+    private readonly notificationService: NotificationService,
+  ) {}
+
+  /** Acts on a SafeHaven answer. A pending answer changes nothing. */
+  async apply(tx: BillTransaction, answer: VasPayment): Promise<void> {
+    const outcome = readVasOutcome(answer, isPrepaid(tx.meta?.vend_type));
+    if (outcome === 'completed') await this.complete(tx, answer);
+    else if (outcome === 'failed') {
+      await this.fail(tx, `SafeHaven reported ${answer.transactionStatus ?? answer.status}`);
+    }
+  }
+
+  async complete(tx: BillTransaction, answer: VasPayment): Promise<void> {
+    const won = await this.claim(tx, TransactionStatus.COMPLETED, {
+      transaction_status: 'completed',
+      'meta.provider_id': answer.id ?? answer._id ?? null,
+      'meta.provider_reference': answer.reference ?? null,
+      'meta.provider_status': answer.transactionStatus ?? answer.status ?? null,
+      ...(answer.utilityToken && { 'meta.utility_token': answer.utilityToken }),
+    });
+    if (!won) return;
+
+    // If this stops here, the ledger's recovery captures the completed payment.
+    const captured = await this.ledger.capture(tx.reference, { takenKobo: tx.amount });
+    if (captured.wallet) {
+      await this.transactionModel.updateOne(
+        { _id: tx._id },
+        {
+          $set: {
+            balance: captured.wallet.balance,
+            previous_balance: captured.wallet.balance + tx.amount,
+          },
+        },
+      );
+    }
+    this.notify(tx, 'successful', `was successful.`);
+  }
+
+  /** Only for a payment that certainly did not take the customer's money. */
+  async fail(tx: BillTransaction, reason: string, notify = true): Promise<void> {
+    const won = await this.claim(tx, TransactionStatus.FAILED, {
+      transaction_status: reason.slice(0, 200),
+    });
+    if (!won) return;
+    await this.ledger.release(tx.reference, reason);
+    if (notify) {
+      this.notify(tx, 'failed', `didn’t go through. Your money is back in your wallet.`);
+    }
+  }
+
+  @Cron(CronExpression.EVERY_MINUTE)
+  async recoverBills(now = new Date()): Promise<void> {
+    const bills = await this.transactionModel
+      .find({
+        status: TransactionStatus.PROCESSING,
+        'meta.bill': true,
+        'meta.needs_review': { $ne: true },
+        $or: [
+          { created_at: { $lt: new Date(now.getTime() - STUCK_AFTER_MS) } },
+          { 'meta.awaiting_provider': true },
+        ],
+      })
+      .limit(200)
+      .lean<BillTransaction[]>();
+    for (const bill of bills) {
+      try {
+        await this.recoverOne(bill, now);
+      } catch (err) {
+        this.logger.warn(`Could not recover bill ${bill.reference}`, err);
+      }
+    }
+  }
+
+  async recoverOne(tx: BillTransaction, now = new Date()): Promise<void> {
+    if (isSafeHavenMocked(this.configService)) {
+      await this.complete(tx, { status: 'successful', utilityToken: mockToken(tx) });
+      return;
+    }
+
+    const checks = Number(tx.meta?.status_checks ?? 0);
+    const last = tx.meta?.last_status_check_at
+      ? new Date(tx.meta.last_status_check_at as string)
+      : null;
+    if (nextStatusCheckAt(checks, last, tx.created_at) <= now) {
+      await this.transactionModel.updateOne(
+        { _id: tx._id },
+        {
+          $set: {
+            'meta.status_checks': checks + 1,
+            'meta.last_status_check_at': now.toISOString(),
+          },
+        },
+      );
+      try {
+        const answer = await this.safeHavenService.vas().transaction(tx.reference);
+        await this.apply(tx, answer);
+      } catch (err) {
+        // "Not found" proves nothing: the payment may still have gone through.
+        this.logger.warn(`Bill ${tx.reference}: status check failed`, err);
+      }
+    }
+
+    if (now.getTime() - tx.created_at.getTime() <= REVIEW_AFTER_MS) return;
+    const parked = await this.transactionModel.updateOne(
+      {
+        _id: tx._id,
+        status: TransactionStatus.PROCESSING,
+        'meta.needs_review': { $ne: true },
+      },
+      {
+        $set: {
+          'meta.needs_review': true,
+          'meta.review_reason': 'No final status from SafeHaven within 24 hours',
+        },
+      },
+    );
+    if (parked.modifiedCount !== 1) return;
+    this.logger.error(`Bill ${tx.reference} needs review`);
+    this.notify(
+      tx,
+      'being checked',
+      `is taking longer than expected. Your money is safe while BridgePay checks it.`,
+    );
+  }
+
+  private async claim(
+    tx: BillTransaction,
+    to: TransactionStatus,
+    set: Record<string, unknown>,
+  ): Promise<boolean> {
+    const result = await this.transactionModel.updateOne(
+      { _id: tx._id, status: TransactionStatus.PROCESSING },
+      { $set: { status: to, 'meta.awaiting_provider': false, ...set } },
+    );
+    return result.modifiedCount === 1;
+  }
+
+  private notify(tx: BillTransaction, outcome: string, ending: string): void {
+    const label = String(tx.meta?.bill_label ?? 'Bill');
+    const provider = String(tx.meta?.recipient_name ?? 'the provider');
+    void this.notificationService.enqueueNotification({
+      receiver_id: tx.user_id,
+      activity_type: NotificationActivityType.TRANSFER,
+      title: `${label} payment ${outcome}`,
+      message: `Your ${label.toLowerCase()} payment of ₦${formatKobo(tx.amount)} to ${provider} ${ending}`,
+      reference_id: String(tx._id),
+      reference_type: 'transaction',
+    });
+  }
+}
+
+/** A recognisable fake for mock mode, which never runs in production. */
+export function mockToken(tx: Pick<BillTransaction, 'meta'>): string | null {
+  return isPrepaid(tx.meta?.vend_type) ? '0000-0000-0000-0000-0000' : null;
+}

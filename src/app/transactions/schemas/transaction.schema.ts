@@ -22,6 +22,8 @@ export enum TransactionType {
   SAVINGS_WITHDRAWAL = 'savings-withdrawal',
   /** Locked plan broken early: plan → wallet less the penalty. CREDIT. */
   SAVINGS_BREAK = 'savings-break',
+  /** Electricity, airtime, data or cable TV paid from the wallet. DEBIT. */
+  BILL_PAYMENT = 'bill-payment',
 }
 
 /**

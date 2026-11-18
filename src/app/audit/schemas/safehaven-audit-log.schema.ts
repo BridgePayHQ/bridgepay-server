@@ -10,6 +10,7 @@ export enum SafeHavenOperationType {
   ACCOUNT_FETCH     = 'ACCOUNT_FETCH',
   NAME_ENQUIRY      = 'NAME_ENQUIRY',
   TRANSFER          = 'TRANSFER',
+  BILL_PAYMENT      = 'BILL_PAYMENT',
   WEBHOOK_RECEIVED  = 'WEBHOOK_RECEIVED',
 }
 
