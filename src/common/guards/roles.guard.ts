@@ -20,14 +20,15 @@ export class RolesGuard implements CanActivate {
   constructor(private readonly reflector: Reflector) {}
 
   canActivate(context: ExecutionContext): boolean {
-    const requiredRoles = this.reflector.get<UserRole[]>(
+    // A method's own @Roles wins; otherwise the controller's applies.
+    const targets = [context.getHandler(), context.getClass()];
+    const requiredRoles = this.reflector.getAllAndOverride<UserRole[] | undefined>(
       'roles',
-      context.getHandler(),
+      targets,
     );
-    const requiredPermissions = this.reflector.get<Permission[]>(
-      'permissions',
-      context.getHandler(),
-    );
+    const requiredPermissions = this.reflector.getAllAndOverride<
+      Permission[] | undefined
+    >('permissions', targets);
 
     if (!requiredRoles && !requiredPermissions) {
       return true;
