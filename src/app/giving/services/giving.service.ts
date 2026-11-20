@@ -53,6 +53,7 @@ import {
 import { isSafeHavenMocked } from '../../merchants/safehaven-mock';
 import { SavingsLedgerService } from '../../savings/services/savings-ledger.service';
 import { GiveDto, OrganisationsQueryDto } from '../dtos/giving.dto';
+import { givingCategoryFilter } from '../giving-category';
 
 /**
  * Giving from the consumer app: find an organisation, pick a purpose, give.
@@ -99,6 +100,9 @@ export class GivingService {
     };
     if (query.search?.trim()) {
       filter.name = new RegExp(escapeRegExp(query.search.trim()), 'i');
+    }
+    if (query.category) {
+      Object.assign(filter, givingCategoryFilter(query.category));
     }
     const page = await this.merchantModel.paginate(filter, {
       page: query.page,

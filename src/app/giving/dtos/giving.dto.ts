@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   IsBoolean,
+  IsEnum,
   IsInt,
   IsMongoId,
   IsOptional,
@@ -11,6 +12,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import { GivingCategory } from '../giving-category';
 
 export class OrganisationsQueryDto {
   @ApiPropertyOptional({
@@ -21,6 +23,14 @@ export class OrganisationsQueryDto {
   @IsString()
   @MaxLength(80)
   search?: string;
+
+  @ApiPropertyOptional({
+    enum: GivingCategory,
+    description: 'Religious organisations, or NGOs and charities',
+  })
+  @IsOptional()
+  @IsEnum(GivingCategory)
+  category?: GivingCategory;
 
   @ApiPropertyOptional({ default: 1 })
   @IsOptional()
