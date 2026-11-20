@@ -82,6 +82,7 @@ export class AdminMerchantsController {
 
   // Declared before ':id' so "overview" is never read as an organisation id.
   @Get('overview')
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.FINANCE_ANALYST)
   @ApiOperation({
     summary:
       'Giving at a glance: organisations by status, a month of gifts and payouts, top organisations',

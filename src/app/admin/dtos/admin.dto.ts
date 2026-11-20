@@ -1,7 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsEmail, IsString, IsNotEmpty, IsEnum, IsOptional, IsInt } from 'class-validator';
+import { IsEmail, IsString, IsNotEmpty, IsIn, IsOptional, IsInt } from 'class-validator';
 import { Type } from 'class-transformer';
-import { UserRole } from '@common/enums/roles.enum';
+import { INVITABLE_STAFF_ROLES, STAFF_ROLES, UserRole } from '@common/enums/roles.enum';
 
 export class ColdInviteAdminDto {
   @ApiProperty({ example: 'John' })
@@ -18,8 +18,8 @@ export class ColdInviteAdminDto {
   @IsEmail()
   email: string;
 
-  @ApiProperty({ enum: UserRole, example: UserRole.ADMIN })
-  @IsEnum(UserRole)
+  @ApiProperty({ enum: STAFF_ROLES, example: UserRole.ADMIN })
+  @IsIn(STAFF_ROLES, { message: 'Choose a staff role' })
   role: UserRole;
 
   @ApiProperty({ description: 'Secret for cold invitation' })
@@ -43,8 +43,8 @@ export class InviteAdminDto {
   @IsEmail()
   email: string;
 
-  @ApiProperty({ enum: UserRole, example: UserRole.ADMIN })
-  @IsEnum(UserRole)
+  @ApiProperty({ enum: INVITABLE_STAFF_ROLES, example: UserRole.ADMIN })
+  @IsIn(INVITABLE_STAFF_ROLES, { message: 'Choose a staff role' })
   role: UserRole;
 }
 
