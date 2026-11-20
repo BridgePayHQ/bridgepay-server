@@ -18,7 +18,7 @@ import { Tier, TierLevel } from '../schemas/tier.schema';
 
 @ApiTags('Admin / KYC Tiers')
 @ApiBearerAuth()
-@Roles(UserRole.ADMIN)
+@Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('admin/kyc/tiers')
 export class AdminTierController {
