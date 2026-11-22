@@ -26,6 +26,8 @@ import { MerchantOpsAlertsService } from '../services/merchant-ops-alerts.servic
 import { MerchantDocumentsService } from '../services/merchant-documents.service';
 import { MerchantAccountClosureService } from '../services/merchant-account-closure.service';
 import { MerchantRegistrationService } from '../services/merchant-registration.service';
+import { MerchantCollectionAccountService } from '../services/merchant-collection-account.service';
+import { LinkCollectionAccountDto } from '../dtos/collection-account.dto';
 import { DeclineClosureDto } from '../dtos/account-closure.dto';
 import {
   AdminMerchantsQueryDto,
@@ -52,6 +54,7 @@ export class AdminMerchantsController {
     private readonly documents: MerchantDocumentsService,
     private readonly closure: MerchantAccountClosureService,
     private readonly registration: MerchantRegistrationService,
+    private readonly collectionAccounts: MerchantCollectionAccountService,
   ) {}
 
   @Patch('withdrawals/:withdrawalId/resolve')
@@ -251,6 +254,33 @@ export class AdminMerchantsController {
   })
   async collectionAccountStatus(@Param('id') id: string) {
     return this.registration.getCollectionAccountStatus(id);
+  }
+
+  @Get(':id/collection-account/safehaven-candidates')
+  @ApiOperation({
+    summary:
+      "SafeHaven sub-accounts that could be this organisation's (read-only)",
+    description:
+      'Reads SafeHaven\'s sub-accounts (GET /accounts, up to 5,000) made since about the sign-up and not used by any customer, assistant or organisation. Name matches first. complete is false when the search stopped before the last page.',
+  })
+  async safeHavenCandidates(@Param('id') id: string) {
+    return this.collectionAccounts.findCandidates(id);
+  }
+
+  @Post(':id/collection-account/link')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Link a SafeHaven sub-account that already exists',
+    description:
+      'For accounts SafeHaven created without sending us the number. The account is read again from SafeHaven by id and must be an open sub-account nobody on BridgePay uses.',
+  })
+  @ResponseMessage('Collection account linked')
+  async linkCollectionAccount(
+    @Param('id') id: string,
+    @CurrentUser('id') adminId: string,
+    @Body() dto: LinkCollectionAccountDto,
+  ) {
+    return this.collectionAccounts.link(id, dto.safehaven_id, adminId);
   }
 
   @Post(':id/collection-account')

@@ -91,6 +91,9 @@ export class NoAccountNumberError extends ProviderException {
   }
 }
 
+export const SAFEHAVEN_ACCEPTED_MESSAGE =
+  'SafeHaven already accepted an account request for this organisation without sending the account, so it may exist. Use "Find account at SafeHaven" to link it instead of asking again.';
+
 /** Automatic tries at opening a collection account (sign-up counts as one). */
 export const MAX_AUTO_PROVISION_ATTEMPTS = 12;
 /** How long one try holds the claim; also the gap an admin retry needs. */
@@ -792,6 +795,12 @@ export class MerchantRegistrationService {
       reply: h.raw_response ? redactPersonalData(h.raw_response) : null,
     }));
 
+    // SafeHaven said yes without the account: creating is blocked, find it.
+    const acceptedWithoutAccount =
+      !merchant.account_number &&
+      !merchant.safehaven_id &&
+      history.some((h) => h.outcome === 'success');
+
     const attempts = merchant.account_provision_attempts ?? 0;
     const last = merchant.account_provision_attempted_at ?? null;
     const closed = ![
@@ -803,7 +812,11 @@ export class MerchantRegistrationService {
     let nextRetryAt: Date | null = null;
     if (merchant.account_number) {
       state = 'ready';
-    } else if (closed || attempts >= MAX_AUTO_PROVISION_ATTEMPTS) {
+    } else if (
+      closed ||
+      acceptedWithoutAccount ||
+      attempts >= MAX_AUTO_PROVISION_ATTEMPTS
+    ) {
       state = 'needs_attention';
     } else {
       state = 'retrying';
@@ -817,6 +830,8 @@ export class MerchantRegistrationService {
       account_number: merchant.account_number ?? null,
       account_name: merchant.account_name ?? null,
       bank: merchant.bank,
+      /** True when the account must be found and linked, not created. */
+      find_instead_of_create: acceptedWithoutAccount,
       /** Set when SafeHaven created the account: retries look it up by this. */
       safehaven_id: merchant.safehaven_id ?? null,
       /** Every account id SafeHaven replied with. More than one means
@@ -905,6 +920,21 @@ export class MerchantRegistrationService {
       return this.readExistingAccount(merchant, existingId);
     }
 
+    // SafeHaven said yes before without telling us the account: it may
+    // exist. Creating again could open another, so find it instead.
+    if (await this.safeHavenAcceptedBefore(merchant.owner_id)) {
+      await this.merchantModel.updateOne(
+        { _id: merchant._id },
+        {
+          $set: {
+            account_provision_attempts: MAX_AUTO_PROVISION_ATTEMPTS,
+            account_provision_error: SAFEHAVEN_ACCEPTED_MESSAGE,
+          },
+        },
+      );
+      throw new ConflictException(SAFEHAVEN_ACCEPTED_MESSAGE);
+    }
+
     const owner = await this.merchantUserModel
       .findById(merchant.owner_id)
       .select('+identity_number');
@@ -968,6 +998,16 @@ export class MerchantRegistrationService {
       );
       throw err;
     }
+  }
+
+  /** Has SafeHaven ever answered "yes" to this organisation's account request? */
+  private async safeHavenAcceptedBefore(ownerId: string): Promise<boolean> {
+    const replies = await this.safeHavenAuditLog.recent(
+      ownerId,
+      SafeHavenOperationType.SUBACCOUNT_CREATE,
+      50,
+    );
+    return replies.some((r) => r.outcome === 'success');
   }
 
   /** SafeHaven's id from an earlier creation reply for this organisation. */
