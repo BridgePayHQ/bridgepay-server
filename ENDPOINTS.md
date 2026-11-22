@@ -1862,6 +1862,18 @@ Returns a paginated list of individual commission credits.
 
 ## 🟣 Admin Management & Authentication
 
+### Referral tracker
+
+`GET /admin/users/:id/referrals` (Super Admin, Admin, Customer Support) returns `{ referral_code, referred_by, referrals }`. `referred_by` is the person or company whose code the customer signed up with (`name`, `username`, `account_type` PERSONAL/BUSINESS, `code_used`, `referrer_tier`, `referral_status`, `referred_at`), or `null`. `referrals` has `total`, `active`, `total_earnings_kobo` and the 20 most recent people they referred. No contact details are included.
+
+### Identity numbers (BVN / NIN)
+
+Every staff response masks a BVN or NIN to its first and last three digits (`223*****901`): the customer list and detail, the CSV export, and the payment assistant list and detail.
+
+- **Reveal the full number**: `GET /admin/users/:id/identity-number` or `GET /admin/assistants/:id/identity-number`, Super Admin and Admin only, 10 a minute. Returns `{ identity_type, identity_number }`.
+- Each reveal is written to `system_audit_logs` (who, when, IP, browser) before the number is returned; if that record can't be written, nothing is shown.
+
+
 ### Admin: Dashboard Summary
 
 Get key summary statistics for the admin dashboard (e.g. total users, transaction volumes).

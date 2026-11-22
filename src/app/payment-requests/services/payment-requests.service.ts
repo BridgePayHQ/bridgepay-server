@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes, createHash } from 'crypto';
 import { koboToNaira, nairaToKobo } from '@common/utils/money.util';
+import { withMaskedIdentity } from '@common/utils/mask-identity.util';
 import {
   Injectable,
   Logger,
@@ -1972,7 +1973,7 @@ export class PaymentRequestsService {
     }) as { docs: AssistantDocument[]; totalDocs: number; page: number; limit: number; totalPages: number; hasNextPage: boolean; hasPrevPage: boolean };
 
     return {
-      assistants: result.docs,
+      assistants: result.docs.map(withMaskedIdentity),
       meta: {
         total: result.totalDocs,
         page: result.page,
@@ -1991,7 +1992,7 @@ export class PaymentRequestsService {
       .findById(assistantId)
       .select('-password -login_otp -login_otp_expires_at -login_otp_attempts -security_otp -security_otp_expires_at -security_otp_attempts -transaction_pin');
     if (!assistant) throw new NotFoundException('Payment assistant not found');
-    return assistant;
+    return withMaskedIdentity(assistant);
   }
 
   async suspendAssistant(assistantId: string) {

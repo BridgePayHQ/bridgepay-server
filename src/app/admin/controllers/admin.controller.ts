@@ -1,6 +1,7 @@
 import {
   Controller,
   Get,
+  NotFoundException,
   Post,
   Patch,
   Body,
@@ -18,6 +19,8 @@ import { getUserIpAddress } from '@common/utils/request.util';
 import { Throttle } from '@nestjs/throttler';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { AdminService } from '../services/admin.service';
+import { IdentityOwner, IdentityRevealService } from '../services/identity-reveal.service';
+import { AdminReferralsService } from '../services/admin-referrals.service';
 import { ColdInviteAdminDto, InviteAdminDto, DashboardAnalyticsQueryDto, AdminLoginVerifyDto, SetLoginCodeDto, UpdateLoginCodeDto, UpdateAdminProfileDto } from '../dtos/admin.dto';
 import { GetUsersDto, GetUserByIdQueryDto } from '../dtos/get-users.dto';
 import { GetAdminsDto } from '../dtos/get-admins.dto';
@@ -40,7 +43,11 @@ import { bankLogoDirectory } from '@app/merchants/bank-logos';
 @ApiTags('Admin')
 @Controller('admin')
 export class AdminController {
-  constructor(private readonly adminService: AdminService) {}
+  constructor(
+    private readonly adminService: AdminService,
+    private readonly identityReveal: IdentityRevealService,
+    private readonly adminReferrals: AdminReferralsService,
+  ) {}
 
   // ─── Bank logos ───────────────────────────────────────────────────────────
 
@@ -213,6 +220,43 @@ export class AdminController {
     res.setHeader('Content-Type', 'text/csv');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.send(csv);
+  }
+
+  @Get(':owner/:id/identity-number')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Reveal a full BVN/NIN',
+    description: 'owner is users or assistants. Every other response masks the number; each reveal is audit-logged.',
+  })
+  @ResponseMessage('Identity number retrieved')
+  async revealIdentityNumber(
+    @Param('owner') owner: string,
+    @Param('id') id: string,
+    @CurrentUser() admin: { id: string; roles?: string[] },
+    @NestRequest() req: Request,
+  ) {
+    const kinds: Record<string, IdentityOwner> = { users: 'user', assistants: 'assistant' };
+    const kind = kinds[owner];
+    if (!kind) throw new NotFoundException('Not found');
+    return this.identityReveal.reveal(kind, id, {
+      adminId: admin.id,
+      role: admin.roles?.[0],
+      ipAddress: getUserIpAddress(req),
+      userAgent: req.headers['user-agent'],
+    });
+  }
+
+  @Get('users/:id/referrals')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Who referred this customer, and whom they have referred' })
+  @ResponseMessage('Referrals retrieved successfully')
+  async getUserReferrals(@Param('id') userId: string) {
+    return this.adminReferrals.forUser(userId);
   }
 
   @Get('users/:id')
