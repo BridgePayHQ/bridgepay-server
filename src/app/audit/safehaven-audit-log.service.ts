@@ -56,7 +56,8 @@ export class SafeHavenAuditLogService {
 
   /**
    * One person's latest calls of one kind, newest first, without the
-   * request payload (it carries identity numbers) or the raw response.
+   * request payload (it carries identity numbers). Redact raw_response
+   * before showing it to anyone.
    */
   async recent(
     userId: string,
@@ -69,13 +70,14 @@ export class SafeHavenAuditLogService {
       error_message: string | null;
       environment: string;
       reference: string | null;
+      raw_response: Record<string, unknown> | null;
     }[]
   > {
     const rows = await this.model
       .find({ user_id: userId, operation_type: operationType })
       .sort({ created_at: -1 })
       .limit(limit)
-      .select('created_at outcome error_message environment reference')
+      .select('created_at outcome error_message environment reference raw_response')
       .lean<
         {
           created_at: Date;
@@ -83,6 +85,7 @@ export class SafeHavenAuditLogService {
           error_message?: string | null;
           environment: string;
           reference?: string | null;
+          raw_response?: Record<string, unknown> | null;
         }[]
       >();
     return rows.map((r) => ({
@@ -91,6 +94,7 @@ export class SafeHavenAuditLogService {
       error_message: r.error_message ?? null,
       environment: r.environment,
       reference: r.reference ?? null,
+      raw_response: r.raw_response ?? null,
     }));
   }
 }

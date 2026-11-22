@@ -55,6 +55,22 @@ import { CompleteMerchantRegistrationDto } from '../dtos/merchant-registration.d
 import { isSafeHavenMocked } from '../safehaven-mock';
 
 /** The record SafeHaven's sandbox returns, used when it is mocked in dev. */
+/**
+ * SafeHaven accepted the request and gave the account an id, but no account
+ * number (yet). The account exists: look it up by id, never create another.
+ */
+export class AccountWithoutNumberError extends Error {
+  constructor(
+    readonly safehavenId: string,
+    providerMessage: string | null,
+  ) {
+    super(
+      `SafeHaven created the account (id ${safehavenId}) but sent no account number${providerMessage ? `: "${providerMessage}"` : ''}`,
+    );
+    this.name = 'AccountWithoutNumberError';
+  }
+}
+
 /** Automatic tries at opening a collection account (sign-up counts as one). */
 export const MAX_AUTO_PROVISION_ATTEMPTS = 12;
 /** How long one try holds the claim; also the gap an admin retry needs. */
@@ -64,6 +80,19 @@ const PROVISION_CLAIM_MS = 60_000;
 export function retryDelayMs(attempts: number): number {
   const minutes = 10 * 2 ** Math.max(0, attempts - 1);
   return Math.min(minutes, 360) * 60_000;
+}
+
+/** SafeHaven's reply without identity numbers or contact details. */
+function redactPersonalData(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(redactPersonalData);
+  if (!value || typeof value !== 'object') return value;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    out[k] = /bvn|nin|identity|phone|email|dob|birth|address|otp/i.test(k)
+      ? '[hidden]'
+      : redactPersonalData(v);
+  }
+  return out;
 }
 
 function describeError(err: unknown): string {
@@ -619,6 +648,9 @@ export class MerchantRegistrationService {
               account_provision_attempts: 1,
               account_provision_attempted_at: new Date(),
               account_provision_error: describeError(err),
+              ...(err instanceof AccountWithoutNumberError
+                ? { safehaven_id: err.safehavenId }
+                : {}),
             },
           },
         )
@@ -730,6 +762,11 @@ export class MerchantRegistrationService {
       outcome: h.outcome,
       error: h.error_message,
       environment: h.environment,
+      account_number:
+        typeof h.raw_response?.accountNumber === 'string'
+          ? h.raw_response.accountNumber
+          : null,
+      reply: h.raw_response ? redactPersonalData(h.raw_response) : null,
     }));
 
     const attempts = merchant.account_provision_attempts ?? 0;
@@ -757,6 +794,23 @@ export class MerchantRegistrationService {
       account_number: merchant.account_number ?? null,
       account_name: merchant.account_name ?? null,
       bank: merchant.bank,
+      /** Set when SafeHaven created the account: retries look it up by this. */
+      safehaven_id: merchant.safehaven_id ?? null,
+      /** Every account id SafeHaven replied with. More than one means
+       *  duplicates were created: ask SafeHaven to close all but safehaven_id. */
+      safehaven_account_ids: [
+        ...new Set(
+          history
+            .map((h) =>
+              h.outcome === 'success' &&
+              h.reply &&
+              typeof (h.reply as { _id?: unknown })._id === 'string'
+                ? (h.reply as { _id: string })._id
+                : null,
+            )
+            .filter((x): x is string => !!x),
+        ),
+      ],
       attempts,
       max_automatic_attempts: MAX_AUTO_PROVISION_ATTEMPTS,
       last_attempt_at: last,
@@ -813,6 +867,21 @@ export class MerchantRegistrationService {
       );
     }
 
+    // SafeHaven already created it: read the number, never create another.
+    // Organisations that failed before safehaven_id was kept on a reply
+    // without a number still have SafeHaven's id in the audit log.
+    const existingId =
+      merchant.safehaven_id ?? (await this.accountIdFromEarlierReply(merchant));
+    if (existingId) {
+      if (!merchant.safehaven_id) {
+        await this.merchantModel.updateOne(
+          { _id: merchant._id },
+          { $set: { safehaven_id: existingId } },
+        );
+      }
+      return this.readExistingAccount(merchant, existingId);
+    }
+
     const owner = await this.merchantUserModel
       .findById(merchant.owner_id)
       .select('+identity_number');
@@ -865,8 +934,73 @@ export class MerchantRegistrationService {
           $set: {
             account_reference: reference,
             account_provision_error: describeError(err),
+            ...(err instanceof AccountWithoutNumberError
+              ? { safehaven_id: err.safehavenId }
+              : {}),
           },
         },
+      );
+      throw err;
+    }
+  }
+
+  /** SafeHaven's id from an earlier creation reply for this organisation. */
+  private async accountIdFromEarlierReply(
+    merchant: MerchantDocument,
+  ): Promise<string | null> {
+    const replies = await this.safeHavenAuditLog.recent(
+      merchant.owner_id,
+      SafeHavenOperationType.SUBACCOUNT_CREATE,
+      50,
+    );
+    // Oldest first: the first account SafeHaven created is the one to keep.
+    for (const r of [...replies].reverse()) {
+      const payload = r.raw_response;
+      if (r.outcome === 'success' && typeof payload?._id === 'string') {
+        return payload._id;
+      }
+    }
+    return null;
+  }
+
+  /** The account SafeHaven created earlier, by its id (a GET: safe to repeat). */
+  private async readExistingAccount(
+    merchant: MerchantDocument,
+    safehavenId: string,
+  ): Promise<{ account_number: string; account_name: string | null }> {
+    try {
+      const account = await this.safeHavenService
+        .accounts()
+        .getAccount(safehavenId);
+      if (!account?.accountNumber) {
+        throw new AccountWithoutNumberError(
+          safehavenId,
+          typeof account?.status === 'string'
+            ? `account status ${account.status}`
+            : null,
+        );
+      }
+      await this.merchantModel.updateOne(
+        { _id: merchant._id },
+        {
+          $set: {
+            account_number: account.accountNumber,
+            account_name: account.accountName ?? null,
+            account_provision_error: null,
+          },
+        },
+      );
+      this.logger.log(
+        `Collection account found for merchant ${merchant._id.toString()} by SafeHaven id`,
+      );
+      return {
+        account_number: account.accountNumber,
+        account_name: account.accountName ?? null,
+      };
+    } catch (err) {
+      await this.merchantModel.updateOne(
+        { _id: merchant._id },
+        { $set: { account_provision_error: describeError(err) } },
       );
       throw err;
     }
@@ -951,6 +1085,13 @@ export class MerchantRegistrationService {
         'accounts.createCorporateSubAccount',
         { response: apiError },
       );
+    }
+    if (!response?.accountNumber && response?._id) {
+      const message =
+        typeof response.providerMessage === 'string'
+          ? response.providerMessage
+          : null;
+      throw new AccountWithoutNumberError(response._id, message);
     }
     if (!response?.accountNumber) {
       throw new ProviderException(
