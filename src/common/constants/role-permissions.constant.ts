@@ -175,6 +175,14 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
   [UserRole.MERCHANT]: [],
   [UserRole.MARKETING_LEAD]: [Permission.VIEW_REPORTS],
 
+  [UserRole.COMPLIANCE_LEAD]: [
+    Permission.READ_USER,
+    Permission.LIST_USERS,
+    Permission.VIEW_KYC,
+    Permission.APPROVE_KYC,
+    Permission.REJECT_KYC,
+  ],
+
   [UserRole.FINANCE_ANALYST]: [
     Permission.VIEW_TRANSACTIONS,
     Permission.VIEW_REPORTS,

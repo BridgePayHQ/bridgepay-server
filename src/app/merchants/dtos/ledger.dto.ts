@@ -192,4 +192,13 @@ export class ReviewDocumentDto {
   @IsString()
   @MaxLength(300)
   reason?: string;
+
+  @ApiPropertyOptional({
+    example: 'Upload a utility bill from the last three months that shows the registered address.',
+    description: 'What the organisation should do next; shown to them. Defaults to uploading a new copy.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  next_step?: string;
 }

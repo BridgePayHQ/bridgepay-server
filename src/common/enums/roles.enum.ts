@@ -3,7 +3,10 @@ export enum UserRole {
   ADMIN = 'ADMIN',
   SUPER_ADMIN = 'SUPER_ADMIN',
   ACCOUNT_OFFICER = 'ACCOUNT_OFFICER',
+  /** Finds customers and solves their problems; never approves KYC. */
   CUSTOMER_SERVICE = 'CUSTOMER_SERVICE',
+  /** Approves or rejects KYC and KYB, saying why and what to do next. */
+  COMPLIANCE_LEAD = 'COMPLIANCE_LEAD',
   /** Growth figures only: no customer contact details or money actions. */
   MARKETING_LEAD = 'MARKETING_LEAD',
   /** Volumes, revenue and targets; read-only on money. */
@@ -19,6 +22,7 @@ export const STAFF_ROLES: UserRole[] = [
   UserRole.ADMIN,
   UserRole.ACCOUNT_OFFICER,
   UserRole.CUSTOMER_SERVICE,
+  UserRole.COMPLIANCE_LEAD,
   UserRole.MARKETING_LEAD,
   UserRole.FINANCE_ANALYST,
 ];
@@ -28,6 +32,14 @@ export const INVITABLE_STAFF_ROLES: UserRole[] = [
   UserRole.ADMIN,
   UserRole.ACCOUNT_OFFICER,
   UserRole.CUSTOMER_SERVICE,
+  UserRole.COMPLIANCE_LEAD,
   UserRole.MARKETING_LEAD,
   UserRole.FINANCE_ANALYST,
+];
+
+/** Who may approve or reject KYC (individuals and business accounts) and KYB. */
+export const KYC_REVIEW_ROLES: UserRole[] = [
+  UserRole.SUPER_ADMIN,
+  UserRole.ADMIN,
+  UserRole.COMPLIANCE_LEAD,
 ];

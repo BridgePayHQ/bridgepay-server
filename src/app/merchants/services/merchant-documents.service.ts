@@ -54,6 +54,7 @@ export interface DocumentView {
   uploaded_at: Date;
   reviewed_at: Date | null;
   rejection_reason: string | null;
+  next_step: string | null;
 }
 
 const view = (d: MerchantKycDocument & { _id: unknown }): DocumentView => ({
@@ -66,6 +67,7 @@ const view = (d: MerchantKycDocument & { _id: unknown }): DocumentView => ({
   uploaded_at: d.created_at,
   reviewed_at: d.reviewed_at,
   rejection_reason: d.rejection_reason,
+  next_step: d.next_step ?? null,
 });
 
 /**
@@ -208,6 +210,7 @@ export class MerchantDocumentsService {
     adminId: string,
     decision: 'approve' | 'reject',
     reason?: string | null,
+    nextStep?: string | null,
   ): Promise<DocumentView> {
     const doc = await this.find(documentId);
     if (doc.status !== MerchantDocumentStatus.IN_REVIEW) {
@@ -219,6 +222,9 @@ export class MerchantDocumentsService {
     }
     const rejecting = decision === 'reject';
     const why = reason?.trim() || null;
+    const next = rejecting
+      ? nextStep?.trim() || 'Upload a new copy from Settings → Documents.'
+      : null;
     if (rejecting && !why) {
       throw new BadRequestException(
         'Say what is wrong, so the organisation can fix it.',
@@ -235,6 +241,7 @@ export class MerchantDocumentsService {
           reviewed_by: adminId,
           reviewed_at: new Date(),
           rejection_reason: rejecting ? why : null,
+          next_step: next,
         },
       },
       { new: true },
@@ -256,7 +263,7 @@ export class MerchantDocumentsService {
       type: MerchantNotificationType.ACCOUNT,
       title: rejecting ? `${title} needs another look` : `${title} approved`,
       message: rejecting
-        ? `BridgePay couldn’t accept your ${title.toLowerCase()}: ${why}. Upload a new copy from Settings → Documents.`
+        ? `BridgePay couldn’t accept your ${title.toLowerCase()}: ${why}. ${next}`
         : `BridgePay checked and approved your ${title.toLowerCase()}.`,
     });
     return view(updated.toObject());

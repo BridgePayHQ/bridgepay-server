@@ -62,6 +62,10 @@ export class KYCDocument extends Document {
   @Prop()
   rejection_reason?: string;
 
+  /** What the customer should do after a rejection. */
+  @Prop()
+  next_step?: string;
+
   @Prop()
   verified_at?: Date;
 

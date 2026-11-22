@@ -14,7 +14,7 @@ import {
 import type { Response } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, ResponseMessage, Roles } from '@common/decorators';
-import { UserRole } from '@common/enums/roles.enum';
+import { KYC_REVIEW_ROLES, UserRole } from '@common/enums/roles.enum';
 import { JwtAuthGuard } from '@app/auth/guards/jwt-auth.guard';
 import { RolesGuard } from '@app/auth/guards/roles.guard';
 import { AdminMerchantsService } from '../services/admin-merchants.service';
@@ -72,6 +72,7 @@ export class AdminMerchantsController {
   }
 
   @Get()
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.COMPLIANCE_LEAD, UserRole.CUSTOMER_SERVICE)
   @ApiOperation({
     summary: 'List organisations (filter by status, search by name/CAC/email)',
   })
@@ -104,6 +105,7 @@ export class AdminMerchantsController {
   }
 
   @Get('documents/:documentId/file')
+  @Roles(...KYC_REVIEW_ROLES)
   @ApiOperation({
     summary: 'Open an uploaded registration document (the file itself)',
   })
@@ -122,6 +124,7 @@ export class AdminMerchantsController {
   }
 
   @Patch('documents/:documentId/review')
+  @Roles(...KYC_REVIEW_ROLES)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Approve or reject an uploaded document' })
   @ResponseMessage('Document reviewed')
@@ -130,10 +133,11 @@ export class AdminMerchantsController {
     @CurrentUser('id') adminId: string,
     @Body() dto: ReviewDocumentDto,
   ) {
-    return this.documents.review(documentId, adminId, dto.decision, dto.reason);
+    return this.documents.review(documentId, adminId, dto.decision, dto.reason, dto.next_step);
   }
 
   @Get(':id')
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.COMPLIANCE_LEAD, UserRole.CUSTOMER_SERVICE)
   @ApiOperation({ summary: 'One organisation with its staff' })
   @ResponseMessage('Organisation retrieved')
   async get(@Param('id') id: string) {
@@ -166,6 +170,7 @@ export class AdminMerchantsController {
   }
 
   @Get(':id/documents')
+  @Roles(...KYC_REVIEW_ROLES)
   @ApiOperation({
     summary:
       'The organisation’s registration documents: what is required and every upload',
@@ -256,6 +261,7 @@ export class AdminMerchantsController {
   }
 
   @Patch(':id/approve')
+  @Roles(...KYC_REVIEW_ROLES)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Approve an organisation and set its verified settlement account',

@@ -1,7 +1,7 @@
 import * as moment from 'moment';
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import { HydratedDocument, Model } from 'mongoose';
 import type { PaginateModel } from 'mongoose';
 import { KYCDocument, VerificationStatus, KYCDocumentType } from '../schemas/kyc-document.schema';
 import { AccountType, User, UserDocument } from '../../../users/schemas/user.schema';
@@ -10,6 +10,8 @@ import { TierLevel } from '../schemas/tier.schema';
 import { NotificationService } from '../../../notifications/notification.service';
 import { NotificationActivityType } from '../../../notifications/schemas/notification.schema';
 import { StorageService } from '../../../../common/storage/storage.service';
+
+type KYCDocumentDoc = HydratedDocument<KYCDocument>;
 
 @Injectable()
 export class KYCService {
@@ -220,48 +222,35 @@ export class KYCService {
     };
   }
 
-  async reviewDocument(documentId: string, adminId: string, status: VerificationStatus, reason?: string) {
+  async reviewDocument(
+    documentId: string,
+    adminId: string,
+    status: VerificationStatus,
+    reason?: string,
+    nextStep?: string,
+  ) {
+    const decision = this.decision(status, reason, nextStep);
     const doc = await this.documentModel.findById(documentId);
     if (!doc) throw new NotFoundException('Document not found');
 
-    doc.status = status;
-    doc.rejection_reason = reason;
-    doc.verified_at = moment.utc().toDate();
-    doc.verified_by = adminId;
+    this.applyDecision(doc, adminId, decision);
     await doc.save();
-
-    if (status === VerificationStatus.APPROVED) {
-      await this.evaluateUserTier(doc.user_id);
-
-      await this.notificationService.enqueueNotification({
-        receiver_id: doc.user_id,
-        activity_type: NotificationActivityType.KYC,
-        title: 'Document Approved',
-        message: `Your ${doc.type} document has been approved.`,
-        reference_id: doc._id.toString(),
-        reference_type: 'kyc_document',
-      });
-    } else if (status === VerificationStatus.REJECTED) {
-      await this.evaluateUserTier(doc.user_id);
-
-      await this.notificationService.enqueueNotification({
-        receiver_id: doc.user_id,
-        activity_type: NotificationActivityType.KYC,
-        title: 'Document Rejected',
-        message: reason
-          ? `Your ${doc.type} document was rejected. Reason: ${reason}`
-          : `Your ${doc.type} document was rejected. Please resubmit with a clearer document.`,
-        reference_id: doc._id.toString(),
-        reference_type: 'kyc_document',
-      });
-    }
+    await this.evaluateUserTier(doc.user_id);
+    await this.notifyDecision(doc);
 
     this.logger.log(`Document ${doc.type} (${documentId}) reviewed by ${adminId}: ${status}`);
     return this.attachFreshUrls(doc);
   }
 
-  async reviewDocumentsBatch(documentIds: string[], adminId: string, status: VerificationStatus, reason?: string) {
+  async reviewDocumentsBatch(
+    documentIds: string[],
+    adminId: string,
+    status: VerificationStatus,
+    reason?: string,
+    nextStep?: string,
+  ) {
     if (!documentIds || documentIds.length === 0) return [];
+    const decision = this.decision(status, reason, nextStep);
 
     const docs = await this.documentModel.find({ _id: { $in: documentIds } });
     if (docs.length === 0) throw new NotFoundException('No documents found');
@@ -270,37 +259,11 @@ export class KYCService {
     const userIdsToEvaluate = new Set<string>();
 
     for (const doc of docs) {
-      doc.status = status;
-      doc.rejection_reason = reason;
-      doc.verified_at = moment.utc().toDate();
-      doc.verified_by = adminId;
+      this.applyDecision(doc, adminId, decision);
       await doc.save();
-
       userIdsToEvaluate.add(doc.user_id);
       updatedDocs.push(doc);
-
-      if (status === VerificationStatus.APPROVED) {
-        await this.notificationService.enqueueNotification({
-          receiver_id: doc.user_id,
-          activity_type: NotificationActivityType.KYC,
-          title: 'Document Approved',
-          message: `Your ${doc.type} document has been approved.`,
-          reference_id: doc._id.toString(),
-          reference_type: 'kyc_document',
-        });
-      } else if (status === VerificationStatus.REJECTED) {
-        await this.notificationService.enqueueNotification({
-          receiver_id: doc.user_id,
-          activity_type: NotificationActivityType.KYC,
-          title: 'Document Rejected',
-          message: reason
-            ? `Your ${doc.type} document was rejected. Reason: ${reason}`
-            : `Your ${doc.type} document was rejected. Please resubmit with a clearer document.`,
-          reference_id: doc._id.toString(),
-          reference_type: 'kyc_document',
-        });
-      }
-
+      await this.notifyDecision(doc);
       this.logger.log(`Document ${doc.type} (${doc._id.toString()}) reviewed by ${adminId}: ${status}`);
     }
 
@@ -309,6 +272,50 @@ export class KYCService {
     }
 
     return this.attachFreshUrlsMany(updatedDocs);
+  }
+
+  /**
+   * A rejection must say why and what the customer should do next, so they
+   * can fix it without contacting support. An approval clears both.
+   */
+  private decision(status: VerificationStatus, reason?: string, nextStep?: string) {
+    if (status !== VerificationStatus.APPROVED && status !== VerificationStatus.REJECTED) {
+      throw new BadRequestException('Choose approve or reject');
+    }
+    if (status === VerificationStatus.APPROVED) {
+      return { status, reason: undefined, nextStep: undefined };
+    }
+    const why = reason?.trim();
+    const next = nextStep?.trim();
+    if (!why) throw new BadRequestException('Say why the document was rejected.');
+    if (!next) throw new BadRequestException('Say what the customer should do next.');
+    return { status, reason: why, nextStep: next };
+  }
+
+  private applyDecision(
+    doc: KYCDocumentDoc,
+    adminId: string,
+    decision: { status: VerificationStatus; reason?: string; nextStep?: string },
+  ) {
+    doc.status = decision.status;
+    doc.rejection_reason = decision.reason;
+    doc.next_step = decision.nextStep;
+    doc.verified_at = moment.utc().toDate();
+    doc.verified_by = adminId;
+  }
+
+  private async notifyDecision(doc: KYCDocumentDoc) {
+    const approved = doc.status === VerificationStatus.APPROVED;
+    await this.notificationService.enqueueNotification({
+      receiver_id: doc.user_id,
+      activity_type: NotificationActivityType.KYC,
+      title: approved ? 'Document Approved' : 'Document Rejected',
+      message: approved
+        ? `Your ${doc.type} document has been approved.`
+        : `Your ${doc.type} document was rejected. Reason: ${doc.rejection_reason}. What to do: ${doc.next_step}`,
+      reference_id: doc._id.toString(),
+      reference_type: 'kyc_document',
+    });
   }
 
   /**
