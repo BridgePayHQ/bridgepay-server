@@ -93,3 +93,35 @@ describe('Staff access: Customer Support and Compliance Lead', () => {
     });
   });
 });
+
+describe('Organisation approval by compliance', () => {
+  const build = (status: string) => {
+    const service = {
+      get: jest.fn().mockResolvedValue({ merchant: { status }, staff: [] }),
+      approve: jest.fn().mockResolvedValue({ status: 'ACTIVE' }),
+    };
+    const controller = Object.create(AdminMerchantsController.prototype) as AdminMerchantsController;
+    Object.assign(controller, { adminMerchantsService: service });
+    const call = (roles: UserRole[]) => controller.approve({ id: 'staff1', roles }, 'org1', {});
+    return { service, call };
+  };
+
+  it('lets compliance approve an organisation waiting for approval', async () => {
+    const { service, call } = build('PENDING_APPROVAL');
+    await call([COMPLIANCE]);
+    expect(service.approve).toHaveBeenCalledWith('org1', 'staff1', {});
+  });
+
+  it('stops compliance reinstating a suspended organisation', async () => {
+    const { service, call } = build('SUSPENDED');
+    await expect(call([COMPLIANCE])).rejects.toBeInstanceOf(ForbiddenException);
+    expect(service.approve).not.toHaveBeenCalled();
+  });
+
+  it('lets an admin reinstate', async () => {
+    const { service, call } = build('SUSPENDED');
+    await call([UserRole.ADMIN]);
+    expect(service.approve).toHaveBeenCalled();
+    expect(service.get).not.toHaveBeenCalled();
+  });
+});

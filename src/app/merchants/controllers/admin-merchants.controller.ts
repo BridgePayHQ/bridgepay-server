@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   HttpCode,
   HttpStatus,
@@ -15,6 +16,7 @@ import type { Response } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, ResponseMessage, Roles } from '@common/decorators';
 import { KYC_REVIEW_ROLES, UserRole } from '@common/enums/roles.enum';
+import { MerchantStatus } from '../schemas/merchant.schema';
 import { JwtAuthGuard } from '@app/auth/guards/jwt-auth.guard';
 import { RolesGuard } from '@app/auth/guards/roles.guard';
 import { AdminMerchantsService } from '../services/admin-merchants.service';
@@ -270,11 +272,21 @@ export class AdminMerchantsController {
   })
   @ResponseMessage('Organisation approved')
   async approve(
-    @CurrentUser('id') adminId: string,
+    @CurrentUser() admin: { id: string; roles?: UserRole[] },
     @Param('id') id: string,
     @Body() dto: ApproveMerchantDto,
   ) {
-    return this.adminMerchantsService.approve(id, adminId, dto);
+    // Compliance approves new organisations after KYB. Reinstating a
+    // suspended one, or changing an active one's settlement account, stays
+    // with admins.
+    const isAdmin = admin.roles?.some((r) => r === UserRole.SUPER_ADMIN || r === UserRole.ADMIN);
+    if (!isAdmin) {
+      const { merchant } = await this.adminMerchantsService.get(id);
+      if (merchant.status !== MerchantStatus.PENDING_APPROVAL) {
+        throw new ForbiddenException('Only an admin can reinstate or change an approved organisation.');
+      }
+    }
+    return this.adminMerchantsService.approve(id, admin.id, dto);
   }
 
   @Patch(':id/suspend')
