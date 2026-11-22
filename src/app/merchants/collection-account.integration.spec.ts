@@ -33,6 +33,12 @@ import {
   MerchantUserSchema,
 } from './schemas/merchant-user.schema';
 import { Purpose } from './schemas/purpose.schema';
+import { Account, AccountSchema } from '../auth/schemas/account.schema';
+import {
+  Assistant,
+  AssistantSchema,
+} from '../assistants/schemas/assistant.schema';
+import { MerchantCollectionAccountService } from './services/merchant-collection-account.service';
 import {
   MAX_AUTO_PROVISION_ATTEMPTS,
   MerchantRegistrationService,
@@ -52,6 +58,9 @@ describe('MerchantRegistrationService collection account retries (integration)',
   let auditLogs: Model<SafeHavenAuditLog>;
   const createCorporateSubAccount = jest.fn();
   const getAccount = jest.fn();
+  const listAccounts = jest.fn();
+  let finder: MerchantCollectionAccountService;
+  let customerAccounts: Model<Account>;
   const config: Record<string, string> = { NODE_ENV: 'production' };
 
   beforeAll(async () => {
@@ -63,10 +72,13 @@ describe('MerchantRegistrationService collection account retries (integration)',
           { name: Merchant.name, schema: MerchantSchema },
           { name: MerchantUser.name, schema: MerchantUserSchema },
           { name: SafeHavenAuditLog.name, schema: SafeHavenAuditLogSchema },
+          { name: Account.name, schema: AccountSchema },
+          { name: Assistant.name, schema: AssistantSchema },
         ]),
       ],
       providers: [
         MerchantRegistrationService,
+        MerchantCollectionAccountService,
         { provide: getModelToken(RegistrationSession.name), useValue: {} },
         { provide: getModelToken(Purpose.name), useValue: {} },
         { provide: JwtService, useValue: {} },
@@ -76,7 +88,11 @@ describe('MerchantRegistrationService collection account retries (integration)',
         {
           provide: SafeHavenService,
           useValue: {
-            accounts: () => ({ createCorporateSubAccount, getAccount }),
+            accounts: () => ({
+              createCorporateSubAccount,
+              getAccount,
+              listAccounts,
+            }),
           },
         },
         SafeHavenAuditLogService,
@@ -87,6 +103,8 @@ describe('MerchantRegistrationService collection account retries (integration)',
     merchants = moduleRef.get(getModelToken(Merchant.name));
     users = moduleRef.get(getModelToken(MerchantUser.name));
     auditLogs = moduleRef.get(getModelToken(SafeHavenAuditLog.name));
+    customerAccounts = moduleRef.get(getModelToken(Account.name));
+    finder = moduleRef.get(MerchantCollectionAccountService);
   });
 
   afterAll(async () => {
@@ -97,6 +115,8 @@ describe('MerchantRegistrationService collection account retries (integration)',
   beforeEach(async () => {
     createCorporateSubAccount.mockReset();
     getAccount.mockReset();
+    listAccounts.mockReset();
+    await customerAccounts.deleteMany({});
     await merchants.deleteMany({});
     await users.deleteMany({});
     await auditLogs.deleteMany({});
@@ -470,6 +490,126 @@ describe('MerchantRegistrationService collection account retries (integration)',
     expect(status.state).toBe('needs_attention');
     expect(status.history[0].reply).toMatchObject({
       safehavenReply: { message: 'Request received', data: null },
+    });
+  });
+
+  describe('SafeHaven said yes before without sending the account', () => {
+    async function acceptedEarlier(merchantId: string) {
+      await auditLogs.collection.insertOne({
+        user_id: await ownerOf(merchantId),
+        operation_type: SafeHavenOperationType.SUBACCOUNT_CREATE,
+        environment: 'production',
+        outcome: 'success',
+        error_message: null,
+        created_at: new Date(Date.now() - 2 * 24 * 60 * MINUTE),
+      });
+    }
+
+    it('never asks SafeHaven to create again, and says to find the account', async () => {
+      const id = await waitingOrganisation({
+        account_provision_attempted_at: null,
+      });
+      await acceptedEarlier(id);
+
+      await expect(service.provisionCollectionAccount(id)).rejects.toThrow(
+        /Find account at SafeHaven/,
+      );
+      expect(createCorporateSubAccount).not.toHaveBeenCalled();
+
+      const later = new Date(Date.now() + 24 * 60 * MINUTE);
+      expect(await service.retryMissingCollectionAccounts(later)).toBe(0);
+      expect(createCorporateSubAccount).not.toHaveBeenCalled();
+
+      const status = await service.getCollectionAccountStatus(id);
+      expect(status.state).toBe('needs_attention');
+      expect(status.find_instead_of_create).toBe(true);
+    });
+
+    it('finds unused sub-accounts made since sign-up, name matches first', async () => {
+      const id = await waitingOrganisation({
+        created_at: new Date(Date.now() - 5 * 24 * 60 * MINUTE),
+      });
+      await customerAccounts.collection.insertOne({
+        account_number: '0111111111',
+        user_id: 'someone',
+      });
+      const recent = new Date(Date.now() - 4 * 24 * 60 * MINUTE).toISOString();
+      listAccounts
+        .mockResolvedValueOnce({
+          accounts: [
+            { _id: 'sh-other', accountNumber: '0222222222', accountName: 'Ade Bello', createdAt: recent },
+            { _id: 'sh-grace', accountNumber: '0333333333', accountName: 'GRACE CHAPEL / GRACE CHAPEL', createdAt: recent, bvn: '22222222222' },
+            { _id: 'sh-customer', accountNumber: '0111111111', accountName: 'Grace Chapel', createdAt: recent },
+            { _id: 'sh-old', accountNumber: '0444444444', accountName: 'Grace Chapel', createdAt: '2024-01-01T00:00:00.000Z' },
+            ...Array.from({ length: 96 }, (_, i) => ({
+              _id: `sh-filler-${i}`,
+              accountNumber: '',
+              accountName: 'x',
+              createdAt: recent,
+            })),
+          ],
+          total: 101,
+          pages: 2,
+        })
+        .mockResolvedValueOnce({
+          accounts: [
+            { _id: 'sh-gone', accountNumber: '0555555555', accountName: 'Grace Chapel', createdAt: recent, isDeleted: true },
+          ],
+          total: 101,
+          pages: 2,
+        });
+
+      const result = await finder.findCandidates(id);
+      expect(listAccounts).toHaveBeenCalledTimes(2);
+      expect(result.complete).toBe(true);
+      expect(result.candidates.map((c) => c.safehaven_id)).toEqual([
+        'sh-grace',
+        'sh-other',
+      ]);
+      expect(result.candidates[0].name_matches).toBe(true);
+      expect(JSON.stringify(result)).not.toContain('22222222222');
+    });
+
+    it('links an unused sub-account after reading it again from SafeHaven', async () => {
+      const id = await waitingOrganisation();
+      getAccount.mockResolvedValue({
+        _id: 'sh-grace',
+        accountNumber: '0333333333',
+        accountName: 'GRACE CHAPEL',
+        isSubAccount: true,
+      });
+
+      await expect(finder.link(id, 'sh-grace', 'admin-1')).resolves.toEqual({
+        account_number: '0333333333',
+        account_name: 'GRACE CHAPEL',
+      });
+      const m = await merchants.findById(id).lean();
+      expect(m?.account_number).toBe('0333333333');
+      expect(m?.safehaven_id).toBe('sh-grace');
+      expect(createCorporateSubAccount).not.toHaveBeenCalled();
+
+      // Already linked: refused.
+      await expect(finder.link(id, 'sh-grace', 'admin-1')).rejects.toThrow(
+        /already has account/,
+      );
+    });
+
+    it("won't link an account a customer already uses", async () => {
+      const id = await waitingOrganisation();
+      await customerAccounts.collection.insertOne({
+        account_number: '0111111111',
+        user_id: 'someone',
+      });
+      getAccount.mockResolvedValue({
+        _id: 'sh-customer',
+        accountNumber: '0111111111',
+        accountName: 'Grace Chapel',
+      });
+      await expect(finder.link(id, 'sh-customer', 'admin-1')).rejects.toThrow(
+        /already belongs to someone else/,
+      );
+      const m = await merchants.findById(id).lean();
+      expect(m?.account_number).toBeNull();
     });
   });
 });

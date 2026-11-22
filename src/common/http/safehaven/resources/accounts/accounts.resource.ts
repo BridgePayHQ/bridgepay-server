@@ -165,6 +165,36 @@ export class AccountsResource extends SafeHavenResourceAbstract {
   }
 
   /**
+   * One page of the client's accounts (GET /accounts). Pages are 0-based,
+   * at most 100 per page; isSubAccount=true lists sub-accounts only.
+   * SafeHaven can't filter by externalReference.
+   */
+  async listAccounts(query: {
+    page: number;
+    limit: number;
+    isSubAccount: boolean;
+  }): Promise<{
+    accounts: AccountRecord[];
+    total: number | null;
+    pages: number | null;
+  }> {
+    try {
+      const response = await this.client.get<{
+        data?: AccountRecord[];
+        pagination?: { total?: number; pages?: number };
+      }>('/accounts', { params: query });
+      const body = response.data;
+      return {
+        accounts: Array.isArray(body?.data) ? body.data : [],
+        total: body?.pagination?.total ?? null,
+        pages: body?.pagination?.pages ?? null,
+      };
+    } catch (error) {
+      return this.handleError(error);
+    }
+  }
+
+  /**
    * Fetch a SafeHaven account by its internal `_id`.
    * Use this to retrieve account balance, status, and details.
    */

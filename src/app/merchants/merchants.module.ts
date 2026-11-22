@@ -14,6 +14,12 @@ import {
   RegistrationSessionSchema,
 } from '../auth/schemas/registration-session.schema';
 import { Merchant, MerchantSchema } from './schemas/merchant.schema';
+import { Account, AccountSchema } from '../auth/schemas/account.schema';
+import {
+  Assistant,
+  AssistantSchema,
+} from '../assistants/schemas/assistant.schema';
+import { MerchantCollectionAccountService } from './services/merchant-collection-account.service';
 import {
   MerchantUser,
   MerchantUserSchema,
@@ -140,6 +146,8 @@ import {
       // confirmed and wallets a SafeHaven charge took below zero.
       { name: ConsumerPendingCredit.name, schema: ConsumerPendingCreditSchema },
       { name: Wallet.name, schema: WalletSchema },
+      { name: Account.name, schema: AccountSchema },
+      { name: Assistant.name, schema: AssistantSchema },
       { name: Transaction.name, schema: TransactionSchema },
       // Customer sweeps SafeHaven never settled (ops alerts).
       { name: ConsumerFeeSweep.name, schema: ConsumerFeeSweepSchema },
@@ -169,6 +177,7 @@ import {
   ],
   providers: [
     MerchantRegistrationService,
+    MerchantCollectionAccountService,
     MerchantAuthService,
     MerchantStaffService,
     MerchantFeeSweepService,
