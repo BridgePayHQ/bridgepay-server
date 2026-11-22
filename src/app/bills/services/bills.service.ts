@@ -150,8 +150,16 @@ export class BillsService {
     }
     return this.cacheService.wrap(
       `bills:products:${categoryId}`,
-      async () =>
-        (await this.safeHavenService.vas().products(categoryId)).map(toProductView),
+      async () => {
+        const products = await this.safeHavenService.vas().products(categoryId);
+        const unnamed = products.filter((p) => !text(p.name)).length;
+        if (unnamed) {
+          this.logger.warn(
+            `SafeHaven sent ${unnamed} of ${products.length} ${type} plans for category ${categoryId} without a name`,
+          );
+        }
+        return products.map(toProductView);
+      },
       PRODUCT_TTL_SECONDS,
     );
   }
@@ -485,9 +493,17 @@ function toCategoryView(c: VasCategory): BillCategoryView {
   };
 }
 
+/** Trimmed text, or null when SafeHaven sent nothing useful. */
+function text(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
 function toProductView(p: VasProduct): BillProductView {
   return {
-    name: p.name,
+    // SafeHaven sends some plans (seen with Airtel data) with a blank name:
+    // fall back to the duration, then the bundle code, so no plan shows as
+    // an empty row and two plans at the same price can be told apart.
+    name: text(p.name) ?? text(p.duration) ?? p.bundleCode,
     bundle_code: p.bundleCode,
     amount_kobo: p.amount === null || p.amount === undefined ? null : nairaToKobo(p.amount),
     duration: p.duration ?? null,
