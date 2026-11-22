@@ -142,7 +142,26 @@ export class AccountsResource extends SafeHavenResourceAbstract {
       identityId: string;
     },
   ): Promise<SubAccountResponse> {
-    return this.createSubAccount(data);
+    try {
+      const response = await this.client.post<
+        { data?: SubAccountResponse } | SubAccountResponse
+      >('/accounts/v2/subaccount', data);
+      const payload = this.processResponse<SubAccountResponse>(response);
+      if (payload && typeof payload === 'object' && payload.accountNumber) {
+        return payload;
+      }
+      // No number: keep SafeHaven's whole reply (envelope included), which
+      // the caller saves in the audit log, so operations can see what it said.
+      const envelope = response.data as { message?: unknown } | null;
+      return {
+        ...(payload && typeof payload === 'object' ? payload : {}),
+        providerMessage:
+          typeof envelope?.message === 'string' ? envelope.message : undefined,
+        safehavenReply: response.data,
+      } as SubAccountResponse;
+    } catch (error) {
+      return this.handleError(error);
+    }
   }
 
   /**

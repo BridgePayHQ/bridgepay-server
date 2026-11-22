@@ -445,4 +445,32 @@ describe('MerchantRegistrationService collection account retries (integration)',
       expect(m?.account_number).toBe('0123456789');
     });
   });
+
+  it('stops automatic retries when SafeHaven says yes with no number or id, and keeps its reply', async () => {
+    const id = await waitingOrganisation({
+      account_provision_attempted_at: null,
+    });
+    createCorporateSubAccount.mockResolvedValue({
+      providerMessage: 'Request received',
+      safehavenReply: { statusCode: 200, message: 'Request received', data: null },
+    });
+
+    await expect(service.provisionCollectionAccount(id)).rejects.toThrow(
+      /no account number or account id: "Request received".*Check with SafeHaven/,
+    );
+    const m = await merchants.findById(id).lean();
+    expect(m?.account_provision_attempts).toBe(MAX_AUTO_PROVISION_ATTEMPTS);
+
+    const later = new Date(Date.now() + 24 * 60 * MINUTE);
+    expect(await service.retryMissingCollectionAccounts(later)).toBe(0);
+    expect(createCorporateSubAccount).toHaveBeenCalledTimes(1);
+
+    await auditRows(await ownerOf(id), 1);
+    const status = await service.getCollectionAccountStatus(id);
+    expect(status.state).toBe('needs_attention');
+    expect(status.history[0].reply).toMatchObject({
+      safehavenReply: { message: 'Request received', data: null },
+    });
+  });
 });
+
