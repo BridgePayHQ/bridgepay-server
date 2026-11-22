@@ -34,6 +34,7 @@ import { AuthException } from '@common/exceptions/auth.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { SessionService } from '../../security/services/session.service';
 import { RefreshTokenService } from '../../auth/services/refresh-token.service';
+import { maskIdentityNumber, withMaskedIdentity } from '@common/utils/mask-identity.util';
 
 /**
  * A book transfer is recorded twice: the sender's DEBIT and the recipient's
@@ -295,7 +296,7 @@ export class AdminService {
     const result = await this.userModel.paginate(query, options);
 
     return {
-      users: result.docs,
+      users: result.docs.map(withMaskedIdentity),
       meta: {
         totalDocs: result.totalDocs,
         limit: result.limit,
@@ -586,7 +587,7 @@ export class AdminService {
         kyc_verification: {
           bvnStatus: user.is_verified ? 'Verified' : 'Unverified',
           idType: user.identity_type || 'N/A',
-          idNumber: user.identity_number || 'N/A',
+          idNumber: maskIdentityNumber(user.identity_number) ?? 'N/A',
           verificationStatus: user.is_verified ? 'Approved' : 'Pending',
         },
         address_information: {
@@ -1377,12 +1378,16 @@ export class AdminService {
       { label: 'Phone', value: (row: Record<string, unknown>) => (row.phone as Record<string, string>)?.phone_number || '' },
       { label: 'Status', value: 'status' },
       { label: 'Identity Type', value: 'identity_type' },
-      { label: 'Identity Number', value: 'identity_number' },
+      {
+        label: 'Identity Number',
+        value: (row: Record<string, unknown>) =>
+          maskIdentityNumber(row.identity_number as string | undefined) ?? '',
+      },
       { label: 'Nationality', value: 'nationality' },
       {
         label: 'Created At',
         value: (row: Record<string, unknown>) =>
-          row.created_at ? moment(row.created_at as Date).toISOString() : '',
+          row.created_at ? moment(row.created_at).toISOString() : '',
       },
     ];
 
