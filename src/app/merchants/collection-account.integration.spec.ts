@@ -51,6 +51,7 @@ describe('MerchantRegistrationService collection account retries (integration)',
   let users: Model<MerchantUser>;
   let auditLogs: Model<SafeHavenAuditLog>;
   const createCorporateSubAccount = jest.fn();
+  const getAccount = jest.fn();
   const config: Record<string, string> = { NODE_ENV: 'production' };
 
   beforeAll(async () => {
@@ -74,7 +75,9 @@ describe('MerchantRegistrationService collection account retries (integration)',
         { provide: RefreshTokenService, useValue: {} },
         {
           provide: SafeHavenService,
-          useValue: { accounts: () => ({ createCorporateSubAccount }) },
+          useValue: {
+            accounts: () => ({ createCorporateSubAccount, getAccount }),
+          },
         },
         SafeHavenAuditLogService,
         { provide: ConfigService, useValue: { get: (k: string) => config[k] } },
@@ -93,6 +96,7 @@ describe('MerchantRegistrationService collection account retries (integration)',
 
   beforeEach(async () => {
     createCorporateSubAccount.mockReset();
+    getAccount.mockReset();
     await merchants.deleteMany({});
     await users.deleteMany({});
     await auditLogs.deleteMany({});
@@ -350,6 +354,95 @@ describe('MerchantRegistrationService collection account retries (integration)',
         last_error: null,
         next_retry_at: null,
       });
+    });
+  });
+
+  describe('SafeHaven created the account but sent no number', () => {
+    it('keeps the id, then reads the account by id instead of creating another', async () => {
+      const id = await waitingOrganisation({
+        account_provision_attempted_at: null,
+      });
+      createCorporateSubAccount.mockResolvedValue({
+        _id: 'sh-pending-1',
+        providerMessage: 'Account creation in progress',
+      });
+
+      await expect(service.provisionCollectionAccount(id)).rejects.toThrow(
+        /sh-pending-1.*Account creation in progress/,
+      );
+      let m = await merchants.findById(id).lean();
+      expect(m?.safehaven_id).toBe('sh-pending-1');
+      expect(m?.account_number).toBeNull();
+
+      // Still no number at SafeHaven: nothing new is created.
+      getAccount.mockResolvedValue({ _id: 'sh-pending-1', status: 'PENDING' });
+      const later = new Date(Date.now() + 2 * MINUTE);
+      await expect(
+        service.provisionCollectionAccount(id, later),
+      ).rejects.toThrow(/account status PENDING/);
+
+      // Now it has one.
+      getAccount.mockResolvedValue({
+        _id: 'sh-pending-1',
+        accountNumber: '0123456789',
+        accountName: 'Grace Chapel',
+      });
+      await expect(
+        service.provisionCollectionAccount(
+          id,
+          new Date(later.getTime() + 2 * MINUTE),
+        ),
+      ).resolves.toEqual({
+        account_number: '0123456789',
+        account_name: 'Grace Chapel',
+      });
+      expect(createCorporateSubAccount).toHaveBeenCalledTimes(1);
+      expect(getAccount).toHaveBeenCalledWith('sh-pending-1');
+      m = await merchants.findById(id).lean();
+      expect(m?.account_number).toBe('0123456789');
+      expect(m?.account_provision_error).toBeNull();
+    });
+
+    it('finds the id in earlier replies for organisations from before, and never creates again', async () => {
+      const id = await waitingOrganisation({
+        account_provision_attempted_at: null,
+      });
+      const owner = await ownerOf(id);
+      for (const [shId, daysAgo] of [
+        ['sh-first', 4],
+        ['sh-second', 1],
+      ] as const) {
+        await auditLogs.collection.insertOne({
+          user_id: owner,
+          operation_type: SafeHavenOperationType.SUBACCOUNT_CREATE,
+          environment: 'production',
+          outcome: 'success',
+          error_message: null,
+          raw_response: { _id: shId, bvn: '22222222222' },
+          created_at: new Date(Date.now() - daysAgo * 24 * 60 * MINUTE),
+        });
+      }
+      getAccount.mockResolvedValue({
+        _id: 'sh-first',
+        accountNumber: '0123456789',
+        accountName: 'Grace Chapel',
+      });
+
+      const status = await service.getCollectionAccountStatus(id);
+      expect(status.safehaven_account_ids.sort()).toEqual([
+        'sh-first',
+        'sh-second',
+      ]);
+      expect(JSON.stringify(status)).not.toContain('22222222222');
+      expect(status.history[0].reply).toMatchObject({ bvn: '[hidden]' });
+
+      await service.provisionCollectionAccount(id);
+      // The first account SafeHaven made is the one kept.
+      expect(getAccount).toHaveBeenCalledWith('sh-first');
+      expect(createCorporateSubAccount).not.toHaveBeenCalled();
+      const m = await merchants.findById(id).lean();
+      expect(m?.safehaven_id).toBe('sh-first');
+      expect(m?.account_number).toBe('0123456789');
     });
   });
 });
