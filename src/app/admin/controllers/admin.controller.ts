@@ -202,7 +202,7 @@ export class AdminController {
 
   @Get('users')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE, UserRole.COMPLIANCE_LEAD)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get all users with filtering and pagination' })
   @ResponseMessage('Users retrieved successfully')
@@ -212,7 +212,8 @@ export class AdminController {
 
   @Get('users/export')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)
+  // A bulk download of every customer is not needed to solve one customer's problem.
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Export all users as CSV' })
   async exportUsers(@Query() query: GetUsersDto, @Res() res: Response) {
@@ -224,7 +225,7 @@ export class AdminController {
 
   @Get(':owner/:id/identity-number')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.COMPLIANCE_LEAD)
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @ApiBearerAuth()
   @ApiOperation({
@@ -261,7 +262,7 @@ export class AdminController {
 
   @Get('users/:id')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE, UserRole.COMPLIANCE_LEAD)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get detailed user information by section' })
   @ResponseMessage('User details retrieved successfully')

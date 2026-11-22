@@ -1870,7 +1870,7 @@ Returns a paginated list of individual commission credits.
 
 Every staff response masks a BVN or NIN to its first and last three digits (`223*****901`): the customer list and detail, the CSV export, and the payment assistant list and detail.
 
-- **Reveal the full number**: `GET /admin/users/:id/identity-number` or `GET /admin/assistants/:id/identity-number`, Super Admin and Admin only, 10 a minute. Returns `{ identity_type, identity_number }`.
+- **Reveal the full number**: `GET /admin/users/:id/identity-number` or `GET /admin/assistants/:id/identity-number`, Super Admin, Admin and Compliance Lead only, 10 a minute. Returns `{ identity_type, identity_number }`.
 - Each reveal is written to `system_audit_logs` (who, when, IP, browser) before the number is returned; if that record can't be written, nothing is shown.
 
 
@@ -2224,7 +2224,7 @@ Get all user KYC documents that are awaiting admin review (status is `PENDING`).
 
 - **URL**: `/admin/kyc/pending`
 - **Method**: `GET`
-- **Auth Required**: Yes (Admin JWT)
+- **Auth Required**: Yes (Admin JWT): Super Admin, Admin, Compliance Lead or Customer Support. Support can see where a customer's KYC stands but cannot decide it.
 - **Success Response**:
   ```json
   {
@@ -2247,17 +2247,20 @@ Get all user KYC documents that are awaiting admin review (status is `PENDING`).
 
 Approve or Reject a submitted KYC document.
 
-- **URL**: `/admin/kyc/documents/:id/review`
+- **URL**: `/admin/kyc/documents/:id/review` (one) or `/admin/kyc/documents/batch-review` (several, with `documentIds`, up to 100)
 - **Method**: `PATCH`
-- **Auth Required**: Yes (Admin JWT)
+- **Auth Required**: Yes (Admin JWT): Super Admin, Admin or Compliance Lead only. Customer Support gets 403.
 - **Request Body**:
   ```json
-  { 
-    "status": "APPROVED", 
-    "reason": "All documents are clear and valid" 
+  {
+    "status": "REJECTED",
+    "reason": "The photo is blurry and the name cannot be read.",
+    "next_step": "Upload a clear photo of the front of your ID in good light."
   }
   ```
-  > **Note on Status**: The status MUST be exactly `APPROVED` or `REJECTED`. If you reject a document, you should provide a `reason` so the user knows what to fix.
+  > **Note on Status**: The status MUST be exactly `APPROVED` or `REJECTED`. A rejection needs both `reason` (why) and `next_step` (what the customer should do), or it is refused with 400. Both are saved on the document and sent to the customer: "Your NIN document was rejected. Reason: … What to do: …". Approving clears them.
+  >
+  > Business accounts' documents (KYB for business users) go through the same routes. Organisations use `PATCH /admin/merchants/documents/:documentId/review` with `decision`, `reason` and an optional `next_step` (default: upload a new copy from Settings → Documents); that route and organisation approval are also limited to Super Admin, Admin and Compliance Lead.
 - **Success Response**:
   ```json
   { 
