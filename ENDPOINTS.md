@@ -1687,6 +1687,13 @@ Paid from the wallet through SafeHaven. `type` is `electricity`, `airtime`, `dat
 
 The amount is held first. It is released only if SafeHaven refuses the payment or shows the money is safe. A payment with no clear answer stays `processing`, is rechecked automatically, and goes to review after 24 hours.
 
+
+### Bill commission (record only)
+
+SafeHaven publishes a `providerCommission` per provider (e.g. MTN airtime 3.5%) and its transaction record shows `transactionAmount` (face value), `debitedAmount` (what left the customer's account) and `transactionFee`. When a bill completes, the server reads that record and saves on the transaction `meta.provider_amounts` (SafeHaven's raw figures), `meta.provider_debited_kobo` and `meta.provider_commission_kobo` (face value not debited, worked out as a ratio since SafeHaven doesn't document units). The provider's rate at payment time is in `meta.provider_commission`; it is never sent to the app. Nothing here moves money.
+
+- **URL**: `/admin/bills/commission?month=YYYY-MM` (`GET`, SUPER_ADMIN / ADMIN / FINANCE_ANALYST) → `{ month, totals: { bills, face_value_kobo, recorded_bills, commission_kobo }, providers: [{ bill_type, provider, bills, face_value_kobo, recorded_bills, recorded_face_value_kobo, debited_kobo, commission_kobo, safehaven_rate_percent }] }` for completed bills in that Lagos month (this month by default). Bills paid before recording started count in `bills` but not in `recorded_bills`.
+
 ## 🐷 Savings (goals)
 
 Savings goals ("Save"; each plan is a **Goal**, either **Flexible** or **Locked**) are ledger buckets inside the user's own SafeHaven sub-account; there's no second account. `wallet.balance` (and the dashboard's `naira_balance`) is the **available** balance; the dashboard's `lock_balance` is the total in goals. Moves between the wallet and a goal are ledger-only: instant, free, no SafeHaven call. Money leaving a goal only goes to the user's own wallet. Full design: `SAVINGS_IMPLEMENTATION_PLAN.md`.

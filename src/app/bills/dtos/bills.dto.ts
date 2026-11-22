@@ -53,3 +53,11 @@ export class PayBillDto extends VerifyBillDto {
   @Matches(/^\d{4}$/, { message: 'PIN must be 4 digits' })
   pin: string;
 }
+
+export class BillCommissionQueryDto {
+  @ApiPropertyOptional({ example: '2026-11', description: 'Month (YYYY-MM); this month when left out' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, { message: 'month must be YYYY-MM' })
+  month?: string;
+}

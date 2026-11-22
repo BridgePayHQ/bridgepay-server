@@ -11,6 +11,7 @@ import {
 } from '../transactions/schemas/transaction.schema';
 import { User, UserSchema } from '../users/schemas/user.schema';
 import { BillsController } from './controllers/bills.controller';
+import { AdminBillsController } from './controllers/admin-bills.controller';
 import { BillSettlementService } from './services/bill-settlement.service';
 import { BillsService } from './services/bills.service';
 
@@ -26,7 +27,7 @@ import { BillsService } from './services/bills.service';
     AuditModule,
     NotificationsModule,
   ],
-  controllers: [BillsController],
+  controllers: [BillsController, AdminBillsController],
   providers: [BillsService, BillSettlementService],
 })
 export class BillsModule {}

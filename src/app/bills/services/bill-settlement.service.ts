@@ -80,6 +80,45 @@ export class BillSettlementService {
       );
     }
     this.notify(tx, 'successful', `was successful.`);
+    await this.recordProviderAmounts(tx, answer);
+  }
+
+  /**
+   * What SafeHaven really took for a completed bill, from its transaction
+   * record: the face value, the amount debited and the fee. The commission
+   * is the share of the face value that wasn't debited, worked out as a
+   * ratio because SafeHaven doesn't document its units. Record only: it
+   * moves no money. Best effort: a failure here never touches the bill.
+   */
+  async recordProviderAmounts(tx: BillTransaction, answer?: VasPayment): Promise<void> {
+    if (isSafeHavenMocked(this.configService)) return;
+    try {
+      const record =
+        answer && answer.debitedAmount != null && answer.transactionAmount != null
+          ? answer
+          : await this.safeHavenService.vas().transaction(tx.reference);
+      const amounts = providerAmounts(tx.amount, record);
+      if (!amounts) return;
+      await this.transactionModel.updateOne(
+        { _id: tx._id },
+        {
+          $set: {
+            'meta.provider_amounts': amounts.raw,
+            'meta.provider_debited_kobo': amounts.debitedKobo,
+            'meta.provider_commission_kobo': amounts.commissionKobo,
+          },
+        },
+      );
+      if (amounts.commissionKobo > 0) {
+        this.logger.log(
+          `Bill ${tx.reference}: SafeHaven debited ${formatKobo(amounts.debitedKobo)} for ${formatKobo(tx.amount)} (commission ${formatKobo(amounts.commissionKobo)})`,
+        );
+      }
+    } catch (err) {
+      this.logger.warn(
+        `Could not read SafeHaven's amounts for bill ${tx.reference}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   /** Only for a payment that certainly did not take the customer's money. */
@@ -198,4 +237,38 @@ export class BillSettlementService {
 /** A recognisable fake for mock mode, which never runs in production. */
 export function mockToken(tx: Pick<BillTransaction, 'meta'>): string | null {
   return isPrepaid(tx.meta?.vend_type) ? '0000-0000-0000-0000-0000' : null;
+}
+
+/**
+ * Our view of SafeHaven's figures for one bill, in kobo, or null when its
+ * record doesn't have them. The commission (face value not debited) can't be
+ * negative or more than half the bill; anything outside that is ignored as
+ * a figure we don't understand.
+ */
+export function providerAmounts(
+  faceKobo: number,
+  record: Pick<VasPayment, 'transactionAmount' | 'debitedAmount' | 'transactionFee'>,
+): {
+  raw: { transaction_amount: number; debited_amount: number; transaction_fee: number | null };
+  debitedKobo: number;
+  commissionKobo: number;
+} | null {
+  const total = Number(record.transactionAmount);
+  const debited = Number(record.debitedAmount);
+  if (!Number.isFinite(total) || !Number.isFinite(debited) || total <= 0 || debited < 0) {
+    return null;
+  }
+  const share = 1 - debited / total;
+  const commissionKobo =
+    share > 0 && share <= 0.5 ? Math.round(faceKobo * share) : 0;
+  return {
+    raw: {
+      transaction_amount: total,
+      debited_amount: debited,
+      transaction_fee:
+        record.transactionFee == null ? null : Number(record.transactionFee),
+    },
+    debitedKobo: faceKobo - commissionKobo,
+    commissionKobo,
+  };
 }

@@ -8,7 +8,11 @@ import { ProviderException } from '@common/exceptions/provider.exception';
 import { TransactionStatus } from '@common/schemas/status.schema';
 import { BillType, readVasOutcome } from '../bills.util';
 import { PayBillDto } from '../dtos/bills.dto';
-import { BillSettlementService, BillTransaction } from './bill-settlement.service';
+import {
+  BillSettlementService,
+  BillTransaction,
+  providerAmounts,
+} from './bill-settlement.service';
 import { BillsService } from './bills.service';
 
 type Args = ConstructorParameters<typeof BillsService>;
@@ -366,4 +370,62 @@ describe('BillSettlementService', () => {
     expect(update.$set['meta.needs_review']).toBe(true);
     expect(ledger.release).not.toHaveBeenCalled();
   });
+
+  it("records what SafeHaven really debited and the commission left over", async () => {
+    // SafeHaven's own docs example: 10000 face value, 9870 debited.
+    vas.transaction.mockResolvedValue({
+      transactionStatus: 'successful',
+      transactionAmount: 10000,
+      debitedAmount: 9870,
+      transactionFee: 0,
+    });
+
+    await service.complete(bill(), { status: 'successful' });
+
+    expect(vas.transaction).toHaveBeenCalledWith('BPB-1');
+    const recorded = transactionModel.updateOne.mock.calls
+      .map((c) => (c as [unknown, { $set: Record<string, unknown> }])[1].$set)
+      .find((set) => 'meta.provider_commission_kobo' in set);
+    expect(recorded).toEqual({
+      'meta.provider_amounts': { transaction_amount: 10000, debited_amount: 9870, transaction_fee: 0 },
+      // 1.3% of ₦5,000.
+      'meta.provider_debited_kobo': 493_500,
+      'meta.provider_commission_kobo': 6_500,
+    });
+  });
+
+  it("never fails a completed bill when SafeHaven's record can't be read", async () => {
+    vas.transaction.mockRejectedValue(new Error('timeout'));
+
+    await expect(service.complete(bill(), { status: 'successful' })).resolves.toBeUndefined();
+    expect(ledger.capture).toHaveBeenCalled();
+  });
 });
+
+describe('providerAmounts', () => {
+  it('works in any unit, since only the ratio is used', () => {
+    expect(providerAmounts(10_000, { transactionAmount: 100, debitedAmount: 96.5 })).toMatchObject({
+      debitedKobo: 9_650,
+      commissionKobo: 350,
+    });
+    expect(providerAmounts(10_000, { transactionAmount: 10000, debitedAmount: 9650 })).toMatchObject({
+      commissionKobo: 350,
+    });
+  });
+
+  it('records no commission when the full amount was debited', () => {
+    expect(providerAmounts(5_000, { transactionAmount: 50, debitedAmount: 50 })).toMatchObject({
+      debitedKobo: 5_000,
+      commissionKobo: 0,
+    });
+  });
+
+  it("ignores figures that don't make sense", () => {
+    expect(providerAmounts(5_000, {})).toBeNull();
+    expect(providerAmounts(5_000, { transactionAmount: 0, debitedAmount: 0 })).toBeNull();
+    // More debited than the face value, or over half "commission": not a commission.
+    expect(providerAmounts(5_000, { transactionAmount: 50, debitedAmount: 60 })?.commissionKobo).toBe(0);
+    expect(providerAmounts(5_000, { transactionAmount: 50, debitedAmount: 10 })?.commissionKobo).toBe(0);
+  });
+});
+

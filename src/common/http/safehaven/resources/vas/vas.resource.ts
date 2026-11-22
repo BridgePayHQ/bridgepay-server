@@ -15,6 +15,15 @@ export interface VasCategory {
   isFixedAmount?: boolean;
   description?: string;
   logoUrl?: string | null;
+  /** The provider's commission on this category, e.g. MTN airtime 3.5%. */
+  providerCommission?: VasCommission | null;
+}
+
+export interface VasCommission {
+  flatAmount?: number | null;
+  percentageAmount?: number | null;
+  minCap?: number | null;
+  maxCap?: number | null;
 }
 
 export interface VasProduct {
@@ -51,6 +60,14 @@ export interface VasPayment {
   reversalPaymentReference?: string | null;
   utilityToken?: string | null;
   amount?: number;
+  /**
+   * On SafeHaven's transaction record (GET /vas/transaction/:id): the face
+   * value, what actually left the debit account, and any fee. The docs don't
+   * give the unit, so they are only ever compared with each other.
+   */
+  transactionAmount?: number | null;
+  debitedAmount?: number | null;
+  transactionFee?: number | null;
 }
 
 interface VasPaymentBase {
