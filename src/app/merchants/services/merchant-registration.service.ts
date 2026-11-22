@@ -1,9 +1,16 @@
 import * as bcrypt from 'bcrypt';
-import { HttpException, Injectable, Logger } from '@nestjs/common';
+import {
+  ConflictException,
+  HttpException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
+import { Cron, CronExpression } from '@nestjs/schedule';
 import { ulid } from 'ulid';
 import { AuthException } from '@common/exceptions/auth.exception';
 import { ValidationException } from '@common/exceptions/validation.exception';
@@ -48,6 +55,22 @@ import { CompleteMerchantRegistrationDto } from '../dtos/merchant-registration.d
 import { isSafeHavenMocked } from '../safehaven-mock';
 
 /** The record SafeHaven's sandbox returns, used when it is mocked in dev. */
+/** Automatic tries at opening a collection account (sign-up counts as one). */
+export const MAX_AUTO_PROVISION_ATTEMPTS = 12;
+/** How long one try holds the claim; also the gap an admin retry needs. */
+const PROVISION_CLAIM_MS = 60_000;
+
+/** 10 minutes after the first try, doubling, at most 6 hours. */
+export function retryDelayMs(attempts: number): number {
+  const minutes = 10 * 2 ** Math.max(0, attempts - 1);
+  return Math.min(minutes, 360) * 60_000;
+}
+
+function describeError(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err);
+  return message.slice(0, 500);
+}
+
 /** Wrong email-code guesses allowed before the code is voided. */
 const EMAIL_OTP_MAX_ATTEMPTS = 5;
 
@@ -496,6 +519,9 @@ export class MerchantRegistrationService {
 
     const hashedPassword = await bcrypt.hash(dto.password, this.BCRYPT_ROUNDS);
     const merchantId = new Types.ObjectId();
+    // Saved with the organisation, so a later retry sends SafeHaven the same
+    // externalReference and can't open a second account.
+    const reference = ulid();
 
     const owner = await this.merchantUserModel.create({
       merchant_id: merchantId.toString(),
@@ -531,6 +557,7 @@ export class MerchantRegistrationService {
         phone: this.parsePhone(dto.phone),
         owner_id: ownerId,
         status: MerchantStatus.PENDING_APPROVAL,
+        account_reference: reference,
       });
       await this.purposeModel.create({
         merchant_id: merchantId.toString(),
@@ -550,8 +577,8 @@ export class MerchantRegistrationService {
       throw err;
     }
 
-    // SafeHaven corporate sub-account (best-effort).
-    const reference = ulid();
+    // SafeHaven corporate sub-account (best-effort; retried by
+    // retryMissingCollectionAccounts if this fails).
     let accountNumber: string | null = null;
     try {
       const result = await this.provisionCorporateSubAccount({
@@ -573,7 +600,9 @@ export class MerchantRegistrationService {
             safehaven_id: result.safehavenId,
             account_number: result.accountNumber,
             account_name: result.accountName,
-            account_reference: reference,
+            account_provision_attempts: 1,
+            account_provision_attempted_at: new Date(),
+            account_provision_error: null,
           },
         },
       );
@@ -582,6 +611,18 @@ export class MerchantRegistrationService {
         `Corporate sub-account provisioning failed for merchant ${merchantId.toString()} — organisation still created`,
         err,
       );
+      await this.merchantModel
+        .updateOne(
+          { _id: merchantId },
+          {
+            $set: {
+              account_provision_attempts: 1,
+              account_provision_attempted_at: new Date(),
+              account_provision_error: describeError(err),
+            },
+          },
+        )
+        .catch(() => {});
     }
 
     await this.sessionModel.deleteOne({ _id: session._id });
@@ -624,6 +665,152 @@ export class MerchantRegistrationService {
         account_number: accountNumber,
       },
     };
+  }
+
+  // ─── Collection account retries ───────────────────────────────────────────
+
+  /**
+   * Organisations whose collection account SafeHaven didn't open at
+   * sign-up: ask again, backing off from 10 minutes to 6 hours between
+   * tries, for up to MAX_AUTO_PROVISION_ATTEMPTS. After that only an admin
+   * retry (provisionCollectionAccount) asks again, so a request SafeHaven
+   * keeps rejecting doesn't run forever.
+   */
+  @Cron(CronExpression.EVERY_10_MINUTES)
+  async retryMissingCollectionAccounts(now = new Date()): Promise<number> {
+    if (this.isSafeHavenMocked()) return 0;
+    const waiting = await this.merchantModel
+      .find({
+        account_number: null,
+        status: {
+          $in: [MerchantStatus.PENDING_APPROVAL, MerchantStatus.ACTIVE],
+        },
+        account_provision_attempts: { $lt: MAX_AUTO_PROVISION_ATTEMPTS },
+      })
+      .select('_id account_provision_attempts account_provision_attempted_at')
+      .limit(50)
+      .lean();
+
+    let opened = 0;
+    for (const m of waiting) {
+      const last = m.account_provision_attempted_at;
+      const due = last
+        ? last.getTime() + retryDelayMs(m.account_provision_attempts ?? 0)
+        : 0;
+      if (due > now.getTime()) continue;
+      try {
+        await this.provisionCollectionAccount(m._id.toString(), now);
+        opened += 1;
+      } catch (err) {
+        if (err instanceof ConflictException) continue;
+        this.logger.warn(
+          `Collection account retry failed for merchant ${m._id.toString()}: ${describeError(err)}`,
+        );
+      }
+    }
+    return opened;
+  }
+
+  /**
+   * Ask SafeHaven for the organisation's collection account now. Used by the
+   * retry job and the admin "retry" action. Throws SafeHaven's error, which
+   * is also saved on the organisation as account_provision_error.
+   */
+  async provisionCollectionAccount(
+    merchantId: string,
+    now = new Date(),
+  ): Promise<{ account_number: string; account_name: string | null }> {
+    const merchant = await this.merchantModel.findById(merchantId);
+    if (!merchant) throw new NotFoundException('Organisation not found');
+    if (merchant.account_number) {
+      return {
+        account_number: merchant.account_number,
+        account_name: merchant.account_name,
+      };
+    }
+
+    // Claim the try, so the job and an admin can't ask SafeHaven twice at once.
+    const claimed = await this.merchantModel.updateOne(
+      {
+        _id: merchant._id,
+        account_number: null,
+        $or: [
+          { account_provision_attempted_at: null },
+          {
+            account_provision_attempted_at: {
+              $lt: new Date(now.getTime() - PROVISION_CLAIM_MS),
+            },
+          },
+        ],
+      },
+      {
+        $set: { account_provision_attempted_at: now },
+        $inc: { account_provision_attempts: 1 },
+      },
+    );
+    if (claimed.modifiedCount !== 1) {
+      throw new ConflictException(
+        'An account request for this organisation was sent less than a minute ago. Try again shortly.',
+      );
+    }
+
+    const owner = await this.merchantUserModel
+      .findById(merchant.owner_id)
+      .select('+identity_number');
+    const reference = merchant.account_reference ?? ulid();
+    try {
+      if (
+        !owner?.identity_type ||
+        !owner.identity_number ||
+        !owner.safehaven_identity_id
+      ) {
+        throw new ValidationException(
+          'The owner has no verified identity on record, so SafeHaven cannot open the account.',
+          { owner: ['No verified BVN/NIN record for the owner.'] },
+        );
+      }
+      const result = await this.provisionCorporateSubAccount({
+        merchantId,
+        ownerId: owner._id.toString(),
+        email: merchant.email,
+        phone: merchant.phone
+          ? `${merchant.phone.phone_country_code}${merchant.phone.phone_number}`
+          : '',
+        registrationNumber: merchant.registration_number,
+        identityType: owner.identity_type,
+        identityNumber: owner.identity_number,
+        identityId: owner.safehaven_identity_id,
+        reference,
+      });
+      await this.merchantModel.updateOne(
+        { _id: merchant._id },
+        {
+          $set: {
+            safehaven_id: result.safehavenId,
+            account_number: result.accountNumber,
+            account_name: result.accountName,
+            account_reference: reference,
+            account_provision_error: null,
+          },
+        },
+      );
+      this.logger.log(`Collection account opened for merchant ${merchantId} on retry`);
+      return {
+        account_number: result.accountNumber,
+        account_name: result.accountName,
+      };
+    } catch (err) {
+      await this.merchantModel.updateOne(
+        { _id: merchant._id },
+        {
+          $set: {
+            account_reference: reference,
+            account_provision_error: describeError(err),
+          },
+        },
+      );
+      throw err;
+    }
   }
 
   // ─── Private helpers ──────────────────────────────────────────────────────

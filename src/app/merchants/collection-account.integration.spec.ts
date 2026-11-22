@@ -1,0 +1,246 @@
+/**
+ * Retrying an organisation's collection account against a real (in-memory)
+ * MongoDB: sign-up asks SafeHaven once, and when that fails the retry job
+ * and the admin action ask again, with the same reference, never twice at
+ * once, and with SafeHaven's error kept for operations.
+ */
+import { Test, TestingModule } from '@nestjs/testing';
+import { ConfigService } from '@nestjs/config';
+import { JwtService } from '@nestjs/jwt';
+import { ConflictException } from '@nestjs/common';
+import { MongooseModule, getModelToken } from '@nestjs/mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+import { Model, Types } from 'mongoose';
+import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
+import { SafeHavenAuditLogService } from '../audit/safehaven-audit-log.service';
+import { OtpService } from '../auth/services/otp.service';
+import { RefreshTokenService } from '../auth/services/refresh-token.service';
+import { SessionService } from '../security/services/session.service';
+import { RegistrationSession } from '../auth/schemas/registration-session.schema';
+import {
+  Merchant,
+  MerchantSchema,
+  MerchantStatus,
+} from './schemas/merchant.schema';
+import {
+  MerchantRole,
+  MerchantUser,
+  MerchantUserSchema,
+} from './schemas/merchant-user.schema';
+import { Purpose } from './schemas/purpose.schema';
+import {
+  MAX_AUTO_PROVISION_ATTEMPTS,
+  MerchantRegistrationService,
+  retryDelayMs,
+} from './services/merchant-registration.service';
+
+jest.setTimeout(60_000);
+
+const MINUTE = 60_000;
+
+describe('MerchantRegistrationService collection account retries (integration)', () => {
+  let mongod: MongoMemoryServer;
+  let moduleRef: TestingModule;
+  let service: MerchantRegistrationService;
+  let merchants: Model<Merchant>;
+  let users: Model<MerchantUser>;
+  const createCorporateSubAccount = jest.fn();
+  const config: Record<string, string> = { NODE_ENV: 'production' };
+
+  beforeAll(async () => {
+    mongod = await MongoMemoryServer.create();
+    moduleRef = await Test.createTestingModule({
+      imports: [
+        MongooseModule.forRoot(mongod.getUri('bridgepay_collection_test')),
+        MongooseModule.forFeature([
+          { name: Merchant.name, schema: MerchantSchema },
+          { name: MerchantUser.name, schema: MerchantUserSchema },
+        ]),
+      ],
+      providers: [
+        MerchantRegistrationService,
+        { provide: getModelToken(RegistrationSession.name), useValue: {} },
+        { provide: getModelToken(Purpose.name), useValue: {} },
+        { provide: JwtService, useValue: {} },
+        { provide: OtpService, useValue: {} },
+        { provide: SessionService, useValue: {} },
+        { provide: RefreshTokenService, useValue: {} },
+        {
+          provide: SafeHavenService,
+          useValue: { accounts: () => ({ createCorporateSubAccount }) },
+        },
+        { provide: SafeHavenAuditLogService, useValue: { log: jest.fn() } },
+        { provide: ConfigService, useValue: { get: (k: string) => config[k] } },
+      ],
+    }).compile();
+    service = moduleRef.get(MerchantRegistrationService);
+    merchants = moduleRef.get(getModelToken(Merchant.name));
+    users = moduleRef.get(getModelToken(MerchantUser.name));
+  });
+
+  afterAll(async () => {
+    await moduleRef.close();
+    await mongod.stop();
+  });
+
+  beforeEach(async () => {
+    createCorporateSubAccount.mockReset();
+    await merchants.deleteMany({});
+    await users.deleteMany({});
+  });
+
+  /** An organisation whose account SafeHaven didn't open at sign-up. */
+  async function waitingOrganisation(
+    fields: Record<string, unknown> = {},
+    owner: Record<string, unknown> = {},
+  ) {
+    const merchantId = new Types.ObjectId();
+    const ownerId = new Types.ObjectId();
+    await users.collection.insertOne({
+      _id: ownerId,
+      merchant_id: merchantId.toString(),
+      email: `owner-${ownerId.toString()}@gracechapel.org`,
+      role: MerchantRole.OWNER,
+      identity_type: 'BVN',
+      identity_number: '22222222222',
+      safehaven_identity_id: 'sh-identity-1',
+      ...owner,
+    });
+    await merchants.collection.insertOne({
+      _id: merchantId,
+      name: 'Grace Chapel',
+      email: 'owner@gracechapel.org',
+      phone: { phone_country_code: '+234', phone_number: '8012345678' },
+      registration_number: 'RC123456',
+      owner_id: ownerId.toString(),
+      status: MerchantStatus.PENDING_APPROVAL,
+      account_number: null,
+      account_reference: 'REF-AT-SIGNUP',
+      account_provision_attempts: 1,
+      account_provision_attempted_at: new Date(Date.now() - 5 * MINUTE),
+      account_provision_error: 'SafeHaven timed out',
+      ...fields,
+    });
+    return merchantId.toString();
+  }
+
+  const opened = {
+    accountNumber: '0123456789',
+    accountName: 'Grace Chapel',
+    _id: 'sh-account-1',
+  };
+
+  it('waits 10 minutes, then doubles the wait up to 6 hours', () => {
+    expect(retryDelayMs(1)).toBe(10 * MINUTE);
+    expect(retryDelayMs(2)).toBe(20 * MINUTE);
+    expect(retryDelayMs(4)).toBe(80 * MINUTE);
+    expect(retryDelayMs(10)).toBe(360 * MINUTE);
+  });
+
+  it('asks again once the wait is over, with the sign-up reference', async () => {
+    const id = await waitingOrganisation();
+    createCorporateSubAccount.mockResolvedValue(opened);
+
+    expect(await service.retryMissingCollectionAccounts()).toBe(0);
+    expect(createCorporateSubAccount).not.toHaveBeenCalled();
+
+    const later = new Date(Date.now() + 6 * MINUTE);
+    expect(await service.retryMissingCollectionAccounts(later)).toBe(1);
+    expect(createCorporateSubAccount).toHaveBeenCalledWith(
+      expect.objectContaining({
+        externalReference: 'REF-AT-SIGNUP',
+        companyRegistrationNumber: 'RC123456',
+        identityId: 'sh-identity-1',
+        identityType: 'vID',
+        phoneNumber: '+2348012345678',
+      }),
+    );
+
+    const m = await merchants.findById(id).lean();
+    expect(m?.account_number).toBe('0123456789');
+    expect(m?.safehaven_id).toBe('sh-account-1');
+    expect(m?.account_provision_error).toBeNull();
+    expect(m?.account_provision_attempts).toBe(2);
+  });
+
+  it("keeps SafeHaven's error and counts the try when it fails again", async () => {
+    const id = await waitingOrganisation({
+      account_provision_attempted_at: new Date(Date.now() - 2 * MINUTE),
+    });
+    createCorporateSubAccount.mockRejectedValue(
+      new Error('Company registration number is invalid'),
+    );
+
+    await expect(service.provisionCollectionAccount(id)).rejects.toThrow(
+      'Company registration number is invalid',
+    );
+    const m = await merchants.findById(id).lean();
+    expect(m?.account_number).toBeNull();
+    expect(m?.account_provision_attempts).toBe(2);
+    expect(m?.account_provision_error).toBe(
+      'Company registration number is invalid',
+    );
+  });
+
+  it('never asks SafeHaven twice at once', async () => {
+    const id = await waitingOrganisation({
+      account_provision_attempted_at: null,
+    });
+    createCorporateSubAccount.mockResolvedValue(opened);
+
+    const results = await Promise.allSettled([
+      service.provisionCollectionAccount(id),
+      service.provisionCollectionAccount(id),
+    ]);
+    expect(createCorporateSubAccount).toHaveBeenCalledTimes(1);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const rejected = results.find((r) => r.status === 'rejected');
+    expect(rejected?.reason).toBeInstanceOf(ConflictException);
+  });
+
+  it('stops retrying on its own after the last automatic try; an admin can still ask', async () => {
+    const id = await waitingOrganisation({
+      account_provision_attempts: MAX_AUTO_PROVISION_ATTEMPTS,
+      account_provision_attempted_at: new Date(Date.now() - 24 * 60 * MINUTE),
+    });
+    createCorporateSubAccount.mockResolvedValue(opened);
+
+    expect(await service.retryMissingCollectionAccounts()).toBe(0);
+    expect(createCorporateSubAccount).not.toHaveBeenCalled();
+
+    await expect(service.provisionCollectionAccount(id)).resolves.toEqual({
+      account_number: '0123456789',
+      account_name: 'Grace Chapel',
+    });
+  });
+
+  it('leaves closed organisations and ones that already have an account alone', async () => {
+    await waitingOrganisation({ status: MerchantStatus.DEACTIVATED });
+    const withAccount = await waitingOrganisation({
+      account_number: '0999999999',
+      registration_number: 'RC654321',
+      email: 'office@hopechurch.org',
+    });
+    const later = new Date(Date.now() + 60 * MINUTE);
+
+    expect(await service.retryMissingCollectionAccounts(later)).toBe(0);
+    await expect(service.provisionCollectionAccount(withAccount)).resolves.toEqual(
+      expect.objectContaining({ account_number: '0999999999' }),
+    );
+    expect(createCorporateSubAccount).not.toHaveBeenCalled();
+  });
+
+  it("explains, without calling SafeHaven, when the owner's identity is missing", async () => {
+    const id = await waitingOrganisation(
+      { account_provision_attempted_at: null },
+      { safehaven_identity_id: null },
+    );
+
+    await expect(service.provisionCollectionAccount(id)).rejects.toThrow(
+      /no verified identity/,
+    );
+    expect(createCorporateSubAccount).not.toHaveBeenCalled();
+    const m = await merchants.findById(id).lean();
+    expect(m?.account_provision_error).toMatch(/no verified identity/);
+  });
+});
