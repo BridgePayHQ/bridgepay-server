@@ -21,7 +21,12 @@ import { CurrentUser, ResponseMessage } from '@common/decorators';
 import { CustomException } from '@common/exceptions/custom.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
-import { BillTypeQueryDto, PayBillDto, VerifyBillDto } from '../dtos/bills.dto';
+import {
+  BillQuoteQueryDto,
+  BillTypeQueryDto,
+  PayBillDto,
+  VerifyBillDto,
+} from '../dtos/bills.dto';
 import { BillsService } from '../services/bills.service';
 
 /** Electricity, airtime, data and cable TV, paid from the wallet. */
@@ -37,6 +42,17 @@ export class BillsController {
   @ResponseMessage('Providers retrieved')
   categories(@Query() query: BillTypeQueryDto) {
     return this.billsService.categories(query.type);
+  }
+
+  @Get('quote')
+  @ApiOperation({
+    summary: 'Fee, cashback and BridgePay share for a bill, before paying',
+    description:
+      'For the confirm screen. An estimate from SafeHaven\'s published commission; the final split uses what SafeHaven actually debits. All zero while the commission split is off.',
+  })
+  @ResponseMessage('Quote retrieved')
+  quote(@Query() query: BillQuoteQueryDto) {
+    return this.billsService.quote(query.type, query.category_id, query.amount_kobo);
   }
 
   @Get('categories/:id/products')

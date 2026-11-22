@@ -14,6 +14,12 @@ export const DEFAULT_SETTINGS = [
     value: { rate: 0.25 },
   },
   {
+    // Bill commission: the customer's share (cashback); the rest is
+    // BridgePay's. Off until set from the pricing sheet. See bills/bill-commission.ts.
+    key: 'bill_commission_split',
+    value: { enabled: false, customer_share: 0.5, overrides: {} },
+  },
+  {
     key: 'platform',
     value: {
       platform_name: 'Bridgepay',

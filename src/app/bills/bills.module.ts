@@ -5,6 +5,7 @@ import { AuditModule } from '../audit/audit.module';
 import { Account, AccountSchema } from '../auth/schemas/account.schema';
 import { KYCModule } from '../master/kyc/kyc.module';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { SettingsModule } from '../master/settings/settings.module';
 import {
   Transaction,
   TransactionSchema,
@@ -26,6 +27,7 @@ import { BillsService } from './services/bills.service';
     SafeHavenModule,
     AuditModule,
     NotificationsModule,
+    SettingsModule,
   ],
   controllers: [BillsController, AdminBillsController],
   providers: [BillsService, BillSettlementService],

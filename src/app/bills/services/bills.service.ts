@@ -52,6 +52,15 @@ import {
   customerNumberProblem,
 } from '../bills.util';
 import { PayBillDto, VerifyBillDto } from '../dtos/bills.dto';
+import { SettingsService } from '../../master/settings/services/settings.service';
+import {
+  BILL_COMMISSION_SPLIT_KEY,
+  commissionFromTerms,
+  customerShareFor,
+  readSplit,
+  splitCommission,
+  type BillCommissionSplit,
+} from '../bill-commission';
 import {
   BillSettlementService,
   BillTransaction,
@@ -121,6 +130,7 @@ export class BillsService {
     private readonly safeHavenAuditLog: SafeHavenAuditLogService,
     private readonly savingsLedger: SavingsLedgerService,
     private readonly settlement: BillSettlementService,
+    private readonly settingsService: SettingsService,
   ) {}
 
   // ─── Catalogue ────────────────────────────────────────────────────────────
@@ -197,6 +207,43 @@ export class BillsService {
       },
       providers,
     };
+  }
+
+  /**
+   * For the confirm screen: the commission SafeHaven's published terms give
+   * on this bill and how it would be shared (cashback for the customer, the
+   * rest BridgePay's). An estimate: the final split uses what SafeHaven
+   * actually debits. Zero everywhere while the split is turned off.
+   */
+  async quote(type: BillType, categoryId: string, amountKobo: number) {
+    const category = await this.findCategory(type, categoryId);
+    const split = await this.commissionSplit();
+    const commissionKobo = split.enabled
+      ? commissionFromTerms(amountKobo, category.provider_commission)
+      : 0;
+    const { cashbackKobo, bridgepayKobo } = splitCommission(
+      commissionKobo,
+      customerShareFor(split, type, category.identifier),
+    );
+    return {
+      amount_kobo: amountKobo,
+      fee_kobo: 0,
+      commission_kobo: commissionKobo,
+      cashback_kobo: cashbackKobo,
+      bridgepay_share_kobo: bridgepayKobo,
+      /** What the customer ends up paying: the amount less the cashback. */
+      net_cost_kobo: amountKobo - cashbackKobo,
+      estimated: true,
+    };
+  }
+
+  private async commissionSplit(): Promise<BillCommissionSplit> {
+    try {
+      const setting = await this.settingsService.getSettingByKey(BILL_COMMISSION_SPLIT_KEY);
+      return readSplit(setting.value);
+    } catch {
+      return readSplit(null);
+    }
   }
 
   /** The providers for a kind of bill, as the app sees them. */
@@ -339,6 +386,7 @@ export class BillsService {
           recipient_name: category.name,
           // SafeHaven's commission terms when the bill was paid.
           provider_commission: category.provider_commission,
+          provider_identifier: category.identifier,
           customer_number: dto.customer_number,
           customer_name: customer?.name ?? null,
           vend_type: customer?.vendType ?? null,
