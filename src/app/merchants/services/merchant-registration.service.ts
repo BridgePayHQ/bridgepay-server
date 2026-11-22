@@ -1,5 +1,6 @@
 import * as bcrypt from 'bcrypt';
 import {
+  BadRequestException,
   ConflictException,
   HttpException,
   Injectable,
@@ -19,7 +20,10 @@ import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { UserRole } from '@common/enums/roles.enum';
 import { UserStatus } from '@common/enums/status.enum';
 import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
-import type { SubAccountResponse } from '@common/http/safehaven/resources/accounts/accounts.resource';
+import {
+  SafeHavenRefusedError,
+  type SubAccountResponse,
+} from '@common/http/safehaven/resources/accounts/accounts.resource';
 import {
   SafeHavenAuditLogService,
   SafeHavenOperationType,
@@ -91,9 +95,6 @@ export class NoAccountNumberError extends ProviderException {
   }
 }
 
-export const SAFEHAVEN_ACCEPTED_MESSAGE =
-  'SafeHaven already accepted an account request for this organisation without sending the account, so it may exist. Use "Find account at SafeHaven" to link it instead of asking again.';
-
 /** Automatic tries at opening a collection account (sign-up counts as one). */
 export const MAX_AUTO_PROVISION_ATTEMPTS = 12;
 /** How long one try holds the claim; also the gap an admin retry needs. */
@@ -103,6 +104,28 @@ const PROVISION_CLAIM_MS = 60_000;
 export function retryDelayMs(attempts: number): number {
   const minutes = 10 * 2 ** Math.max(0, attempts - 1);
   return Math.min(minutes, 360) * 60_000;
+}
+
+/**
+ * SafeHaven (or our own checks) said no for good: the same details will be
+ * refused again, so only a person retries, after fixing them.
+ */
+function isRefusal(err: unknown): boolean {
+  return (
+    err instanceof NoAccountNumberError ||
+    err instanceof SafeHavenRefusedError ||
+    err instanceof ValidationException ||
+    (err instanceof BadRequestException &&
+      !(err instanceof AccountWithoutNumberError))
+  );
+}
+
+/** SafeHaven's refusal message in a reply that carries no account, if any. */
+function refusalIn(reply: Record<string, unknown> | null): string | null {
+  if (!reply || reply.accountNumber || reply._id) return null;
+  const inner = reply.safehavenReply as { message?: unknown } | undefined;
+  const message = reply.message ?? inner?.message ?? reply.providerMessage;
+  return typeof message === 'string' ? message : null;
 }
 
 /** SafeHaven's reply without identity numbers or contact details. */
@@ -668,10 +691,10 @@ export class MerchantRegistrationService {
           { _id: merchantId },
           {
             $set: {
-              account_provision_attempts:
-                err instanceof NoAccountNumberError
-                  ? MAX_AUTO_PROVISION_ATTEMPTS
-                  : 1,
+              // A refusal won't change by asking again with the same details.
+              account_provision_attempts: isRefusal(err)
+                ? MAX_AUTO_PROVISION_ATTEMPTS
+                : 1,
               account_provision_attempted_at: new Date(),
               account_provision_error: describeError(err),
               ...(err instanceof AccountWithoutNumberError
@@ -783,23 +806,21 @@ export class MerchantRegistrationService {
         merchant.owner_id,
         SafeHavenOperationType.SUBACCOUNT_CREATE,
       )
-    ).map((h) => ({
-      at: h.created_at,
-      outcome: h.outcome,
-      error: h.error_message,
-      environment: h.environment,
-      account_number:
-        typeof h.raw_response?.accountNumber === 'string'
-          ? h.raw_response.accountNumber
-          : null,
-      reply: h.raw_response ? redactPersonalData(h.raw_response) : null,
-    }));
-
-    // SafeHaven said yes without the account: creating is blocked, find it.
-    const acceptedWithoutAccount =
-      !merchant.account_number &&
-      !merchant.safehaven_id &&
-      history.some((h) => h.outcome === 'success');
+    ).map((h) => {
+      const refusal = refusalIn(h.raw_response);
+      return {
+        at: h.created_at,
+        // Older records logged SafeHaven's HTTP-200 refusals as successes.
+        outcome: refusal !== null && h.outcome === 'success' ? 'refused' : h.outcome,
+        error: h.error_message ?? refusal,
+        environment: h.environment,
+        account_number:
+          typeof h.raw_response?.accountNumber === 'string'
+            ? h.raw_response.accountNumber
+            : null,
+        reply: h.raw_response ? redactPersonalData(h.raw_response) : null,
+      };
+    });
 
     const attempts = merchant.account_provision_attempts ?? 0;
     const last = merchant.account_provision_attempted_at ?? null;
@@ -812,11 +833,7 @@ export class MerchantRegistrationService {
     let nextRetryAt: Date | null = null;
     if (merchant.account_number) {
       state = 'ready';
-    } else if (
-      closed ||
-      acceptedWithoutAccount ||
-      attempts >= MAX_AUTO_PROVISION_ATTEMPTS
-    ) {
+    } else if (closed || attempts >= MAX_AUTO_PROVISION_ATTEMPTS) {
       state = 'needs_attention';
     } else {
       state = 'retrying';
@@ -830,8 +847,6 @@ export class MerchantRegistrationService {
       account_number: merchant.account_number ?? null,
       account_name: merchant.account_name ?? null,
       bank: merchant.bank,
-      /** True when the account must be found and linked, not created. */
-      find_instead_of_create: acceptedWithoutAccount,
       /** Set when SafeHaven created the account: retries look it up by this. */
       safehaven_id: merchant.safehaven_id ?? null,
       /** Every account id SafeHaven replied with. More than one means
@@ -920,20 +935,6 @@ export class MerchantRegistrationService {
       return this.readExistingAccount(merchant, existingId);
     }
 
-    // SafeHaven said yes before without telling us the account: it may
-    // exist. Creating again could open another, so find it instead.
-    if (await this.safeHavenAcceptedBefore(merchant.owner_id)) {
-      await this.merchantModel.updateOne(
-        { _id: merchant._id },
-        {
-          $set: {
-            account_provision_attempts: MAX_AUTO_PROVISION_ATTEMPTS,
-            account_provision_error: SAFEHAVEN_ACCEPTED_MESSAGE,
-          },
-        },
-      );
-      throw new ConflictException(SAFEHAVEN_ACCEPTED_MESSAGE);
-    }
 
     const owner = await this.merchantUserModel
       .findById(merchant.owner_id)
@@ -990,7 +991,7 @@ export class MerchantRegistrationService {
             ...(err instanceof AccountWithoutNumberError
               ? { safehaven_id: err.safehavenId }
               : {}),
-            ...(err instanceof NoAccountNumberError
+            ...(isRefusal(err)
               ? { account_provision_attempts: MAX_AUTO_PROVISION_ATTEMPTS }
               : {}),
           },
@@ -998,16 +999,6 @@ export class MerchantRegistrationService {
       );
       throw err;
     }
-  }
-
-  /** Has SafeHaven ever answered "yes" to this organisation's account request? */
-  private async safeHavenAcceptedBefore(ownerId: string): Promise<boolean> {
-    const replies = await this.safeHavenAuditLog.recent(
-      ownerId,
-      SafeHavenOperationType.SUBACCOUNT_CREATE,
-      50,
-    );
-    return replies.some((r) => r.outcome === 'success');
   }
 
   /** SafeHaven's id from an earlier creation reply for this organisation. */
@@ -1135,7 +1126,13 @@ export class MerchantRegistrationService {
           ...payload,
           merchant_id: params.merchantId,
         },
-        raw_response: response ?? undefined,
+        raw_response:
+          response ??
+          (apiError instanceof SafeHavenRefusedError &&
+          apiError.reply &&
+          typeof apiError.reply === 'object'
+            ? (apiError.reply as Record<string, unknown>)
+            : undefined),
         outcome,
         error_message: apiError instanceof Error ? apiError.message : null,
         reference: params.reference,

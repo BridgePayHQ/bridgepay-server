@@ -210,6 +210,64 @@ export class MerchantCollectionAccountService {
     return { account_number: number, account_name: account.accountName ?? null };
   }
 
+  /**
+   * Fix a mistyped CAC number before the account exists, then let the
+   * retry job ask SafeHaven again within 10 minutes.
+   */
+  async correctRegistrationNumber(
+    merchantId: string,
+    value: string,
+    reason: string,
+    adminId: string,
+  ): Promise<{ registration_number: string }> {
+    const merchant = await this.mustFind(merchantId);
+    if (merchant.account_number) {
+      throw new ConflictException(
+        'This organisation already has its account, so its CAC number can no longer be changed here.',
+      );
+    }
+    const next = value.trim().toUpperCase();
+    if (next === merchant.registration_number) {
+      throw new BadRequestException('That is already the CAC number on record.');
+    }
+    if (
+      await this.merchantModel.exists({
+        registration_number: next,
+        _id: { $ne: merchant._id },
+      })
+    ) {
+      throw new ConflictException(
+        'Another organisation is already registered with that CAC number.',
+      );
+    }
+
+    await this.merchantModel.updateOne(
+      { _id: merchant._id },
+      {
+        $set: {
+          registration_number: next,
+          // Ask SafeHaven again soon, from a clean count.
+          account_provision_attempts: 0,
+          account_provision_attempted_at: null,
+          account_provision_error: null,
+        },
+        $push: {
+          registration_number_changes: {
+            from: merchant.registration_number,
+            to: next,
+            reason: reason.trim(),
+            admin_id: adminId,
+            at: new Date(),
+          },
+        },
+      },
+    );
+    this.logger.log(
+      `Admin ${adminId} changed merchant ${merchantId} CAC number ${merchant.registration_number} -> ${next}`,
+    );
+    return { registration_number: next };
+  }
+
   private async mustFind(merchantId: string) {
     const merchant = await this.merchantModel
       .findById(merchantId)

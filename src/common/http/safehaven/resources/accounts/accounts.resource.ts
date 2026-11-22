@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import { SafeHavenResourceAbstract } from '../resource.abstract';
 
 /** GET /accounts/:id/statement query. */
@@ -104,6 +105,22 @@ export interface AccountRecord {
   [key: string]: unknown;
 }
 
+/**
+ * SafeHaven refused to open the account (it answered with a message and no
+ * account, sometimes with HTTP 200). Nothing was created, and sending the
+ * same details again gets the same answer.
+ */
+export class SafeHavenRefusedError extends BadRequestException {
+  constructor(
+    readonly providerMessage: string | null,
+    readonly reply: unknown,
+  ) {
+    super(
+      `SafeHaven refused to open the account: "${providerMessage ?? 'no reason given'}"`,
+    );
+  }
+}
+
 // ─── Resource ─────────────────────────────────────────────────────────────────
 
 /**
@@ -150,15 +167,21 @@ export class AccountsResource extends SafeHavenResourceAbstract {
       if (payload && typeof payload === 'object' && payload.accountNumber) {
         return payload;
       }
-      // No number: keep SafeHaven's whole reply (envelope included), which
-      // the caller saves in the audit log, so operations can see what it said.
       const envelope = response.data as { message?: unknown } | null;
+      const message =
+        typeof envelope?.message === 'string' ? envelope.message : null;
+      // No account at all, only a message (SafeHaven sends refusals such as
+      // "No director match provided details" with HTTP 200): nothing was
+      // created, so this is a refusal, not a success.
+      if (!payload || typeof payload !== 'object' || !payload._id) {
+        throw new SafeHavenRefusedError(message, response.data);
+      }
+      // An account id but no number yet: hand it back with the reply.
       return {
-        ...(payload && typeof payload === 'object' ? payload : {}),
-        providerMessage:
-          typeof envelope?.message === 'string' ? envelope.message : undefined,
+        ...payload,
+        providerMessage: message ?? undefined,
         safehavenReply: response.data,
-      } as SubAccountResponse;
+      };
     } catch (error) {
       return this.handleError(error);
     }

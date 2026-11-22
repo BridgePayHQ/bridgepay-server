@@ -1,5 +1,5 @@
 import type { AxiosInstance } from 'axios';
-import { AccountsResource } from './accounts.resource';
+import { AccountsResource, SafeHavenRefusedError } from './accounts.resource';
 
 describe('AccountsResource.createCorporateSubAccount', () => {
   const input = {
@@ -25,14 +25,22 @@ describe('AccountsResource.createCorporateSubAccount', () => {
     expect(account).toMatchObject({ _id: 'sh-1', accountNumber: '0123456789' });
   });
 
-  it("keeps SafeHaven's whole reply when it sends no account at all", async () => {
-    const body = { statusCode: 200, message: 'Request received', data: null };
-    const account = await resourceAnswering(body).createCorporateSubAccount(input);
-    expect(account.accountNumber).toBeUndefined();
-    expect(account).toMatchObject({
-      providerMessage: 'Request received',
-      safehavenReply: body,
+  it('treats an HTTP-200 answer with no account as a refusal, keeping the reply', async () => {
+    // What SafeHaven really sends when the director doesn't match CAC.
+    const body = { statusCode: 200, message: 'No director match provided details' };
+    const refused = resourceAnswering(body).createCorporateSubAccount(input);
+    await expect(refused).rejects.toBeInstanceOf(SafeHavenRefusedError);
+    await expect(refused).rejects.toMatchObject({
+      providerMessage: 'No director match provided details',
+      reply: body,
     });
+  });
+
+  it('treats data: null as a refusal too', async () => {
+    const body = { statusCode: 200, message: 'Unable to create sub account.', data: null };
+    await expect(
+      resourceAnswering(body).createCorporateSubAccount(input),
+    ).rejects.toThrow('Unable to create sub account.');
   });
 
   it('keeps the id and the reply when the account has no number yet', async () => {

@@ -27,7 +27,10 @@ import { MerchantDocumentsService } from '../services/merchant-documents.service
 import { MerchantAccountClosureService } from '../services/merchant-account-closure.service';
 import { MerchantRegistrationService } from '../services/merchant-registration.service';
 import { MerchantCollectionAccountService } from '../services/merchant-collection-account.service';
-import { LinkCollectionAccountDto } from '../dtos/collection-account.dto';
+import {
+  CorrectRegistrationNumberDto,
+  LinkCollectionAccountDto,
+} from '../dtos/collection-account.dto';
 import { DeclineClosureDto } from '../dtos/account-closure.dto';
 import {
   AdminMerchantsQueryDto,
@@ -281,6 +284,26 @@ export class AdminMerchantsController {
     @Body() dto: LinkCollectionAccountDto,
   ) {
     return this.collectionAccounts.link(id, dto.safehaven_id, adminId);
+  }
+
+  @Patch(':id/registration-number')
+  @ApiOperation({
+    summary: 'Correct the CAC number before the collection account exists',
+    description:
+      'For a mistyped RC/BN number that SafeHaven refused (e.g. "No director match provided details"). Recorded in registration_number_changes with the reason; the retry job then asks SafeHaven again within 10 minutes.',
+  })
+  @ResponseMessage('CAC number corrected')
+  async correctRegistrationNumber(
+    @Param('id') id: string,
+    @CurrentUser('id') adminId: string,
+    @Body() dto: CorrectRegistrationNumberDto,
+  ) {
+    return this.collectionAccounts.correctRegistrationNumber(
+      id,
+      dto.registration_number,
+      dto.reason,
+      adminId,
+    );
   }
 
   @Post(':id/collection-account')

@@ -33,6 +33,7 @@ import {
   MerchantUserSchema,
 } from './schemas/merchant-user.schema';
 import { Purpose } from './schemas/purpose.schema';
+import { SafeHavenRefusedError } from '@common/http/safehaven/resources/accounts/accounts.resource';
 import { Account, AccountSchema } from '../auth/schemas/account.schema';
 import {
   Assistant,
@@ -466,17 +467,17 @@ describe('MerchantRegistrationService collection account retries (integration)',
     });
   });
 
-  it('stops automatic retries when SafeHaven says yes with no number or id, and keeps its reply', async () => {
+  it("stops automatic retries when SafeHaven refuses, and keeps its reply", async () => {
     const id = await waitingOrganisation({
       account_provision_attempted_at: null,
     });
-    createCorporateSubAccount.mockResolvedValue({
-      providerMessage: 'Request received',
-      safehavenReply: { statusCode: 200, message: 'Request received', data: null },
-    });
+    const reply = { statusCode: 200, message: 'No director match provided details' };
+    createCorporateSubAccount.mockRejectedValue(
+      new SafeHavenRefusedError(reply.message, reply),
+    );
 
     await expect(service.provisionCollectionAccount(id)).rejects.toThrow(
-      /no account number or account id: "Request received".*Check with SafeHaven/,
+      /refused to open the account: "No director match provided details"/,
     );
     const m = await merchants.findById(id).lean();
     expect(m?.account_provision_attempts).toBe(MAX_AUTO_PROVISION_ATTEMPTS);
@@ -488,43 +489,92 @@ describe('MerchantRegistrationService collection account retries (integration)',
     await auditRows(await ownerOf(id), 1);
     const status = await service.getCollectionAccountStatus(id);
     expect(status.state).toBe('needs_attention');
-    expect(status.history[0].reply).toMatchObject({
-      safehavenReply: { message: 'Request received', data: null },
+    expect(status.history[0]).toMatchObject({
+      outcome: 'failed',
+      reply: { message: 'No director match provided details' },
     });
   });
 
-  describe('SafeHaven said yes before without sending the account', () => {
-    async function acceptedEarlier(merchantId: string) {
-      await auditLogs.collection.insertOne({
-        user_id: await ownerOf(merchantId),
-        operation_type: SafeHavenOperationType.SUBACCOUNT_CREATE,
-        environment: 'production',
-        outcome: 'success',
-        error_message: null,
-        created_at: new Date(Date.now() - 2 * 24 * 60 * MINUTE),
-      });
-    }
-
-    it('never asks SafeHaven to create again, and says to find the account', async () => {
-      const id = await waitingOrganisation({
-        account_provision_attempted_at: null,
-      });
-      await acceptedEarlier(id);
-
-      await expect(service.provisionCollectionAccount(id)).rejects.toThrow(
-        /Find account at SafeHaven/,
-      );
-      expect(createCorporateSubAccount).not.toHaveBeenCalled();
-
-      const later = new Date(Date.now() + 24 * 60 * MINUTE);
-      expect(await service.retryMissingCollectionAccounts(later)).toBe(0);
-      expect(createCorporateSubAccount).not.toHaveBeenCalled();
-
-      const status = await service.getCollectionAccountStatus(id);
-      expect(status.state).toBe('needs_attention');
-      expect(status.find_instead_of_create).toBe(true);
+  it('shows older HTTP-200 refusals as refused, and an admin can still ask again', async () => {
+    const id = await waitingOrganisation({
+      account_provision_attempted_at: null,
+    });
+    await auditLogs.collection.insertOne({
+      user_id: await ownerOf(id),
+      operation_type: SafeHavenOperationType.SUBACCOUNT_CREATE,
+      environment: 'production',
+      outcome: 'success',
+      error_message: null,
+      raw_response: { statusCode: 200, message: 'No director match provided details' },
+      created_at: new Date(Date.now() - 2 * 24 * 60 * MINUTE),
     });
 
+    const status = await service.getCollectionAccountStatus(id);
+    expect(status.history[0]).toMatchObject({
+      outcome: 'refused',
+      error: 'No director match provided details',
+    });
+
+    createCorporateSubAccount.mockResolvedValue(opened);
+    await expect(service.provisionCollectionAccount(id)).resolves.toEqual({
+      account_number: '0123456789',
+      account_name: 'Grace Chapel',
+    });
+  });
+
+  describe('correcting the CAC number', () => {
+    it('saves the change with the reason and lets the job ask SafeHaven again', async () => {
+      const id = await waitingOrganisation({
+        account_provision_attempts: MAX_AUTO_PROVISION_ATTEMPTS,
+        account_provision_error: 'No director match provided details',
+      });
+
+      await expect(
+        finder.correctRegistrationNumber(id, 'rc654321', 'Typo: certificate says RC654321', 'admin-1'),
+      ).resolves.toEqual({ registration_number: 'RC654321' });
+
+      const m = await merchants.findById(id).lean();
+      expect(m?.registration_number).toBe('RC654321');
+      expect(m?.account_provision_attempts).toBe(0);
+      expect(m?.account_provision_error).toBeNull();
+      expect(m?.registration_number_changes).toEqual([
+        expect.objectContaining({
+          from: 'RC123456',
+          to: 'RC654321',
+          reason: 'Typo: certificate says RC654321',
+          admin_id: 'admin-1',
+        }),
+      ]);
+
+      createCorporateSubAccount.mockResolvedValue(opened);
+      expect(await service.retryMissingCollectionAccounts()).toBe(1);
+      expect(createCorporateSubAccount).toHaveBeenCalledWith(
+        expect.objectContaining({ companyRegistrationNumber: 'RC654321' }),
+      );
+    });
+
+    it("won't take another organisation's number, or change it once the account exists", async () => {
+      const id = await waitingOrganisation();
+      await waitingOrganisation({
+        registration_number: 'RC777777',
+        email: 'office@hopechurch.org',
+      });
+      await expect(
+        finder.correctRegistrationNumber(id, 'RC777777', 'Wrong number', 'admin-1'),
+      ).rejects.toThrow(/Another organisation/);
+
+      const withAccount = await waitingOrganisation({
+        account_number: '0999999999',
+        registration_number: 'RC888888',
+        email: 'office@faithhall.org',
+      });
+      await expect(
+        finder.correctRegistrationNumber(withAccount, 'RC888889', 'Wrong number', 'admin-1'),
+      ).rejects.toThrow(/already has its account/);
+    });
+  });
+
+  describe('finding and linking an account SafeHaven made', () => {
     it('finds unused sub-accounts made since sign-up, name matches first', async () => {
       const id = await waitingOrganisation({
         created_at: new Date(Date.now() - 5 * 24 * 60 * MINUTE),
