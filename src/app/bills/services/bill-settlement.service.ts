@@ -20,6 +20,14 @@ import {
   nextStatusCheckAt,
 } from '../../merchants/services/merchant-ledger-recovery.service';
 import { isPrepaid, readVasOutcome } from '../bills.util';
+import { SettingsService } from '../../master/settings/services/settings.service';
+import {
+  BILL_COMMISSION_SPLIT_KEY,
+  customerShareFor,
+  readSplit,
+  splitCommission,
+  type BillCommissionSplit,
+} from '../bill-commission';
 
 /** Leaves time for the request that created the bill to finish on its own. */
 const STUCK_AFTER_MS = 2 * 60 * 1_000;
@@ -45,6 +53,7 @@ export class BillSettlementService {
     private readonly ledger: WalletLedgerService,
     private readonly safeHavenService: SafeHavenService,
     private readonly notificationService: NotificationService,
+    private readonly settingsService: SettingsService,
   ) {}
 
   /** Acts on a SafeHaven answer. A pending answer changes nothing. */
@@ -66,20 +75,105 @@ export class BillSettlementService {
     });
     if (!won) return;
 
+    // What SafeHaven really debited, and how its commission is shared.
+    const amounts = await this.readProviderAmounts(tx, answer);
+    const split = amounts ? await this.splitFor(tx, amounts.commissionKobo) : null;
+    const bridgepayKobo = split?.bridgepayKobo ?? 0;
+    const cashbackKobo = split?.cashbackKobo ?? 0;
+
     // If this stops here, the ledger's recovery captures the completed payment.
-    const captured = await this.ledger.capture(tx.reference, { takenKobo: tx.amount });
-    if (captured.wallet) {
-      await this.transactionModel.updateOne(
-        { _id: tx._id },
-        {
-          $set: {
+    // BridgePay's share stays in the customer's SafeHaven account as owed
+    // until the fee sweep moves it; the cashback is simply what wasn't taken.
+    const captured = await this.ledger.capture(tx.reference, {
+      takenKobo: amounts?.debitedKobo ?? tx.amount,
+      owedKobo: bridgepayKobo,
+    });
+    const netKobo = tx.amount - cashbackKobo;
+    await this.transactionModel.updateOne(
+      { _id: tx._id },
+      {
+        $set: {
+          ...(captured.wallet && {
             balance: captured.wallet.balance,
-            previous_balance: captured.wallet.balance + tx.amount,
-          },
+            previous_balance: captured.wallet.balance + netKobo,
+          }),
+          ...(amounts && {
+            'meta.provider_amounts': amounts.raw,
+            'meta.provider_debited_kobo': amounts.debitedKobo,
+            'meta.provider_commission_kobo': amounts.commissionKobo,
+          }),
+          ...(split && {
+            'meta.bill_cashback_kobo': cashbackKobo,
+            'meta.bill_bridgepay_share_kobo': bridgepayKobo,
+          }),
+          // The consumer fee sweep moves BridgePay's share to revenue. Not
+          // in fee_kobo: that would show the customer a fee they never paid.
+          ...(bridgepayKobo > 0 && { 'meta.fee_sweep_tracked': true }),
         },
+      },
+    );
+    if (amounts && amounts.commissionKobo > 0) {
+      this.logger.log(
+        `Bill ${tx.reference}: SafeHaven debited ${formatKobo(amounts.debitedKobo)} for ${formatKobo(tx.amount)}; commission ${formatKobo(amounts.commissionKobo)} = cashback ${formatKobo(cashbackKobo)} + BridgePay ${formatKobo(bridgepayKobo)}`,
       );
     }
-    this.notify(tx, 'successful', `was successful.`);
+    this.notify(
+      tx,
+      'successful',
+      cashbackKobo > 0
+        ? `was successful. You got ₦${formatKobo(cashbackKobo)} cashback.`
+        : `was successful.`,
+    );
+  }
+
+  /**
+   * What SafeHaven really took for a bill, from its transaction record: the
+   * face value, the amount debited and the fee. The commission is the share
+   * of the face value that wasn't debited, worked out as a ratio because
+   * SafeHaven doesn't document its units. Null when it can't be read.
+   */
+  private async readProviderAmounts(
+    tx: BillTransaction,
+    answer?: VasPayment,
+  ): Promise<ReturnType<typeof providerAmounts>> {
+    if (isSafeHavenMocked(this.configService)) return null;
+    try {
+      const record =
+        answer && answer.debitedAmount != null && answer.transactionAmount != null
+          ? answer
+          : await this.safeHavenService.vas().transaction(tx.reference);
+      return providerAmounts(tx.amount, record);
+    } catch (err) {
+      this.logger.warn(
+        `Could not read SafeHaven's amounts for bill ${tx.reference}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return null;
+    }
+  }
+
+  /** The cashback and BridgePay's share, when the split is turned on. */
+  private async splitFor(
+    tx: BillTransaction,
+    commissionKobo: number,
+  ): Promise<{ cashbackKobo: number; bridgepayKobo: number } | null> {
+    if (commissionKobo <= 0) return null;
+    const settings = await this.commissionSplit();
+    if (!settings.enabled) return null;
+    const share = customerShareFor(
+      settings,
+      String(tx.meta?.bill_type ?? ''),
+      (tx.meta?.provider_identifier as string | undefined) ?? null,
+    );
+    return splitCommission(commissionKobo, share);
+  }
+
+  private async commissionSplit(): Promise<BillCommissionSplit> {
+    try {
+      const setting = await this.settingsService.getSettingByKey(BILL_COMMISSION_SPLIT_KEY);
+      return readSplit(setting.value);
+    } catch {
+      return readSplit(null);
+    }
   }
 
   /** Only for a payment that certainly did not take the customer's money. */
@@ -198,4 +292,38 @@ export class BillSettlementService {
 /** A recognisable fake for mock mode, which never runs in production. */
 export function mockToken(tx: Pick<BillTransaction, 'meta'>): string | null {
   return isPrepaid(tx.meta?.vend_type) ? '0000-0000-0000-0000-0000' : null;
+}
+
+/**
+ * Our view of SafeHaven's figures for one bill, in kobo, or null when its
+ * record doesn't have them. The commission (face value not debited) can't be
+ * negative or more than half the bill; anything outside that is ignored as
+ * a figure we don't understand.
+ */
+export function providerAmounts(
+  faceKobo: number,
+  record: Pick<VasPayment, 'transactionAmount' | 'debitedAmount' | 'transactionFee'>,
+): {
+  raw: { transaction_amount: number; debited_amount: number; transaction_fee: number | null };
+  debitedKobo: number;
+  commissionKobo: number;
+} | null {
+  const total = Number(record.transactionAmount);
+  const debited = Number(record.debitedAmount);
+  if (!Number.isFinite(total) || !Number.isFinite(debited) || total <= 0 || debited < 0) {
+    return null;
+  }
+  const share = 1 - debited / total;
+  const commissionKobo =
+    share > 0 && share <= 0.5 ? Math.round(faceKobo * share) : 0;
+  return {
+    raw: {
+      transaction_amount: total,
+      debited_amount: debited,
+      transaction_fee:
+        record.transactionFee == null ? null : Number(record.transactionFee),
+    },
+    debitedKobo: faceKobo - commissionKobo,
+    commissionKobo,
+  };
 }

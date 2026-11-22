@@ -8,8 +8,19 @@ import { ProviderException } from '@common/exceptions/provider.exception';
 import { TransactionStatus } from '@common/schemas/status.schema';
 import { BillType, readVasOutcome } from '../bills.util';
 import { PayBillDto } from '../dtos/bills.dto';
-import { BillSettlementService, BillTransaction } from './bill-settlement.service';
+import {
+  BillSettlementService,
+  BillTransaction,
+  providerAmounts,
+} from './bill-settlement.service';
 import { BillsService } from './bills.service';
+import { sweepAmountKobo } from '../../transfers/services/consumer-fee-sweep.service';
+import {
+  commissionFromTerms,
+  customerShareFor,
+  readSplit,
+  splitCommission,
+} from '../bill-commission';
 
 type Args = ConstructorParameters<typeof BillsService>;
 type SettlementArgs = ConstructorParameters<typeof BillSettlementService>;
@@ -87,6 +98,7 @@ describe('BillsService.pay', () => {
   const audit = { log: jest.fn() };
   const savings = { insufficientFunds: jest.fn() };
   const settlement = { apply: jest.fn(), fail: jest.fn() };
+  const settings = { getSettingByKey: jest.fn() };
 
   const service = new BillsService(
     userModel as unknown as Args[0],
@@ -100,6 +112,7 @@ describe('BillsService.pay', () => {
     audit as unknown as Args[8],
     savings as unknown as Args[9],
     settlement as unknown as Args[10],
+    settings as unknown as Args[11],
   );
 
   const electricity: PayBillDto = {
@@ -149,6 +162,45 @@ describe('BillsService.pay', () => {
     tiers.checkTransactionLimit.mockResolvedValue({ allowed: true });
     tiers.checkDailyVolume.mockResolvedValue({ allowed: true });
     ledger.reserve.mockResolvedValue({ held: true });
+    settings.getSettingByKey.mockResolvedValue({
+      value: { enabled: true, customer_share: 0.5, overrides: { 'airtime:mtn': 0.4 } },
+    });
+  });
+
+  it('quotes the cashback and BridgePay share from SafeHaven\'s published commission', async () => {
+    vas.services.mockResolvedValue([{ _id: 'svc-airtime', identifier: 'AIRTIME', name: 'Airtime' }]);
+    vas.categories.mockResolvedValue([
+      {
+        _id: CATEGORY_ID,
+        name: 'MTN',
+        identifier: 'MTN',
+        providerCommission: { flatAmount: 0, percentageAmount: 3.5, minCap: null, maxCap: null },
+      },
+    ]);
+
+    // ₦100 MTN airtime: 3.5% = ₦3.50, 40% of it back to the customer.
+    await expect(service.quote(BillType.AIRTIME, CATEGORY_ID, 10_000)).resolves.toEqual({
+      amount_kobo: 10_000,
+      fee_kobo: 0,
+      cashback_kobo: 140,
+      net_cost_kobo: 9_860,
+      estimated: true,
+    });
+    // The provider list the app gets never carries the terms.
+    expect(JSON.stringify(await service.categories(BillType.AIRTIME))).not.toContain('percentageAmount');
+  });
+
+  it('quotes nothing while the split is off', async () => {
+    settings.getSettingByKey.mockResolvedValue({ value: { enabled: false, customer_share: 0.5 } });
+    vas.services.mockResolvedValue([{ _id: 'svc-airtime', identifier: 'AIRTIME', name: 'Airtime' }]);
+    vas.categories.mockResolvedValue([
+      { _id: CATEGORY_ID, name: 'MTN', identifier: 'MTN', providerCommission: { percentageAmount: 3.5 } },
+    ]);
+
+    await expect(service.quote(BillType.AIRTIME, CATEGORY_ID, 10_000)).resolves.toMatchObject({
+      cashback_kobo: 0,
+      net_cost_kobo: 10_000,
+    });
   });
 
   it('holds the money, then pays with our reference and the debit account', async () => {
@@ -286,12 +338,14 @@ describe('BillSettlementService', () => {
   const ledger = { capture: jest.fn(), release: jest.fn() };
   const vas = { transaction: jest.fn() };
   const notifications = { enqueueNotification: jest.fn() };
+  const settings = { getSettingByKey: jest.fn() };
   const service = new BillSettlementService(
     transactionModel as unknown as SettlementArgs[0],
     config as unknown as SettlementArgs[1],
     ledger as unknown as SettlementArgs[2],
     { vas: () => vas } as unknown as SettlementArgs[3],
     notifications as unknown as SettlementArgs[4],
+    settings as unknown as SettlementArgs[5],
   );
   const now = new Date('2026-11-18T12:00:00Z');
   const bill = (ageMs = 5 * 60_000, meta: Record<string, unknown> = {}): BillTransaction => ({
@@ -307,6 +361,7 @@ describe('BillSettlementService', () => {
     jest.clearAllMocks();
     transactionModel.updateOne.mockResolvedValue({ modifiedCount: 1 });
     ledger.capture.mockResolvedValue({ wallet: { balance: 100 } });
+    settings.getSettingByKey.mockResolvedValue({ value: { enabled: false } });
   });
 
   it('captures once and stores the token', async () => {
@@ -320,7 +375,7 @@ describe('BillSettlementService', () => {
       status: TransactionStatus.COMPLETED,
       'meta.utility_token': 'T1',
     });
-    expect(ledger.capture).toHaveBeenCalledWith('BPB-1', { takenKobo: 500_000 });
+    expect(ledger.capture).toHaveBeenCalledWith('BPB-1', { takenKobo: 500_000, owedKobo: 0 });
     expect(JSON.stringify(notifications.enqueueNotification.mock.calls)).not.toContain('T1');
   });
 
@@ -366,4 +421,143 @@ describe('BillSettlementService', () => {
     expect(update.$set['meta.needs_review']).toBe(true);
     expect(ledger.release).not.toHaveBeenCalled();
   });
+
+  it("records what SafeHaven really debited and the commission left over", async () => {
+    // SafeHaven's own docs example: 10000 face value, 9870 debited.
+    vas.transaction.mockResolvedValue({
+      transactionStatus: 'successful',
+      transactionAmount: 10000,
+      debitedAmount: 9870,
+      transactionFee: 0,
+    });
+
+    await service.complete(bill(), { status: 'successful' });
+
+    expect(vas.transaction).toHaveBeenCalledWith('BPB-1');
+    const recorded = transactionModel.updateOne.mock.calls
+      .map((c) => (c as [unknown, { $set: Record<string, unknown> }])[1].$set)
+      .find((set) => 'meta.provider_commission_kobo' in set);
+    expect(recorded).toMatchObject({
+      'meta.provider_amounts': { transaction_amount: 10000, debited_amount: 9870, transaction_fee: 0 },
+      // 1.3% of ₦5,000.
+      'meta.provider_debited_kobo': 493_500,
+      'meta.provider_commission_kobo': 6_500,
+    });
+    // Split off: no BridgePay share, no sweep; the ledger takes what left.
+    expect(recorded).not.toHaveProperty('meta.fee_sweep_tracked');
+    expect(ledger.capture).toHaveBeenCalledWith('BPB-1', { takenKobo: 493_500, owedKobo: 0 });
+  });
+
+  it('shares the actual commission when the split is on, and marks BridgePay\'s share for the fee sweep', async () => {
+    settings.getSettingByKey.mockResolvedValue({
+      value: { enabled: true, customer_share: 0.5, overrides: { 'airtime:mtn': 0.4 } },
+    });
+    vas.transaction.mockResolvedValue({ transactionAmount: 100, debitedAmount: 96.5 });
+
+    // ₦100 MTN airtime; SafeHaven took ₦96.50, so the commission is ₦3.50.
+    await service.complete(
+      { ...bill(0, { bill_type: 'airtime', provider_identifier: 'MTN' }), amount: 10_000 },
+      { status: 'successful' },
+    );
+
+    // Cashback ₦1.40 stays with the customer; BridgePay's ₦2.10 is owed.
+    expect(ledger.capture).toHaveBeenCalledWith('BPB-1', { takenKobo: 9_650, owedKobo: 210 });
+    const set = transactionModel.updateOne.mock.calls
+      .map((c) => (c as [unknown, { $set: Record<string, unknown> }])[1].$set)
+      .find((u) => 'meta.bill_cashback_kobo' in u);
+    expect(set).toMatchObject({
+      'meta.bill_cashback_kobo': 140,
+      'meta.bill_bridgepay_share_kobo': 210,
+      'meta.fee_sweep_tracked': true,
+      // ₦100 less the ₦1.40 cashback.
+      previous_balance: 100 + 9_860,
+    });
+    expect(JSON.stringify(notifications.enqueueNotification.mock.calls)).toContain('1.40 cashback');
+    // Never shown to the customer as a fee.
+    expect(Object.keys(set ?? {}).some((k) => k.startsWith('fee_kobo'))).toBe(false);
+  });
+
+  it('takes nothing for BridgePay when SafeHaven debited the full amount', async () => {
+    settings.getSettingByKey.mockResolvedValue({ value: { enabled: true, customer_share: 0.5 } });
+    vas.transaction.mockResolvedValue({ transactionAmount: 100, debitedAmount: 100 });
+
+    await service.complete(bill(), { status: 'successful' });
+
+    expect(ledger.capture).toHaveBeenCalledWith('BPB-1', { takenKobo: 500_000, owedKobo: 0 });
+  });
+
+  it("never fails a completed bill when SafeHaven's record can't be read", async () => {
+    vas.transaction.mockRejectedValue(new Error('timeout'));
+
+    await expect(service.complete(bill(), { status: 'successful' })).resolves.toBeUndefined();
+    expect(ledger.capture).toHaveBeenCalled();
+  });
 });
+
+describe('providerAmounts', () => {
+  it('works in any unit, since only the ratio is used', () => {
+    expect(providerAmounts(10_000, { transactionAmount: 100, debitedAmount: 96.5 })).toMatchObject({
+      debitedKobo: 9_650,
+      commissionKobo: 350,
+    });
+    expect(providerAmounts(10_000, { transactionAmount: 10000, debitedAmount: 9650 })).toMatchObject({
+      commissionKobo: 350,
+    });
+  });
+
+  it('records no commission when the full amount was debited', () => {
+    expect(providerAmounts(5_000, { transactionAmount: 50, debitedAmount: 50 })).toMatchObject({
+      debitedKobo: 5_000,
+      commissionKobo: 0,
+    });
+  });
+
+  it("ignores figures that don't make sense", () => {
+    expect(providerAmounts(5_000, {})).toBeNull();
+    expect(providerAmounts(5_000, { transactionAmount: 0, debitedAmount: 0 })).toBeNull();
+    // More debited than the face value, or over half "commission": not a commission.
+    expect(providerAmounts(5_000, { transactionAmount: 50, debitedAmount: 60 })?.commissionKobo).toBe(0);
+    expect(providerAmounts(5_000, { transactionAmount: 50, debitedAmount: 10 })?.commissionKobo).toBe(0);
+  });
+});
+
+describe('bill commission split', () => {
+  it('reads the setting safely', () => {
+    expect(readSplit(null)).toEqual({ enabled: false, customer_share: 0.5, overrides: {} });
+    expect(readSplit({ enabled: true, customer_share: 7, overrides: { 'Airtime:MTN': -1, bad: 'x' } })).toEqual({
+      enabled: true,
+      customer_share: 1,
+      overrides: { 'airtime:mtn': 0 },
+    });
+  });
+
+  it('uses the most specific share', () => {
+    const split = readSplit({ customer_share: 0.5, overrides: { airtime: 0.3, 'airtime:mtn': 0.2 } });
+    expect(customerShareFor(split, 'airtime', 'MTN')).toBe(0.2);
+    expect(customerShareFor(split, 'airtime', 'GLO')).toBe(0.3);
+    expect(customerShareFor(split, 'data', 'MTN')).toBe(0.5);
+  });
+
+  it('never gives away more than the commission', () => {
+    expect(splitCommission(351, 0.5)).toEqual({ cashbackKobo: 175, bridgepayKobo: 176 });
+    expect(splitCommission(0, 0.9)).toEqual({ cashbackKobo: 0, bridgepayKobo: 0 });
+    expect(splitCommission(100, 1)).toEqual({ cashbackKobo: 100, bridgepayKobo: 0 });
+  });
+
+  it("works out SafeHaven's commission terms", () => {
+    expect(commissionFromTerms(10_000, { percentageAmount: 3.5 })).toBe(350);
+    expect(commissionFromTerms(10_000, { percentageAmount: 1, flatAmount: 2 })).toBe(300);
+    expect(commissionFromTerms(10_000, { percentageAmount: 3.5, maxCap: 2 })).toBe(200);
+    expect(commissionFromTerms(10_000, { percentageAmount: 90 })).toBe(5_000);
+    expect(commissionFromTerms(10_000, null)).toBe(0);
+  });
+});
+
+describe('fee sweep amount', () => {
+  it("sweeps a transfer's fee, or a bill's BridgePay commission share", () => {
+    expect(sweepAmountKobo({ fee_kobo: { total_bridgepay: 1_075 } })).toBe(1_075);
+    expect(sweepAmountKobo({ fee_kobo: { total_bridgepay: 0 }, meta: { bill_bridgepay_share_kobo: 210 } })).toBe(210);
+    expect(sweepAmountKobo({})).toBe(0);
+  });
+});
+

@@ -18,6 +18,7 @@ import type {
   VasPayment,
   VasProduct,
   VasVerification,
+  VasCommission,
 } from '@common/http/safehaven/resources/vas/vas.resource';
 import { CacheService } from '@common/redis/cache.service';
 import { TransactionStatus } from '@common/schemas/status.schema';
@@ -51,6 +52,15 @@ import {
   customerNumberProblem,
 } from '../bills.util';
 import { PayBillDto, VerifyBillDto } from '../dtos/bills.dto';
+import { SettingsService } from '../../master/settings/services/settings.service';
+import {
+  BILL_COMMISSION_SPLIT_KEY,
+  commissionFromTerms,
+  customerShareFor,
+  readSplit,
+  splitCommission,
+  type BillCommissionSplit,
+} from '../bill-commission';
 import {
   BillSettlementService,
   BillTransaction,
@@ -67,6 +77,11 @@ export interface BillCategoryView {
   name: string;
   identifier: string;
   logo_url: string | null;
+}
+
+/** Server-side only: the category with SafeHaven's commission terms. */
+export interface BillCategory extends BillCategoryView {
+  provider_commission: VasCommission | null;
 }
 
 export interface BillProductView {
@@ -115,21 +130,140 @@ export class BillsService {
     private readonly safeHavenAuditLog: SafeHavenAuditLogService,
     private readonly savingsLedger: SavingsLedgerService,
     private readonly settlement: BillSettlementService,
+    private readonly settingsService: SettingsService,
   ) {}
 
   // ─── Catalogue ────────────────────────────────────────────────────────────
 
+  /**
+   * Completed bills for a month (Lagos time), by bill type and provider:
+   * face value, what SafeHaven actually debited and the commission left over
+   * (see BillSettlementService.recordProviderAmounts), with SafeHaven's rate.
+   * Bills paid before recording started count as not recorded.
+   */
+  async commissionSummary(month?: string) {
+    const [y, m] = (month ?? lagosMonth(new Date())).split('-').map(Number);
+    // Lagos is UTC+1 all year.
+    const from = new Date(Date.UTC(y, m - 1, 1, -1));
+    const to = new Date(Date.UTC(y, m, 1, -1));
+    const rows = await this.transactionModel.aggregate<{
+      _id: { type: string; provider: string };
+      count: number;
+      face_kobo: number;
+      recorded: number;
+      recorded_face_kobo: number;
+      debited_kobo: number;
+      commission_kobo: number;
+      rate_percent: number | null;
+    }>([
+      {
+        $match: {
+          type: TransactionType.BILL_PAYMENT,
+          status: TransactionStatus.COMPLETED,
+          created_at: { $gte: from, $lt: to },
+        },
+      },
+      {
+        $addFields: {
+          recorded: { $ne: [{ $type: '$meta.provider_commission_kobo' }, 'missing'] },
+        },
+      },
+      {
+        $group: {
+          _id: { type: '$meta.bill_type', provider: '$meta.recipient_name' },
+          count: { $sum: 1 },
+          face_kobo: { $sum: '$amount' },
+          recorded: { $sum: { $cond: ['$recorded', 1, 0] } },
+          recorded_face_kobo: { $sum: { $cond: ['$recorded', '$amount', 0] } },
+          debited_kobo: { $sum: { $ifNull: ['$meta.provider_debited_kobo', 0] } },
+          commission_kobo: { $sum: { $ifNull: ['$meta.provider_commission_kobo', 0] } },
+          rate_percent: { $max: '$meta.provider_commission.percentageAmount' },
+        },
+      },
+      { $sort: { commission_kobo: -1, face_kobo: -1 } },
+    ]);
+
+    const providers = rows.map((r) => ({
+      bill_type: r._id.type,
+      provider: r._id.provider,
+      bills: r.count,
+      face_value_kobo: r.face_kobo,
+      recorded_bills: r.recorded,
+      recorded_face_value_kobo: r.recorded_face_kobo,
+      debited_kobo: r.debited_kobo,
+      commission_kobo: r.commission_kobo,
+      /** SafeHaven's published rate for the provider, when it sends one. */
+      safehaven_rate_percent: r.rate_percent ?? null,
+    }));
+    const sum = (k: 'bills' | 'face_value_kobo' | 'recorded_bills' | 'commission_kobo') =>
+      providers.reduce((t, p) => t + p[k], 0);
+    return {
+      month: `${y}-${String(m).padStart(2, '0')}`,
+      totals: {
+        bills: sum('bills'),
+        face_value_kobo: sum('face_value_kobo'),
+        recorded_bills: sum('recorded_bills'),
+        commission_kobo: sum('commission_kobo'),
+      },
+      providers,
+    };
+  }
+
+  /**
+   * For the confirm screen: the fee and the customer's cashback, from
+   * SafeHaven's published commission and the split. Only the customer's
+   * side: the commission and BridgePay's share are never sent to the app.
+   * An estimate: the final cashback uses what SafeHaven actually debits.
+   * Zero while the split is turned off.
+   */
+  async quote(type: BillType, categoryId: string, amountKobo: number) {
+    const category = await this.findCategory(type, categoryId);
+    const split = await this.commissionSplit();
+    const commissionKobo = split.enabled
+      ? commissionFromTerms(amountKobo, category.provider_commission)
+      : 0;
+    const { cashbackKobo } = splitCommission(
+      commissionKobo,
+      customerShareFor(split, type, category.identifier),
+    );
+    return {
+      amount_kobo: amountKobo,
+      fee_kobo: 0,
+      cashback_kobo: cashbackKobo,
+      /** What the customer ends up paying: the amount less the cashback. */
+      net_cost_kobo: amountKobo - cashbackKobo,
+      estimated: true,
+    };
+  }
+
+  private async commissionSplit(): Promise<BillCommissionSplit> {
+    try {
+      const setting = await this.settingsService.getSettingByKey(BILL_COMMISSION_SPLIT_KEY);
+      return readSplit(setting.value);
+    } catch {
+      return readSplit(null);
+    }
+  }
+
+  /** The providers for a kind of bill, as the app sees them. */
   async categories(type: BillType): Promise<BillCategoryView[]> {
-    if (this.mocked()) return [MOCK_CATEGORIES[type]];
+    return (await this.categoriesWithTerms(type)).map(toCategoryView);
+  }
+
+  private async categoriesWithTerms(type: BillType): Promise<BillCategory[]> {
+    if (this.mocked()) {
+      return [{ ...MOCK_CATEGORIES[type], provider_commission: null }];
+    }
     return this.cacheService.wrap(
-      `bills:categories:${type}`,
+      // v2: the cached entries now carry the commission terms.
+      `bills:categories:v2:${type}`,
       async () => {
         const vas = this.safeHavenService.vas();
         const service = (await vas.services()).find(
           (s) => s.identifier === BILL_SERVICE_IDENTIFIER[type],
         );
         if (!service) return [];
-        return (await vas.categories(service._id)).map(toCategoryView);
+        return (await vas.categories(service._id)).map(toCategory);
       },
       CATEGORY_TTL_SECONDS,
     );
@@ -249,6 +383,9 @@ export class BillsService {
           bill_label: label,
           category_id: dto.category_id,
           recipient_name: category.name,
+          // SafeHaven's commission terms when the bill was paid.
+          provider_commission: category.provider_commission,
+          provider_identifier: category.identifier,
           customer_number: dto.customer_number,
           customer_name: customer?.name ?? null,
           vend_type: customer?.vendType ?? null,
@@ -340,8 +477,8 @@ export class BillsService {
     if (problem) throw invalid(problem);
   }
 
-  private async findCategory(type: BillType, id: string): Promise<BillCategoryView> {
-    const category = (await this.categories(type)).find((c) => c.id === id);
+  private async findCategory(type: BillType, id: string): Promise<BillCategory> {
+    const category = (await this.categoriesWithTerms(type)).find((c) => c.id === id);
     if (!category) throw new NotFoundException('Provider not found');
     return category;
   }
@@ -484,13 +621,19 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : 'bill_payment_failed';
 }
 
-function toCategoryView(c: VasCategory): BillCategoryView {
+function toCategory(c: VasCategory): BillCategory {
   return {
     id: c._id,
     name: c.name,
     identifier: c.identifier,
     logo_url: c.logoUrl ?? null,
+    provider_commission: c.providerCommission ?? null,
   };
+}
+
+/** What the app sees: commission terms stay on the server. */
+function toCategoryView(c: BillCategory): BillCategoryView {
+  return { id: c.id, name: c.name, identifier: c.identifier, logo_url: c.logo_url };
 }
 
 /** Trimmed text, or null when SafeHaven sent nothing useful. */
@@ -535,4 +678,10 @@ function toBillView(tx: BillTransaction & Pick<Transaction, 'status'>) {
     token: (meta.utility_token as string | undefined) ?? null,
     created_at: tx.created_at,
   };
+}
+
+/** "YYYY-MM" for a date in Lagos (UTC+1). */
+function lagosMonth(d: Date): string {
+  const lagos = new Date(d.getTime() + 60 * 60 * 1000);
+  return `${lagos.getUTCFullYear()}-${String(lagos.getUTCMonth() + 1).padStart(2, '0')}`;
 }
