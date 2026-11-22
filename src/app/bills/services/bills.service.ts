@@ -60,6 +60,8 @@ import {
 /** ₦50, the floor for bills whose provider doesn't state one. */
 const MIN_BILL_KOBO = 5_000;
 const CATEGORY_TTL_SECONDS = 60 * 60;
+/** How long the last list that worked is kept for when SafeHaven can't be reached. */
+const LAST_GOOD_TTL_SECONDS = 7 * 24 * 60 * 60;
 const PRODUCT_TTL_SECONDS = 15 * 60;
 
 export interface BillCategoryView {
@@ -121,18 +123,49 @@ export class BillsService {
 
   async categories(type: BillType): Promise<BillCategoryView[]> {
     if (this.mocked()) return [MOCK_CATEGORIES[type]];
-    return this.cacheService.wrap(
-      `bills:categories:${type}`,
-      async () => {
-        const vas = this.safeHavenService.vas();
-        const service = (await vas.services()).find(
-          (s) => s.identifier === BILL_SERVICE_IDENTIFIER[type],
-        );
-        if (!service) return [];
-        return (await vas.categories(service._id)).map(toCategoryView);
-      },
-      CATEGORY_TTL_SECONDS,
-    );
+    return this.withLastGood(`bills:categories:${type}`, CATEGORY_TTL_SECONDS, async () => {
+      const vas = this.safeHavenService.vas();
+      const service = (await vas.services()).find(
+        (s) => s.identifier === BILL_SERVICE_IDENTIFIER[type],
+      );
+      if (!service) return [];
+      return (await vas.categories(service._id)).map(toCategoryView);
+    });
+  }
+
+  /**
+   * A cached list that survives a SafeHaven outage: a fresh copy for `ttl`
+   * seconds, and the last non-empty list that worked for a week after, used
+   * only when SafeHaven fails. Providers change rarely, so an older list is
+   * better than none; prices are never served this way.
+   */
+  private async withLastGood<T extends unknown[]>(
+    key: string,
+    ttl: number,
+    fetch: () => Promise<T>,
+  ): Promise<T> {
+    const lastGoodKey = `${key}:last-good`;
+    const fresh = await this.cacheService.get(key).catch(() => null);
+    if (fresh) return JSON.parse(fresh) as T;
+
+    let value: T;
+    try {
+      value = await fetch();
+    } catch (err) {
+      const lastGood = await this.cacheService.get(lastGoodKey).catch(() => null);
+      if (!lastGood) throw err;
+      this.logger.warn(`${key}: SafeHaven unavailable, serving the last list that worked`);
+      return JSON.parse(lastGood) as T;
+    }
+
+    const json = JSON.stringify(value);
+    await Promise.all([
+      this.cacheService.set(key, json, 'EX', ttl),
+      value.length
+        ? this.cacheService.set(lastGoodKey, json, 'EX', LAST_GOOD_TTL_SECONDS)
+        : Promise.resolve(null),
+    ]).catch((err) => this.logger.warn(`${key}: could not cache the list`, err));
+    return value;
   }
 
   async products(type: BillType, categoryId: string): Promise<BillProductView[]> {

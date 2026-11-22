@@ -71,7 +71,11 @@ describe('BillsService.pay', () => {
     updateOne: jest.fn(),
   };
   const config = { get: jest.fn() };
-  const cache = { wrap: jest.fn((_key: string, cb: () => Promise<unknown>) => cb()) };
+  const cache = {
+    wrap: jest.fn((_key: string, cb: () => Promise<unknown>) => cb()),
+    get: jest.fn().mockResolvedValue(null),
+    set: jest.fn().mockResolvedValue('OK'),
+  };
   const ledger = { reserve: jest.fn() };
   const tiers = { checkTransactionLimit: jest.fn(), checkDailyVolume: jest.fn() };
   const vas = {
@@ -351,5 +355,70 @@ describe('BillSettlementService', () => {
     ];
     expect(update.$set['meta.needs_review']).toBe(true);
     expect(ledger.release).not.toHaveBeenCalled();
+  });
+});
+
+describe('BillsService provider lists', () => {
+  const cache = { get: jest.fn(), set: jest.fn().mockResolvedValue('OK'), wrap: jest.fn() };
+  const vas = { services: jest.fn(), categories: jest.fn() };
+  const service = new BillsService(
+    {} as unknown as Args[0],
+    {} as unknown as Args[1],
+    {} as unknown as Args[2],
+    { get: jest.fn() } as unknown as Args[3],
+    cache as unknown as Args[4],
+    {} as unknown as Args[5],
+    {} as unknown as Args[6],
+    { vas: () => vas } as unknown as Args[7],
+    {} as unknown as Args[8],
+    {} as unknown as Args[9],
+    {} as unknown as Args[10],
+  );
+  const ikedc = { _id: CATEGORY_ID, name: 'IKEDC', identifier: 'IKEJA' };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    vas.services.mockResolvedValue([{ _id: 'svc', identifier: 'UTILITY', name: 'Utility' }]);
+    vas.categories.mockResolvedValue([ikedc]);
+  });
+
+  it('keeps a fresh copy and a last-good copy', async () => {
+    cache.get.mockResolvedValue(null);
+
+    const list = await service.categories(BillType.ELECTRICITY);
+
+    expect(list.map((c) => c.name)).toEqual(['IKEDC']);
+    expect((cache.set.mock.calls as [string][]).map(([key]) => key)).toEqual([
+      'bills:categories:electricity',
+      'bills:categories:electricity:last-good',
+    ]);
+  });
+
+  it('serves the last list that worked when SafeHaven is down', async () => {
+    const saved = JSON.stringify([{ id: CATEGORY_ID, name: 'IKEDC', identifier: 'IKEJA', logo_url: null }]);
+    cache.get.mockImplementation((key: string) =>
+      Promise.resolve(key.endsWith(':last-good') ? saved : null),
+    );
+    vas.services.mockRejectedValue(new Error('SafeHaven down'));
+
+    const list = await service.categories(BillType.ELECTRICITY);
+
+    expect(list.map((c) => c.name)).toEqual(['IKEDC']);
+  });
+
+  it('still fails when there is no earlier list', async () => {
+    cache.get.mockResolvedValue(null);
+    vas.services.mockRejectedValue(new Error('SafeHaven down'));
+
+    await expect(service.categories(BillType.ELECTRICITY)).rejects.toThrow('SafeHaven down');
+  });
+
+  it('never saves an empty list as the last good one', async () => {
+    cache.get.mockResolvedValue(null);
+    vas.categories.mockResolvedValue([]);
+
+    await service.categories(BillType.ELECTRICITY);
+
+    expect(cache.set).toHaveBeenCalledTimes(1);
   });
 });
