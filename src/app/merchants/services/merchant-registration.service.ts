@@ -59,15 +59,35 @@ import { isSafeHavenMocked } from '../safehaven-mock';
  * SafeHaven accepted the request and gave the account an id, but no account
  * number (yet). The account exists: look it up by id, never create another.
  */
-export class AccountWithoutNumberError extends Error {
+export class AccountWithoutNumberError extends ProviderException {
   constructor(
     readonly safehavenId: string,
     providerMessage: string | null,
   ) {
     super(
       `SafeHaven created the account (id ${safehavenId}) but sent no account number${providerMessage ? `: "${providerMessage}"` : ''}`,
+      ErrorCodes.PROVIDER_INVALID_RESPONSE,
+      'safehaven',
+      'accounts',
+      { safehaven_id: safehavenId },
     );
-    this.name = 'AccountWithoutNumberError';
+  }
+}
+
+/**
+ * SafeHaven said yes but sent neither an account number nor an account id.
+ * It may still have made an account, so automatic retries stop here: a
+ * person reads SafeHaven's reply in the audit log and checks with SafeHaven
+ * before anyone asks again.
+ */
+export class NoAccountNumberError extends ProviderException {
+  constructor(providerMessage: string | null) {
+    super(
+      `SafeHaven accepted the request but sent no account number or account id${providerMessage ? `: "${providerMessage}"` : ''}. Check with SafeHaven before retrying: it may have created the account.`,
+      ErrorCodes.PROVIDER_INVALID_RESPONSE,
+      'safehaven',
+      'accounts.createCorporateSubAccount',
+    );
   }
 }
 
@@ -645,7 +665,10 @@ export class MerchantRegistrationService {
           { _id: merchantId },
           {
             $set: {
-              account_provision_attempts: 1,
+              account_provision_attempts:
+                err instanceof NoAccountNumberError
+                  ? MAX_AUTO_PROVISION_ATTEMPTS
+                  : 1,
               account_provision_attempted_at: new Date(),
               account_provision_error: describeError(err),
               ...(err instanceof AccountWithoutNumberError
@@ -937,6 +960,9 @@ export class MerchantRegistrationService {
             ...(err instanceof AccountWithoutNumberError
               ? { safehaven_id: err.safehavenId }
               : {}),
+            ...(err instanceof NoAccountNumberError
+              ? { account_provision_attempts: MAX_AUTO_PROVISION_ATTEMPTS }
+              : {}),
           },
         },
       );
@@ -1094,12 +1120,11 @@ export class MerchantRegistrationService {
       throw new AccountWithoutNumberError(response._id, message);
     }
     if (!response?.accountNumber) {
-      throw new ProviderException(
-        'SafeHaven did not return an account number for the corporate sub-account',
-        ErrorCodes.PROVIDER_INVALID_RESPONSE,
-        'safehaven',
-        'accounts.createCorporateSubAccount',
-      );
+      const message =
+        typeof response?.providerMessage === 'string'
+          ? response.providerMessage
+          : null;
+      throw new NoAccountNumberError(message);
     }
     return {
       accountNumber: response.accountNumber,
