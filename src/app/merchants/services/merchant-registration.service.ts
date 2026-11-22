@@ -712,6 +712,65 @@ export class MerchantRegistrationService {
   }
 
   /**
+   * Why an organisation has no account number yet: what the retry job will
+   * do next and every request sent to SafeHaven for it, with SafeHaven's
+   * answer. For the admin organisation page.
+   */
+  async getCollectionAccountStatus(merchantId: string, now = new Date()) {
+    const merchant = await this.merchantModel.findById(merchantId).lean();
+    if (!merchant) throw new NotFoundException('Organisation not found');
+
+    const history = (
+      await this.safeHavenAuditLog.recent(
+        merchant.owner_id,
+        SafeHavenOperationType.SUBACCOUNT_CREATE,
+      )
+    ).map((h) => ({
+      at: h.created_at,
+      outcome: h.outcome,
+      error: h.error_message,
+      environment: h.environment,
+    }));
+
+    const attempts = merchant.account_provision_attempts ?? 0;
+    const last = merchant.account_provision_attempted_at ?? null;
+    const closed = ![
+      MerchantStatus.PENDING_APPROVAL,
+      MerchantStatus.ACTIVE,
+    ].includes(merchant.status);
+
+    let state: 'ready' | 'retrying' | 'needs_attention';
+    let nextRetryAt: Date | null = null;
+    if (merchant.account_number) {
+      state = 'ready';
+    } else if (closed || attempts >= MAX_AUTO_PROVISION_ATTEMPTS) {
+      state = 'needs_attention';
+    } else {
+      state = 'retrying';
+      const due = last ? last.getTime() + retryDelayMs(attempts) : now.getTime();
+      // The job runs every 10 minutes, so it picks the try up by then.
+      nextRetryAt = new Date(Math.max(due, now.getTime()));
+    }
+
+    return {
+      state,
+      account_number: merchant.account_number ?? null,
+      account_name: merchant.account_name ?? null,
+      bank: merchant.bank,
+      attempts,
+      max_automatic_attempts: MAX_AUTO_PROVISION_ATTEMPTS,
+      last_attempt_at: last,
+      next_retry_at: nextRetryAt,
+      // Organisations that failed before retries existed have no saved
+      // error; SafeHaven's answer is still in the history.
+      last_error:
+        merchant.account_provision_error ??
+        (merchant.account_number ? null : (history.find((h) => h.error)?.error ?? null)),
+      history,
+    };
+  }
+
+  /**
    * Ask SafeHaven for the organisation's collection account now. Used by the
    * retry job and the admin "retry" action. Throws SafeHaven's error, which
    * is also saved on the organisation as account_provision_error.

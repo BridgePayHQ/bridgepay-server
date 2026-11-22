@@ -13,6 +13,11 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 import { Model, Types } from 'mongoose';
 import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
 import { SafeHavenAuditLogService } from '../audit/safehaven-audit-log.service';
+import {
+  SafeHavenAuditLog,
+  SafeHavenAuditLogSchema,
+  SafeHavenOperationType,
+} from '../audit/schemas/safehaven-audit-log.schema';
 import { OtpService } from '../auth/services/otp.service';
 import { RefreshTokenService } from '../auth/services/refresh-token.service';
 import { SessionService } from '../security/services/session.service';
@@ -44,6 +49,7 @@ describe('MerchantRegistrationService collection account retries (integration)',
   let service: MerchantRegistrationService;
   let merchants: Model<Merchant>;
   let users: Model<MerchantUser>;
+  let auditLogs: Model<SafeHavenAuditLog>;
   const createCorporateSubAccount = jest.fn();
   const config: Record<string, string> = { NODE_ENV: 'production' };
 
@@ -55,6 +61,7 @@ describe('MerchantRegistrationService collection account retries (integration)',
         MongooseModule.forFeature([
           { name: Merchant.name, schema: MerchantSchema },
           { name: MerchantUser.name, schema: MerchantUserSchema },
+          { name: SafeHavenAuditLog.name, schema: SafeHavenAuditLogSchema },
         ]),
       ],
       providers: [
@@ -69,13 +76,14 @@ describe('MerchantRegistrationService collection account retries (integration)',
           provide: SafeHavenService,
           useValue: { accounts: () => ({ createCorporateSubAccount }) },
         },
-        { provide: SafeHavenAuditLogService, useValue: { log: jest.fn() } },
+        SafeHavenAuditLogService,
         { provide: ConfigService, useValue: { get: (k: string) => config[k] } },
       ],
     }).compile();
     service = moduleRef.get(MerchantRegistrationService);
     merchants = moduleRef.get(getModelToken(Merchant.name));
     users = moduleRef.get(getModelToken(MerchantUser.name));
+    auditLogs = moduleRef.get(getModelToken(SafeHavenAuditLog.name));
   });
 
   afterAll(async () => {
@@ -87,6 +95,7 @@ describe('MerchantRegistrationService collection account retries (integration)',
     createCorporateSubAccount.mockReset();
     await merchants.deleteMany({});
     await users.deleteMany({});
+    await auditLogs.deleteMany({});
   });
 
   /** An organisation whose account SafeHaven didn't open at sign-up. */
@@ -122,6 +131,21 @@ describe('MerchantRegistrationService collection account retries (integration)',
       ...fields,
     });
     return merchantId.toString();
+  }
+
+  /** The owner id of an organisation made by waitingOrganisation. */
+  async function ownerOf(merchantId: string): Promise<string> {
+    const m = await merchants.findById(merchantId).lean();
+    return m!.owner_id;
+  }
+
+  /** Audit rows are written fire-and-forget: wait until they land. */
+  async function auditRows(ownerId: string, count: number) {
+    for (let i = 0; i < 50; i++) {
+      const n = await auditLogs.countDocuments({ user_id: ownerId });
+      if (n >= count) return;
+      await new Promise((r) => setTimeout(r, 20));
+    }
   }
 
   const opened = {
@@ -242,5 +266,90 @@ describe('MerchantRegistrationService collection account retries (integration)',
     expect(createCorporateSubAccount).not.toHaveBeenCalled();
     const m = await merchants.findById(id).lean();
     expect(m?.account_provision_error).toMatch(/no verified identity/);
+  });
+
+  describe('status for the admin organisation page', () => {
+    it("shows SafeHaven's answer from before retries existed, and that a retry is due now", async () => {
+      // Failed at sign-up on the old code: no attempt fields at all.
+      const id = await waitingOrganisation({
+        account_provision_attempts: undefined,
+        account_provision_attempted_at: undefined,
+        account_provision_error: undefined,
+      });
+      await auditLogs.collection.insertOne({
+        user_id: await ownerOf(id),
+        operation_type: SafeHavenOperationType.SUBACCOUNT_CREATE,
+        environment: 'production',
+        outcome: 'failed',
+        error_message: 'Phone number already exists',
+        request_payload: { identityNumber: '22222222222' },
+        created_at: new Date(Date.now() - 3 * 24 * 60 * MINUTE),
+      });
+
+      const now = new Date();
+      const status = await service.getCollectionAccountStatus(id, now);
+      expect(status).toMatchObject({
+        state: 'retrying',
+        account_number: null,
+        attempts: 0,
+        last_error: 'Phone number already exists',
+        next_retry_at: now,
+      });
+      expect(status.history).toEqual([
+        expect.objectContaining({
+          outcome: 'failed',
+          error: 'Phone number already exists',
+        }),
+      ]);
+      // The request payload (identity numbers) never reaches the page.
+      expect(JSON.stringify(status)).not.toContain('22222222222');
+    });
+
+    it('lists each retry with its answer, newest first, and when the next one is', async () => {
+      const id = await waitingOrganisation({
+        account_provision_attempted_at: null,
+      });
+      createCorporateSubAccount.mockRejectedValue(
+        new Error('Company registration number is invalid'),
+      );
+      const at = new Date();
+      await expect(service.provisionCollectionAccount(id, at)).rejects.toThrow();
+      await auditRows(await ownerOf(id), 1);
+
+      const status = await service.getCollectionAccountStatus(id, at);
+      expect(status.state).toBe('retrying');
+      expect(status.attempts).toBe(2);
+      expect(status.last_error).toBe('Company registration number is invalid');
+      expect(status.next_retry_at).toEqual(
+        new Date(at.getTime() + retryDelayMs(2)),
+      );
+      expect(status.history[0]).toMatchObject({
+        outcome: 'failed',
+        error: 'Company registration number is invalid',
+      });
+    });
+
+    it('needs attention once the automatic tries are used up', async () => {
+      const id = await waitingOrganisation({
+        account_provision_attempts: MAX_AUTO_PROVISION_ATTEMPTS,
+      });
+      const status = await service.getCollectionAccountStatus(id);
+      expect(status.state).toBe('needs_attention');
+      expect(status.next_retry_at).toBeNull();
+    });
+
+    it('is ready once the account exists', async () => {
+      const id = await waitingOrganisation({
+        account_number: '0123456789',
+        account_provision_error: null,
+      });
+      const status = await service.getCollectionAccountStatus(id);
+      expect(status).toMatchObject({
+        state: 'ready',
+        account_number: '0123456789',
+        last_error: null,
+        next_retry_at: null,
+      });
+    });
   });
 });
