@@ -83,7 +83,7 @@ export class MerchantBiometricController {
   @ApiOperation({ summary: 'Merchant — Turn off biometric sign-in on a phone' })
   @ResponseMessage('Biometric sign-in turned off')
   async disable(@Body() dto: DisableBiometricDto): Promise<null> {
-    await this.authService.disableDeviceCredential(dto.credential_id);
+    await this.authService.disableDeviceCredential(dto.credential_id, dto.secret);
     return null;
   }
 }

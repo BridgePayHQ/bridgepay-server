@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'crypto';
 import {
   Body,
   Controller,
@@ -47,8 +48,8 @@ export class SafeHavenWebhookController {
     @Headers() headers: Record<string, string>,
     // Untyped on purpose: the global pipe rejects unknown fields, and a field
     // SafeHaven adds to its payload must not turn real deliveries into 400s.
-    // Nothing here is trusted anyway: organisation credits and transfers are
-    // confirmed with SafeHaven's API before anything is booked.
+    // Nothing here is trusted anyway: consumer credits, organisation credits
+    // and transfers are all confirmed with SafeHaven before money is booked.
     @Body() body: unknown,
   ) {
     const payload = toWebhookPayload(body);
@@ -61,10 +62,12 @@ export class SafeHavenWebhookController {
       'SAFEHAVEN_WEBHOOK_SECRET',
     );
     // SafeHaven documents no webhook signature, so a missing secret is not
-    // refused here (that would drop every real webhook). Organisation
-    // credits and transfers are instead confirmed with SafeHaven's API
-    // before anything is booked (merchants module). Consumer wallet credits
-    // below still trust the payload; see the merchants ENDPOINTS note.
+    // refused here (that would drop every real webhook). Money is still
+    // safe without it: consumer wallet credits are held until they appear on
+    // the account statement (ConsumerCreditsService), and organisation
+    // credits and transfers are confirmed with SafeHaven's API, before
+    // anything is booked. Booking on the payload alone happens only with
+    // SafeHaven mocked (development).
     if (!expectedSecret) {
       this.logger.debug(
         'SAFEHAVEN_WEBHOOK_SECRET not set — webhook accepted without a shared secret',
@@ -72,7 +75,7 @@ export class SafeHavenWebhookController {
     }
     if (expectedSecret) {
       const receivedSecret = headers['x-ibs-signature'];
-      if (!receivedSecret || receivedSecret !== expectedSecret) {
+      if (!sameSecret(receivedSecret, expectedSecret)) {
         this.logger.warn(
           `SafeHaven webhook rejected — invalid or missing x-ibs-signature`,
         );
@@ -87,6 +90,14 @@ export class SafeHavenWebhookController {
     }
     return null;
   }
+}
+
+/** Constant-time comparison, so response timing reveals nothing about the secret. */
+function sameSecret(received: unknown, expected: string): boolean {
+  if (typeof received !== 'string' || !received) return false;
+  const a = createHash('sha256').update(received).digest();
+  const b = createHash('sha256').update(expected).digest();
+  return timingSafeEqual(a, b);
 }
 
 /** The fields the handler reads, from whatever SafeHaven posted. */

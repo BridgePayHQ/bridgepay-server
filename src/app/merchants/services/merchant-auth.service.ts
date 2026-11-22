@@ -348,11 +348,22 @@ export class MerchantAuthService {
     };
   }
 
-  /** "Not you?" on the sign-in screen: this phone stops signing in by biometrics. */
-  async disableDeviceCredential(credentialId: string): Promise<void> {
+  /**
+   * "Not you?" on the sign-in screen: this phone stops signing in by
+   * biometrics. Needs the phone's current secret (see the user app's
+   * AuthService.disableDeviceCredential); a wrong one changes nothing.
+   */
+  async disableDeviceCredential(credentialId: string, secret: string): Promise<void> {
     if (!Types.ObjectId.isValid(credentialId)) return;
+    const credential = await this.deviceCredentialModel
+      .findOne({ _id: credentialId, revoked_at: null })
+      .select('+secret_hash');
+    if (!credential) return;
+    const given = Buffer.from(this.hashToken(secret), 'hex');
+    const expected = Buffer.from(credential.secret_hash, 'hex');
+    if (given.length !== expected.length || !timingSafeEqual(given, expected)) return;
     await this.deviceCredentialModel.updateOne(
-      { _id: credentialId, revoked_at: null },
+      { _id: credential._id, revoked_at: null },
       {
         $set: {
           revoked_at: new Date(),

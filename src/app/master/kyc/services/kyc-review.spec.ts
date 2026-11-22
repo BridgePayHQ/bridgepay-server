@@ -88,3 +88,52 @@ describe('KYC review decisions', () => {
     expect(doc.save).not.toHaveBeenCalled();
   });
 });
+
+describe('KYC lists for staff without review rights', () => {
+  function listSetup() {
+    const doc = {
+      user_id: 'user1',
+      toObject: () => ({
+        _id: 'doc1',
+        user_id: 'user1',
+        type: 'PASSPORT',
+        status: VerificationStatus.PENDING,
+        document_number: 'A12345678',
+        files: [{ key: 'kyc/id.jpg' }, { key: 'kyc/selfie.jpg' }],
+      }),
+    };
+    const documentModel = {
+      find: jest.fn().mockReturnValue({ sort: jest.fn().mockResolvedValue([doc]) }),
+      paginate: jest.fn().mockResolvedValue({ docs: [doc], totalDocs: 1, page: 1, limit: 50, totalPages: 1 }),
+    };
+    const userModel = { find: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue([]) }) };
+    const storageService = { getFileUrl: jest.fn().mockResolvedValue('https://signed.example/file') };
+    const service = new KYCService(
+      documentModel as never,
+      userModel as never,
+      {} as never,
+      { enqueueNotification: jest.fn() } as never,
+      storageService as never,
+    );
+    return { service, storageService };
+  }
+
+  it('gives Customer Support no photo links and a masked ID number', async () => {
+    const { service, storageService } = listSetup();
+    const [pending] = (await service.getPendingDocuments(false)) as Record<string, unknown>[];
+    expect(pending.files).toEqual([]);
+    expect(pending.files_count).toBe(2);
+    expect(pending.document_number).not.toBe('A12345678');
+    const logs = await service.getAllDocuments(1, 50, undefined, false);
+    expect((logs.data[0] as Record<string, unknown>).files).toEqual([]);
+    // No signed download link is even created.
+    expect(storageService.getFileUrl).not.toHaveBeenCalled();
+  });
+
+  it('gives reviewers the photos', async () => {
+    const { service, storageService } = listSetup();
+    const [pending] = (await service.getPendingDocuments(true)) as Record<string, unknown>[];
+    expect(pending.files).toHaveLength(2);
+    expect(storageService.getFileUrl).toHaveBeenCalledTimes(2);
+  });
+});

@@ -198,7 +198,7 @@ The phone keeps a server-issued secret in its keychain, readable only after the 
 
 - **Enable**: `POST /auth/biometric/enable` (JWT), body `{ "device_name"?: "iPhone 15" }` (≤80) → `{ "credential_id", "secret" }`. Call right after a sign-in; the secret is shown once. Sends a security notification. 5 a minute.
 - **Sign in**: `POST /auth/biometric/login` (public), body `{ "credential_id", "secret" }` (`secret` is 64 hex characters) → same as Verify Login (`accessToken`, `user`, refresh-token cookie) plus `"biometric": { "credential_id", "secret" }`; store the new secret. Replaces password + PIN/OTP. `401 INVALID_CREDENTIALS` when the credential is unknown, switched off or the secret is wrong; `ACCOUNT_DISABLED` for a deactivated, suspended or inactive account. 10 a minute.
-- **Disable**: `POST /auth/biometric/disable` (public), body `{ "credential_id" }` → `null`. Used by "Not you? Switch account" and the settings toggle. 10 a minute.
+- **Disable**: `POST /auth/biometric/disable` (public), body `{ "credential_id", "secret" }` → `null`. The phone's current secret is required, so knowing an id is not enough to switch off someone's Face ID sign-in; a wrong secret changes nothing (still `null`). Used by "Not you? Switch account" and the settings toggle. 10 a minute.
 
 ### 2.4 Auth: Refresh Token
 
@@ -1309,7 +1309,7 @@ A credential bound to one phone. The server stores only the SHA-256 of its secre
 
 - **Turn on** `POST /merchant/auth/biometric/enable` (merchant access token), body `{ "device_name"?: "Pixel 8" }` → `{ "data": { "credential_id", "secret" } }`. The secret is shown once.
 - **Sign in** `POST /merchant/auth/biometric/login` (no auth), body `{ "credential_id", "secret": "<64 hex>" }` → the same session as `/merchant/auth/login` (sets the `refresh_token` cookie) plus `biometric: { "credential_id", "secret" }`. The secret sent is replaced: store the new one. A wrong secret switches the credential off; so do a password reset, removal from the team and turning it off. Refusals are `401` ("Sign in with your password").
-- **Turn off** `POST /merchant/auth/biometric/disable` (no auth), body `{ "credential_id" }` — used by "Switch account".
+- **Turn off** `POST /merchant/auth/biometric/disable` (no auth), body `{ "credential_id", "secret" }` — used by "Switch account". Needs the phone's current secret; a wrong one changes nothing.
 
 ### Merchant: Delete Account
 
