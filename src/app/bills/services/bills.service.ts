@@ -210,10 +210,11 @@ export class BillsService {
   }
 
   /**
-   * For the confirm screen: the commission SafeHaven's published terms give
-   * on this bill and how it would be shared (cashback for the customer, the
-   * rest BridgePay's). An estimate: the final split uses what SafeHaven
-   * actually debits. Zero everywhere while the split is turned off.
+   * For the confirm screen: the fee and the customer's cashback, from
+   * SafeHaven's published commission and the split. Only the customer's
+   * side: the commission and BridgePay's share are never sent to the app.
+   * An estimate: the final cashback uses what SafeHaven actually debits.
+   * Zero while the split is turned off.
    */
   async quote(type: BillType, categoryId: string, amountKobo: number) {
     const category = await this.findCategory(type, categoryId);
@@ -221,16 +222,14 @@ export class BillsService {
     const commissionKobo = split.enabled
       ? commissionFromTerms(amountKobo, category.provider_commission)
       : 0;
-    const { cashbackKobo, bridgepayKobo } = splitCommission(
+    const { cashbackKobo } = splitCommission(
       commissionKobo,
       customerShareFor(split, type, category.identifier),
     );
     return {
       amount_kobo: amountKobo,
       fee_kobo: 0,
-      commission_kobo: commissionKobo,
       cashback_kobo: cashbackKobo,
-      bridgepay_share_kobo: bridgepayKobo,
       /** What the customer ends up paying: the amount less the cashback. */
       net_cost_kobo: amountKobo - cashbackKobo,
       estimated: true,

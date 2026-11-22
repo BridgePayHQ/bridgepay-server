@@ -182,9 +182,7 @@ describe('BillsService.pay', () => {
     await expect(service.quote(BillType.AIRTIME, CATEGORY_ID, 10_000)).resolves.toEqual({
       amount_kobo: 10_000,
       fee_kobo: 0,
-      commission_kobo: 350,
       cashback_kobo: 140,
-      bridgepay_share_kobo: 210,
       net_cost_kobo: 9_860,
       estimated: true,
     });
@@ -200,9 +198,7 @@ describe('BillsService.pay', () => {
     ]);
 
     await expect(service.quote(BillType.AIRTIME, CATEGORY_ID, 10_000)).resolves.toMatchObject({
-      commission_kobo: 0,
       cashback_kobo: 0,
-      bridgepay_share_kobo: 0,
       net_cost_kobo: 10_000,
     });
   });

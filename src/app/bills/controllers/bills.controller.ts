@@ -46,7 +46,7 @@ export class BillsController {
 
   @Get('quote')
   @ApiOperation({
-    summary: 'Fee, cashback and BridgePay share for a bill, before paying',
+    summary: 'Fee and cashback for a bill, before paying',
     description:
       'For the confirm screen. An estimate from SafeHaven\'s published commission; the final split uses what SafeHaven actually debits. All zero while the commission split is off.',
   })
