@@ -229,6 +229,20 @@ describe('BillsService.pay', () => {
     expect(vas.payData).not.toHaveBeenCalled();
   });
 
+  it('never lists a plan without a name: duration, then bundle code', async () => {
+    vas.categories.mockResolvedValue([{ _id: CATEGORY_ID, name: 'AIRTEL', identifier: 'AIRTEL' }]);
+    vas.products.mockResolvedValue([
+      { name: '1.5GB', bundleCode: 'a1', amount: 500, duration: '30 days', isAmountFixed: true },
+      { name: '  ', bundleCode: 'a2', amount: 500, duration: '7 days', isAmountFixed: true },
+      { name: '', bundleCode: 'AIR-500-1D', amount: 500, isAmountFixed: true },
+    ]);
+
+    const plans = await service.products(BillType.DATA, CATEGORY_ID);
+
+    expect(plans.map((p) => p.name)).toEqual(['1.5GB', '7 days', 'AIR-500-1D']);
+    expect(plans.map((p) => p.duration)).toEqual(['30 days', '7 days', null]);
+  });
+
   it('releases the money when SafeHaven clearly refuses', async () => {
     vas.payUtility.mockRejectedValue(new BadRequestException('Insufficient funds.'));
 
