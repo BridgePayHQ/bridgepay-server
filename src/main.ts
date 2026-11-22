@@ -202,7 +202,8 @@ Endpoints are protected by roles and permissions:
 - **SUPER_ADMIN**: Full system access
 - **ADMIN**: Administrative access
 - **ACCOUNT_OFFICER**: Limited admin access
-- **CUSTOMER_SERVICE**: Read-only support access
+- **CUSTOMER_SERVICE**: Finds customers and solves their problems; sees KYC status but cannot decide it
+- **COMPLIANCE_LEAD**: Approves or rejects KYC and KYB, giving the reason and the next step
 - **PAYMENT_ASSISTANT**: Payment processing access
 - **USER**: Standard user access
     `.trim(),

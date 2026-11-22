@@ -58,6 +58,10 @@ export class MerchantKycDocument {
   @Prop({ type: String, required: false, nullable: true, default: null })
   rejection_reason: string | null;
 
+  /** What the organisation should do after a rejection. */
+  @Prop({ type: String, required: false, nullable: true, default: null })
+  next_step: string | null;
+
   created_at: Date;
   updated_at: Date;
 }

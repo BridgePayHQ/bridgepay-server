@@ -57,7 +57,7 @@ export class AdminSavingsController {
   }
 
   @Get('savings/reconciliation')
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.FINANCE_ANALYST)
   @ApiOperation({
     summary: 'Ledger reconciliation results',
     description: 'SafeHaven vs wallet + savings + unswept penalties + in flight, per user per day. Filter with ?status=mismatch.',

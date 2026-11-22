@@ -37,7 +37,7 @@ import {
 import { JwtAuthGuard } from '@app/auth/guards/jwt-auth.guard';
 import { RolesGuard } from '@app/auth/guards/roles.guard';
 import { Roles, ResponseMessage, CurrentUser } from '@common/decorators';
-import { UserRole } from '@common/enums/roles.enum';
+import { STAFF_ROLES, UserRole } from '@common/enums/roles.enum';
 import { bankLogoDirectory } from '@app/merchants/bank-logos';
 
 @ApiTags('Admin')
@@ -65,7 +65,7 @@ export class AdminController {
 
   @Get('dashboard/summary')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE, UserRole.FINANCE_ANALYST)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get Dashboard Summary Statistics' })
   @ResponseMessage('Dashboard summary retrieved')
@@ -75,7 +75,7 @@ export class AdminController {
 
   @Get('dashboard/analytics')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE, UserRole.FINANCE_ANALYST, UserRole.MARKETING_LEAD)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get Dashboard Monthly Analytics' })
   @ResponseMessage('Dashboard analytics retrieved')
@@ -85,7 +85,7 @@ export class AdminController {
 
   @Get('transactions')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE, UserRole.FINANCE_ANALYST)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get platform-wide transaction history and metrics' })
   @ResponseMessage('Platform transactions retrieved successfully')
@@ -95,7 +95,7 @@ export class AdminController {
 
   @Get('transactions/:id')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE, UserRole.FINANCE_ANALYST)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get details of a specific transaction' })
   @ResponseMessage('Transaction details retrieved successfully')
@@ -105,7 +105,7 @@ export class AdminController {
 
   @Get('profile')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.ACCOUNT_OFFICER, UserRole.CUSTOMER_SERVICE, UserRole.PAYMENT_ASSISTANT)
+  @Roles(...STAFF_ROLES, UserRole.PAYMENT_ASSISTANT)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get Admin Profile' })
   @ResponseMessage('Admin profile retrieved successfully')
@@ -115,7 +115,7 @@ export class AdminController {
 
   @Patch('profile')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.ACCOUNT_OFFICER, UserRole.CUSTOMER_SERVICE, UserRole.PAYMENT_ASSISTANT)
+  @Roles(...STAFF_ROLES, UserRole.PAYMENT_ASSISTANT)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Update Admin Profile' })
   @ResponseMessage('Admin profile updated successfully')
@@ -192,7 +192,14 @@ export class AdminController {
 
   @Get('users/metrics')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)
+  @Roles(
+    UserRole.SUPER_ADMIN,
+    UserRole.ADMIN,
+    UserRole.CUSTOMER_SERVICE,
+    UserRole.COMPLIANCE_LEAD,
+    UserRole.FINANCE_ANALYST,
+    UserRole.MARKETING_LEAD,
+  )
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get user metrics (counts by status + new this month)' })
   @ResponseMessage('User metrics retrieved successfully')
@@ -202,7 +209,7 @@ export class AdminController {
 
   @Get('users')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE, UserRole.COMPLIANCE_LEAD)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get all users with filtering and pagination' })
   @ResponseMessage('Users retrieved successfully')
@@ -212,7 +219,8 @@ export class AdminController {
 
   @Get('users/export')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)
+  // A bulk download of every customer is not needed to solve one customer's problem.
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Export all users as CSV' })
   async exportUsers(@Query() query: GetUsersDto, @Res() res: Response) {
@@ -224,7 +232,7 @@ export class AdminController {
 
   @Get(':owner/:id/identity-number')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.COMPLIANCE_LEAD)
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @ApiBearerAuth()
   @ApiOperation({
@@ -261,7 +269,7 @@ export class AdminController {
 
   @Get('users/:id')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE, UserRole.COMPLIANCE_LEAD)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get detailed user information by section' })
   @ResponseMessage('User details retrieved successfully')
@@ -498,7 +506,7 @@ export class AdminController {
 
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.ACCOUNT_OFFICER, UserRole.CUSTOMER_SERVICE, UserRole.PAYMENT_ASSISTANT)
+  @Roles(...STAFF_ROLES, UserRole.PAYMENT_ASSISTANT)
   @Patch('password/change')
   @ApiOperation({ summary: 'Change admin password (authenticated)' })
   @ResponseMessage('Password changed successfully')
@@ -516,7 +524,7 @@ export class AdminController {
 
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.ACCOUNT_OFFICER, UserRole.CUSTOMER_SERVICE, UserRole.PAYMENT_ASSISTANT)
+  @Roles(...STAFF_ROLES, UserRole.PAYMENT_ASSISTANT)
   @Patch('login-code/set')
   @ApiOperation({ summary: 'Set admin login code (first login)' })
   @ResponseMessage('Login code set successfully')
@@ -530,7 +538,7 @@ export class AdminController {
 
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.ACCOUNT_OFFICER, UserRole.CUSTOMER_SERVICE, UserRole.PAYMENT_ASSISTANT)
+  @Roles(...STAFF_ROLES, UserRole.PAYMENT_ASSISTANT)
   @Patch('login-code/change')
   @ApiOperation({ summary: 'Change admin login code (authenticated)' })
   @ResponseMessage('Login code changed successfully')

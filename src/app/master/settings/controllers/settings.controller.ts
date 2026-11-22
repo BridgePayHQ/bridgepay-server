@@ -15,6 +15,9 @@ export class SettingsController {
   constructor(private readonly settingsService: SettingsService) {}
 
   @Get()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.FINANCE_ANALYST)
+  @ApiBearerAuth('JWT')
   @ApiOperation({ summary: 'Get all global settings' })
   @ResponseMessage('Settings retrieved successfully')
   async getAllSettings() {
@@ -70,6 +73,9 @@ export class SettingsController {
   }
 
   @Get('assistant-commission')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.FINANCE_ANALYST, UserRole.PAYMENT_ASSISTANT)
+  @ApiBearerAuth('JWT')
   @ApiOperation({ summary: 'Get assistant commission rate' })
   @ResponseMessage('Assistant commission rate retrieved successfully')
   async getAssistantCommissionRate() {
@@ -87,6 +93,9 @@ export class SettingsController {
   }
 
   @Get(':key')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.FINANCE_ANALYST)
+  @ApiBearerAuth('JWT')
   @ApiOperation({ summary: 'Get a specific setting by key' })
   @ResponseMessage('Setting retrieved successfully')
   async getSettingByKey(@Param('key') key: string) {
