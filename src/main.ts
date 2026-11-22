@@ -10,6 +10,7 @@ import cookieParser from 'cookie-parser';
 import * as bodyParser from 'body-parser';
 import { join } from 'path';
 import { AppModule } from './app.module';
+import { trustProxySetting } from '@common/utils/request.util';
 import {
   DEFAULT_PRODUCTION_HOSTS,
   describeTarget,
@@ -62,11 +63,10 @@ async function bootstrap() {
     prefix: '/public/',
   });
 
-  // Trust proxy hops so req.ip and X-Forwarded-For are read correctly behind
-  // load balancers and Cloudflare. In development, trust only one hop (the
-  // local dev proxy); in production, trust all hops.
+  // Only nginx on this machine may tell us the client's address; see
+  // trustProxySetting. Rate limits (ThrottlerGuard) and audit logs read req.ip.
   const isProd = process.env.NODE_ENV === 'production';
-  app.set('trust proxy', isProd ? true : 1);
+  app.set('trust proxy', trustProxySetting());
 
   // Set global prefix
   app.setGlobalPrefix('api', {

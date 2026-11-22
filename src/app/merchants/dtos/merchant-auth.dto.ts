@@ -110,4 +110,9 @@ export class DisableBiometricDto {
   @IsString()
   @MaxLength(64)
   credential_id: string;
+
+  @ApiProperty({ description: 'The current secret on the phone (64 hex characters): only the phone holding the credential can turn it off.' })
+  @IsString()
+  @Matches(/^[a-f0-9]{64}$/, { message: 'Invalid credential' })
+  secret: string;
 }

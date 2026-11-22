@@ -1,3 +1,4 @@
+import { maskIdentityNumber } from '@common/utils/mask-identity.util';
 import * as moment from 'moment';
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
@@ -175,9 +176,28 @@ export class KYCService {
     return this.attachFreshUrlsMany(docs);
   }
 
-  async getPendingDocuments() {
+  /**
+   * A document as staff without review rights see it: whether files were
+   * sent and how many, but no links to the ID photos or selfie, and the ID
+   * number masked. No download links are even created.
+   */
+  private withoutFiles(doc: KYCDocument): Record<string, unknown> {
+    const plain = doc.toObject() as Record<string, unknown>;
+    const files = Array.isArray(plain.files) ? plain.files : [];
+    return {
+      ...plain,
+      files: [],
+      files_count: files.length,
+      document_number: maskIdentityNumber(plain.document_number as string | undefined) ?? null,
+    };
+  }
+
+  /** withFiles false: for Customer Support, who see status but not ID photos. */
+  async getPendingDocuments(withFiles = true) {
     const docs = await this.documentModel.find({ status: VerificationStatus.PENDING }).sort({ createdAt: 1 });
-    const docsWithUrls = await this.attachFreshUrlsMany(docs);
+    const docsWithUrls = withFiles
+      ? await this.attachFreshUrlsMany(docs)
+      : docs.map((d) => this.withoutFiles(d));
     
     // Attach user objects
     const userIds = [...new Set(docsWithUrls.map(d => String(d.user_id)))];
@@ -190,7 +210,7 @@ export class KYCService {
     }));
   }
 
-  async getAllDocuments(page = 1, limit = 50, status?: VerificationStatus) {
+  async getAllDocuments(page = 1, limit = 50, status?: VerificationStatus, withFiles = true) {
     const query = status ? { status } : {};
 
     const result = await this.documentModel.paginate(query, {
@@ -199,7 +219,9 @@ export class KYCService {
       sort: { createdAt: -1 },
     });
 
-    const docsWithUrls = await this.attachFreshUrlsMany(result.docs);
+    const docsWithUrls = withFiles
+      ? await this.attachFreshUrlsMany(result.docs)
+      : result.docs.map((d) => this.withoutFiles(d));
     
     // Attach user objects
     const userIds = [...new Set(docsWithUrls.map(d => String(d.user_id)))];

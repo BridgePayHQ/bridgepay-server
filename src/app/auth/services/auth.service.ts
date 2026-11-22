@@ -765,11 +765,23 @@ export class AuthService {
     };
   }
 
-  /** "Not you?" or turning it off on the phone: this phone stops signing in by biometrics. */
-  async disableDeviceCredential(credentialId: string): Promise<void> {
+  /**
+   * "Not you?" or turning it off on the phone: this phone stops signing in
+   * by biometrics. Needs the phone's current secret, so knowing a
+   * credential id is not enough to switch off someone's Face ID sign-in. A
+   * wrong secret changes nothing and says nothing.
+   */
+  async disableDeviceCredential(credentialId: string, secret: string): Promise<void> {
     if (!Types.ObjectId.isValid(credentialId)) return;
+    const credential = await this.deviceCredentialModel
+      .findOne({ _id: credentialId, revoked_at: null })
+      .select('+secret_hash');
+    if (!credential) return;
+    const given = Buffer.from(this.hashSecret(secret), 'hex');
+    const expected = Buffer.from(credential.secret_hash, 'hex');
+    if (given.length !== expected.length || !timingSafeEqual(given, expected)) return;
     await this.deviceCredentialModel.updateOne(
-      { _id: credentialId, revoked_at: null },
+      { _id: credential._id, revoked_at: null },
       { $set: { revoked_at: new Date(), revoke_reason: 'turned off on the phone' } },
     );
   }

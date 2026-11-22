@@ -599,6 +599,34 @@ describe('MerchantAuthService', () => {
       });
     });
 
+    describe('turn off', () => {
+      it('needs the phone\'s secret: an id alone changes nothing', async () => {
+        findsCredential(stored());
+        await service.disableDeviceCredential(credentialId, 'b'.repeat(64));
+        expect(deviceCredentials.updateOne).not.toHaveBeenCalled();
+      });
+
+      it('switches it off with the right secret', async () => {
+        findsCredential(stored());
+        await service.disableDeviceCredential(credentialId, SECRET);
+        expect(deviceCredentials.updateOne).toHaveBeenCalledWith(
+          { _id: credentialId, revoked_at: null },
+          {
+            $set: expect.objectContaining({
+              revoke_reason: 'turned off on the phone',
+            }) as object,
+          },
+        );
+      });
+
+      it('does nothing for an unknown or malformed id', async () => {
+        findsCredential(null);
+        await service.disableDeviceCredential(credentialId, SECRET);
+        await service.disableDeviceCredential('not-an-id', SECRET);
+        expect(deviceCredentials.updateOne).not.toHaveBeenCalled();
+      });
+    });
+
     it('a password reset switches every phone off', async () => {
       await service.revokeDeviceCredentials(
         staffId.toString(),

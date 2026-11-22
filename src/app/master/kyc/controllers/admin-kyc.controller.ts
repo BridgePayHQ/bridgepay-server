@@ -8,6 +8,14 @@ import { VerificationStatus } from '../schemas/kyc-document.schema';
 import { BatchReviewKycDocumentsDto, ReviewKycDocumentDto } from '../dtos/review-document.dto';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 
+/**
+ * Only reviewers see ID photos and selfies: Customer Support can tell a
+ * customer where their KYC stands without seeing the documents.
+ */
+function canSeeIdFiles(roles: UserRole[] | undefined): boolean {
+  return (roles ?? []).some((r) => KYC_REVIEW_ROLES.includes(r));
+}
+
 @ApiTags('Admin')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -20,8 +28,8 @@ export class AdminKYCController {
   @Get('pending')
   @ApiOperation({ summary: 'List all pending KYC documents' })
   @ResponseMessage('Pending documents retrieved successfully')
-  async getPending() {
-    return this.kycService.getPendingDocuments();
+  async getPending(@CurrentUser('roles') roles?: UserRole[]) {
+    return this.kycService.getPendingDocuments(canSeeIdFiles(roles));
   }
 
   @Get('logs')
@@ -31,8 +39,9 @@ export class AdminKYCController {
     @Query('page') page: string = '1',
     @Query('limit') limit: string = '50',
     @Query('status') status?: VerificationStatus,
+    @CurrentUser('roles') roles?: UserRole[],
   ) {
-    return this.kycService.getAllDocuments(Number(page), Number(limit), status);
+    return this.kycService.getAllDocuments(Number(page), Number(limit), status, canSeeIdFiles(roles));
   }
 
   @Patch('documents/:id/review')
