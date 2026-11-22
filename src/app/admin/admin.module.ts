@@ -16,6 +16,8 @@ import { NextOfKin, NextOfKinSchema } from '@common/schemas/next-of-kin.schema';
 import { Assistant, AssistantSchema } from '../assistants/schemas/assistant.schema';
 import { SystemAudit, SystemAuditSchema } from '../audit/schemas/system-audit.schema';
 import { IdentityRevealService } from './services/identity-reveal.service';
+import { AdminReferralsService } from './services/admin-referrals.service';
+import { Referral, ReferralSchema } from '../referral/schemas/referral.schema';
 
 @Module({
   imports: [
@@ -29,13 +31,14 @@ import { IdentityRevealService } from './services/identity-reveal.service';
       { name: NextOfKin.name, schema: NextOfKinSchema },
       { name: Assistant.name, schema: AssistantSchema },
       { name: SystemAudit.name, schema: SystemAuditSchema },
+      { name: Referral.name, schema: ReferralSchema },
     ]),
     MailModule,
     AuthModule,
     UsersModule,
   ],
   controllers: [AdminController],
-  providers: [AdminService, IdentityRevealService],
+  providers: [AdminService, IdentityRevealService, AdminReferralsService],
   exports: [AdminService],
 })
 export class AdminModule {}
