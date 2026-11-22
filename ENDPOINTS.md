@@ -2360,6 +2360,8 @@ Update an existing KYC tier by its level number.
 
 ## 💳 4. Payment Requests
 
+> **Funding (`POST /payment-requests/:id/fund`)** takes `{ funding_method: "WALLET" | "BANK_TRANSFER", pin }`. `pin` (the transaction PIN) is required for `WALLET` and checked with the same attempt limit as transfers; a bank transfer needs none. Older app versions that send `method` instead of `funding_method` are still accepted.
+
 All endpoints require `Authorization: Bearer <token>`.
 
 ### 4.1 Create Payment Request

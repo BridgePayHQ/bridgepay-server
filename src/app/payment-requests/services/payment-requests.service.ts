@@ -1,5 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes, createHash } from 'crypto';
 import { koboToNaira, nairaToKobo } from '@common/utils/money.util';
+import { verifyTransactionPin } from '@common/utils/transaction-pin-attempts';
+import { User, UserDocument } from '../../users/schemas/user.schema';
 import { withMaskedIdentity } from '@common/utils/mask-identity.util';
 import {
   Injectable,
@@ -144,6 +146,7 @@ export class PaymentRequestsService {
     private readonly configService: ConfigService,
     private readonly savingsLedger: SavingsLedgerService,
     private readonly transferLookup: TransferLookupService,
+    @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
   ) {}
 
   private recoveringFunding = false;
@@ -256,6 +259,12 @@ export class PaymentRequestsService {
     requestId: string,
     dto: FundPaymentRequestDto,
   ) {
+    const fundingMethod = dto.funding_method ?? dto.method;
+    if (!fundingMethod) {
+      throw new CustomException('Choose how to fund this payment request.', 400, ErrorCodes.VALIDATION_ERROR);
+    }
+    dto = { ...dto, funding_method: fundingMethod };
+
     const pr = await this.paymentRequestModel.findOne({
       _id: requestId,
       user_id: userId,
@@ -293,6 +302,8 @@ export class PaymentRequestsService {
     }
 
     if (dto.funding_method === FundingMethod.WALLET) {
+      // Moving wallet money needs the PIN, with the same attempt limit as transfers.
+      await this.checkPin(userId, dto.pin);
       return this.fundViaWallet(userId, pr);
     }
 
@@ -300,6 +311,22 @@ export class PaymentRequestsService {
   }
 
   // ── Wallet funding path ────────────────────────────────────────────────────
+
+  private async checkPin(userId: string, pin: string | undefined): Promise<void> {
+    if (!pin) {
+      throw new CustomException('Enter your transaction PIN to continue.', 400, ErrorCodes.PIN_REQUIRED);
+    }
+    const user = await this.userModel.findById(userId).select('+transaction_pin');
+    if (!user) throw new NotFoundException('User not found');
+    if (!user.transaction_pin) {
+      throw new CustomException(
+        'Transaction PIN is not set. Please create a PIN first.',
+        400,
+        ErrorCodes.PIN_REQUIRED,
+      );
+    }
+    await verifyTransactionPin(this.userModel, userId, user.transaction_pin, pin);
+  }
 
   /**
    * Funds the request from the wallet (WALLET_BALANCE_MODEL.md): claim the

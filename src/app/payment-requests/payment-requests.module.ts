@@ -1,3 +1,4 @@
+import { User, UserSchema } from '../users/schemas/user.schema';
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { UserPaymentRequestsController } from './controllers/payment-requests.controller';
@@ -33,6 +34,7 @@ import { PaymentRequestEventsService } from './services/payment-request-events.s
       { name: Assistant.name, schema: AssistantSchema },
       { name: AssistantInvite.name, schema: AssistantInviteSchema },
       { name: AssistantCard.name, schema: AssistantCardSchema },
+      { name: User.name, schema: UserSchema },
     ]),
     WalletsModule,
     SafeHavenModule,

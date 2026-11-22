@@ -5,6 +5,7 @@ import {
   IsOptional,
   IsBoolean,
   IsEnum,
+  Matches,
   MaxLength,
   Min,
 } from 'class-validator';
@@ -62,8 +63,20 @@ export class CreatePaymentRequestDto {
 
 export class FundPaymentRequestDto {
   @ApiProperty({ enum: FundingMethod, example: FundingMethod.WALLET, description: 'How to fund this payment request' })
+  @IsOptional()
   @IsEnum(FundingMethod)
-  funding_method: FundingMethod;
+  funding_method?: FundingMethod;
+
+  /** The name older mobile builds send; read as funding_method. */
+  @ApiPropertyOptional({ enum: FundingMethod, deprecated: true })
+  @IsOptional()
+  @IsEnum(FundingMethod)
+  method?: FundingMethod;
+
+  @ApiPropertyOptional({ example: '1234', description: 'Transaction PIN; required to fund from the wallet' })
+  @IsOptional()
+  @Matches(/^\d{4}$/, { message: 'PIN must be 4 digits' })
+  pin?: string;
 }
 
 export class QueryPaymentRequestsDto extends PaginationDto {
