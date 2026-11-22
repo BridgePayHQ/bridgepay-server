@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes, createHash } from 'crypto';
 import { koboToNaira, nairaToKobo } from '@common/utils/money.util';
+import { inflowFeeNaira } from '@common/utils/inflow-fee.util';
 import {
   Injectable,
   Logger,
@@ -677,8 +678,8 @@ export class PaymentRequestsService {
     });
 
     const totalNgn = pr.equivalent_ngn_amount + pr.service_fee_ngn + (pr.vat_ngn || 0);
-    // SafeHaven charges 0.5% on incoming NIP transfers, minimum ₦5, capped at ₦75.
-    const bankingPartnerFee = Math.max(Math.min(Math.ceil(totalNgn * 0.005 * 100) / 100, 75), 5);
+    // SafeHaven's charge on the incoming transfer, added so the request is fully funded.
+    const bankingPartnerFee = inflowFeeNaira(totalNgn);
     const amountToSend = totalNgn + bankingPartnerFee;
 
     this.logger.log(
