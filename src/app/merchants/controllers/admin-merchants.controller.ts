@@ -236,6 +236,23 @@ export class AdminMerchantsController {
     return this.closure.declineClosure(id, adminId, dto.reason);
   }
 
+  @Get(':id/collection-account')
+  @Roles(
+    UserRole.SUPER_ADMIN,
+    UserRole.ADMIN,
+    UserRole.COMPLIANCE_LEAD,
+    UserRole.CUSTOMER_SERVICE,
+  )
+  @ApiOperation({
+    summary:
+      'Why the organisation has no account number yet, and what happens next',
+    description:
+      "state is ready, retrying (next_retry_at says when) or needs_attention (automatic tries used up, or the organisation is closed). history lists each request sent to SafeHaven for this organisation's account, newest first, with SafeHaven's error.",
+  })
+  async collectionAccountStatus(@Param('id') id: string) {
+    return this.registration.getCollectionAccountStatus(id);
+  }
+
   @Post(':id/collection-account')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({

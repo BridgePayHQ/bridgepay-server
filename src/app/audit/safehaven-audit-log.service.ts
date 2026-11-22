@@ -53,4 +53,44 @@ export class SafeHavenAuditLogService {
         ),
       );
   }
+
+  /**
+   * One person's latest calls of one kind, newest first, without the
+   * request payload (it carries identity numbers) or the raw response.
+   */
+  async recent(
+    userId: string,
+    operationType: SafeHavenOperationType,
+    limit = 20,
+  ): Promise<
+    {
+      created_at: Date;
+      outcome: string;
+      error_message: string | null;
+      environment: string;
+      reference: string | null;
+    }[]
+  > {
+    const rows = await this.model
+      .find({ user_id: userId, operation_type: operationType })
+      .sort({ created_at: -1 })
+      .limit(limit)
+      .select('created_at outcome error_message environment reference')
+      .lean<
+        {
+          created_at: Date;
+          outcome: string;
+          error_message?: string | null;
+          environment: string;
+          reference?: string | null;
+        }[]
+      >();
+    return rows.map((r) => ({
+      created_at: r.created_at,
+      outcome: r.outcome,
+      error_message: r.error_message ?? null,
+      environment: r.environment,
+      reference: r.reference ?? null,
+    }));
+  }
 }
