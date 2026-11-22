@@ -25,6 +25,7 @@ import { MerchantFeeSweepService } from '../services/merchant-fee-sweep.service'
 import { MerchantOpsAlertsService } from '../services/merchant-ops-alerts.service';
 import { MerchantDocumentsService } from '../services/merchant-documents.service';
 import { MerchantAccountClosureService } from '../services/merchant-account-closure.service';
+import { MerchantRegistrationService } from '../services/merchant-registration.service';
 import { DeclineClosureDto } from '../dtos/account-closure.dto';
 import {
   AdminMerchantsQueryDto,
@@ -50,6 +51,7 @@ export class AdminMerchantsController {
     private readonly opsAlerts: MerchantOpsAlertsService,
     private readonly documents: MerchantDocumentsService,
     private readonly closure: MerchantAccountClosureService,
+    private readonly registration: MerchantRegistrationService,
   ) {}
 
   @Patch('withdrawals/:withdrawalId/resolve')
@@ -232,6 +234,20 @@ export class AdminMerchantsController {
     @Body() dto: DeclineClosureDto,
   ) {
     return this.closure.declineClosure(id, adminId, dto.reason);
+  }
+
+  @Post(':id/collection-account')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      "Ask SafeHaven again for the organisation's collection account number",
+    description:
+      'For organisations whose account SafeHaven did not open at sign-up (the app says "Your account number is being set up"). A job also retries automatically. On failure, SafeHaven\'s error is returned and saved as account_provision_error.',
+  })
+  @ResponseMessage('Collection account ready')
+  async provisionCollectionAccount(@Param('id') id: string) {
+    await this.adminMerchantsService.get(id);
+    return this.registration.provisionCollectionAccount(id);
   }
 
   @Post(':id/fee-sweep')

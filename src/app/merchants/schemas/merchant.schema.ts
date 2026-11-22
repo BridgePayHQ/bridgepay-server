@@ -181,6 +181,20 @@ export class Merchant {
   @Prop({ type: String, required: false, nullable: true, default: null })
   account_reference: string | null;
 
+  /**
+   * Tries at asking SafeHaven for the collection account, the last one's
+   * time and SafeHaven's error. Sign-up asks once; if that fails,
+   * MerchantRegistrationService.retryMissingCollectionAccounts asks again.
+   */
+  @Prop({ type: Number, default: 0 })
+  account_provision_attempts: number;
+
+  @Prop({ type: Date, required: false, nullable: true, default: null })
+  account_provision_attempted_at: Date | null;
+
+  @Prop({ type: String, required: false, nullable: true, default: null })
+  account_provision_error: string | null;
+
   // ─── Payouts & preferences ──────────────────────────────────────────────────
 
   @Prop({ type: Object, required: false, nullable: true, default: null })
