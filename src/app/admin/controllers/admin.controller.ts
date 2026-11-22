@@ -20,6 +20,7 @@ import { Throttle } from '@nestjs/throttler';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { AdminService } from '../services/admin.service';
 import { IdentityOwner, IdentityRevealService } from '../services/identity-reveal.service';
+import { AdminReferralsService } from '../services/admin-referrals.service';
 import { ColdInviteAdminDto, InviteAdminDto, DashboardAnalyticsQueryDto, AdminLoginVerifyDto, SetLoginCodeDto, UpdateLoginCodeDto, UpdateAdminProfileDto } from '../dtos/admin.dto';
 import { GetUsersDto, GetUserByIdQueryDto } from '../dtos/get-users.dto';
 import { GetAdminsDto } from '../dtos/get-admins.dto';
@@ -45,6 +46,7 @@ export class AdminController {
   constructor(
     private readonly adminService: AdminService,
     private readonly identityReveal: IdentityRevealService,
+    private readonly adminReferrals: AdminReferralsService,
   ) {}
 
   // ─── Bank logos ───────────────────────────────────────────────────────────
@@ -245,6 +247,16 @@ export class AdminController {
       ipAddress: getUserIpAddress(req),
       userAgent: req.headers['user-agent'],
     });
+  }
+
+  @Get('users/:id/referrals')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Who referred this customer, and whom they have referred' })
+  @ResponseMessage('Referrals retrieved successfully')
+  async getUserReferrals(@Param('id') userId: string) {
+    return this.adminReferrals.forUser(userId);
   }
 
   @Get('users/:id')
