@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsString, Matches } from 'class-validator';
+import { IsString, Matches, MaxLength, MinLength } from 'class-validator';
 
 export class LinkCollectionAccountDto {
   @ApiProperty({
@@ -11,4 +11,19 @@ export class LinkCollectionAccountDto {
     message: 'safehaven_id must be a SafeHaven account id',
   })
   safehaven_id: string;
+}
+
+export class CorrectRegistrationNumberDto {
+  @ApiProperty({ example: 'RC1234567', description: 'RC or BN number as on the CAC certificate' })
+  @IsString()
+  @Matches(/^(RC|BN)\d{5,8}$/i, {
+    message: 'Registration number must be an RC or BN number, e.g. RC123456',
+  })
+  registration_number: string;
+
+  @ApiProperty({ example: 'Customer typed RC123465; certificate says RC123456.' })
+  @IsString()
+  @MinLength(5)
+  @MaxLength(500)
+  reason: string;
 }

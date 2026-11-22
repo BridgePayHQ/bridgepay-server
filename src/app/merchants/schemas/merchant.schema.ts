@@ -125,6 +125,28 @@ export class Merchant {
   })
   registration_number: string;
 
+  /** Corrections an admin made to the CAC number, oldest first. */
+  @Prop({
+    type: [
+      {
+        from: String,
+        to: String,
+        reason: String,
+        admin_id: String,
+        at: Date,
+        _id: false,
+      },
+    ],
+    default: [],
+  })
+  registration_number_changes: {
+    from: string;
+    to: string;
+    reason: string;
+    admin_id: string;
+    at: Date;
+  }[];
+
   @Prop({ type: Object, required: true })
   address: MerchantAddress;
 
