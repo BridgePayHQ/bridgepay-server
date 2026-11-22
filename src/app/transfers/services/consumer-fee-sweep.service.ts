@@ -58,6 +58,13 @@ export interface SweepSource {
   user_id: string;
   reference: string;
   fee_kobo?: { total_bridgepay?: number } | null;
+  /** Bills: BridgePay's share of the network's commission (not a fee). */
+  meta?: { bill_bridgepay_share_kobo?: number } | null;
+}
+
+/** What BridgePay is owed on a transaction: its fee, or its bill commission share. */
+export function sweepAmountKobo(tx: Pick<SweepSource, 'fee_kobo' | 'meta'>): number {
+  return (tx.fee_kobo?.total_bridgepay ?? 0) || (tx.meta?.bill_bridgepay_share_kobo ?? 0);
 }
 
 /**
@@ -105,7 +112,7 @@ export class ConsumerFeeSweepService {
    * twice: the second call finds the record and does nothing. Never throws.
    */
   async sweepForTransaction(tx: SweepSource): Promise<void> {
-    const amountKobo = tx.fee_kobo?.total_bridgepay ?? 0;
+    const amountKobo = sweepAmountKobo(tx);
     if (amountKobo <= 0) return;
     let sweep: ConsumerFeeSweepDocument;
     try {
@@ -157,7 +164,10 @@ export class ConsumerFeeSweepService {
           mode: TransactionMode.DEBIT,
           status: TransactionStatus.COMPLETED,
           'meta.fee_sweep_tracked': true,
-          'fee_kobo.total_bridgepay': { $gt: 0 },
+          $or: [
+            { 'fee_kobo.total_bridgepay': { $gt: 0 } },
+            { 'meta.bill_bridgepay_share_kobo': { $gt: 0 } },
+          ],
           updated_at: { $lt: new Date(Date.now() - BACKFILL_AFTER_MS) },
         },
       },
@@ -171,7 +181,15 @@ export class ConsumerFeeSweepService {
       },
       { $match: { 'sweeps.0': { $exists: false } } },
       { $limit: 100 },
-      { $project: { _id: 1, user_id: 1, reference: 1, fee_kobo: 1 } },
+      {
+        $project: {
+          _id: 1,
+          user_id: 1,
+          reference: 1,
+          fee_kobo: 1,
+          'meta.bill_bridgepay_share_kobo': 1,
+        },
+      },
     ]);
     for (const tx of missing) await this.sweepForTransaction(tx);
   }

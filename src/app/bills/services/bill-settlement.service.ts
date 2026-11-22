@@ -106,12 +106,9 @@ export class BillSettlementService {
             'meta.bill_cashback_kobo': cashbackKobo,
             'meta.bill_bridgepay_share_kobo': bridgepayKobo,
           }),
-          // The consumer fee sweep moves tracked BridgePay fees to revenue.
-          ...(bridgepayKobo > 0 && {
-            'fee_kobo.bridgepay_fee': bridgepayKobo,
-            'fee_kobo.total_bridgepay': bridgepayKobo,
-            'meta.fee_sweep_tracked': true,
-          }),
+          // The consumer fee sweep moves BridgePay's share to revenue. Not
+          // in fee_kobo: that would show the customer a fee they never paid.
+          ...(bridgepayKobo > 0 && { 'meta.fee_sweep_tracked': true }),
         },
       },
     );

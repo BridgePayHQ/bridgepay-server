@@ -14,6 +14,7 @@ import {
   providerAmounts,
 } from './bill-settlement.service';
 import { BillsService } from './bills.service';
+import { sweepAmountKobo } from '../../transfers/services/consumer-fee-sweep.service';
 import {
   commissionFromTerms,
   customerShareFor,
@@ -471,13 +472,13 @@ describe('BillSettlementService', () => {
     expect(set).toMatchObject({
       'meta.bill_cashback_kobo': 140,
       'meta.bill_bridgepay_share_kobo': 210,
-      'fee_kobo.bridgepay_fee': 210,
-      'fee_kobo.total_bridgepay': 210,
       'meta.fee_sweep_tracked': true,
       // ₦100 less the ₦1.40 cashback.
       previous_balance: 100 + 9_860,
     });
     expect(JSON.stringify(notifications.enqueueNotification.mock.calls)).toContain('1.40 cashback');
+    // Never shown to the customer as a fee.
+    expect(Object.keys(set ?? {}).some((k) => k.startsWith('fee_kobo'))).toBe(false);
   });
 
   it('takes nothing for BridgePay when SafeHaven debited the full amount', async () => {
@@ -553,6 +554,14 @@ describe('bill commission split', () => {
     expect(commissionFromTerms(10_000, { percentageAmount: 3.5, maxCap: 2 })).toBe(200);
     expect(commissionFromTerms(10_000, { percentageAmount: 90 })).toBe(5_000);
     expect(commissionFromTerms(10_000, null)).toBe(0);
+  });
+});
+
+describe('fee sweep amount', () => {
+  it("sweeps a transfer's fee, or a bill's BridgePay commission share", () => {
+    expect(sweepAmountKobo({ fee_kobo: { total_bridgepay: 1_075 } })).toBe(1_075);
+    expect(sweepAmountKobo({ fee_kobo: { total_bridgepay: 0 }, meta: { bill_bridgepay_share_kobo: 210 } })).toBe(210);
+    expect(sweepAmountKobo({})).toBe(0);
   });
 });
 
