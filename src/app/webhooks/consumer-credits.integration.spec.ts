@@ -439,6 +439,57 @@ describe('Consumer credit verification and outside debits (integration)', () => 
       await creditWebhook('IN-1', 100);
       expect(await balance()).toBe(10_000 - 4_250);
     });
+
+    it("SafeHaven's debit for a bill, less its commission, is not listed again; each bill matches one debit", async () => {
+      // ₦50 of MTN airtime; SafeHaven debits ₦48.50 (3% commission).
+      const billFields = (reference: string, number: string) => ({
+        user_id: USER_ID,
+        amount: 5_000,
+        reference,
+        type: TransactionType.BILL_PAYMENT,
+        mode: TransactionMode.DEBIT,
+        status: TransactionStatus.COMPLETED,
+        created_at: new Date(),
+        meta: { bill: true, customer_number: number },
+      });
+      await transactionModel.collection.insertMany([
+        billFields('BPB-OTHER', '08011111111'),
+        billFields('BPB-AIRTIME', '09035374708'),
+      ]);
+      const billDebit = (ref: string, narration: string) =>
+        webhook.handleWebhook({
+          eventType: 'account.debit',
+          type: 'transfer',
+          data: {
+            _id: `sh-${ref}`,
+            account: SH_ACCOUNT_ID,
+            type: 'Outwards',
+            status: 'Completed',
+            amount: 48.5,
+            fees: 0,
+            paymentReference: ref,
+            debitAccountNumber: ACCOUNT_NUMBER,
+            narration,
+          },
+        });
+
+      await billDebit('SH-DR-1', 'Airtime-09035374708');
+
+      expect(await transactionModel.findOne({ reference: 'SH-DR-1' })).toBeNull();
+      // The bill named in the narration is the one matched.
+      const matched = await transactionModel.findOne({ reference: 'BPB-AIRTIME' }).lean();
+      expect(matched!.meta).toMatchObject({
+        safehaven_debit_matched: true,
+        safehaven_debit_reference: 'SH-DR-1',
+        safehaven_debit_kobo: 4_850,
+      });
+
+      // A second debit takes the other bill, a third has none left.
+      await billDebit('SH-DR-2', 'Airtime-08011111111');
+      expect(await transactionModel.findOne({ reference: 'SH-DR-2' })).toBeNull();
+      await billDebit('SH-DR-3', 'Airtime-08011111111');
+      expect(await transactionModel.findOne({ reference: 'SH-DR-3' })).not.toBeNull();
+    });
   });
 
   describe('our own transfers: reversal credits and debit webhooks', () => {

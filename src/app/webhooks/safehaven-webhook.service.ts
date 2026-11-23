@@ -103,6 +103,12 @@ export class SafeHavenWebhookPayload {
 
 /** How long after a bill its SafeHaven debit webhook is expected. */
 const BILL_DEBIT_MATCH_MS = 30 * 60 * 1_000;
+/** SafeHaven debits a bill less its commission; none is anywhere near this. */
+const BILL_DEBIT_MAX_COMMISSION = 0.2;
+
+function debitReferenceOf(data: { paymentReference?: string; sessionId?: string }): string | null {
+  return data.paymentReference ?? data.sessionId ?? null;
+}
 
 @Injectable()
 export class SafeHavenWebhookService {
@@ -595,14 +601,12 @@ export class SafeHavenWebhookService {
 
     // SafeHaven's debit for a bill may carry its own reference, not ours. The
     // bill is already in the history, so don't list the same money twice.
-    const matchingBill = await this.transactionModel.findOne({
-      user_id: account.user_id,
-      type: TransactionType.BILL_PAYMENT,
-      mode: TransactionMode.DEBIT,
-      amount: amountInKobo,
-      status: { $in: [TransactionStatus.PROCESSING, TransactionStatus.COMPLETED] },
-      created_at: { $gte: new Date(Date.now() - BILL_DEBIT_MATCH_MS) },
-    });
+    const matchingBill = await this.claimBillForDebit(
+      account.user_id,
+      amountInKobo,
+      data.narration,
+      debitReferenceOf(data),
+    );
     if (matchingBill) {
       await this.syncUser(String(account.user_id), 'bill debit webhook');
       return;
@@ -746,6 +750,57 @@ export class SafeHavenWebhookService {
    * or debit). Never throws: a failed read keeps the stored master, and the
    * next webhook, spend or background sync tries again.
    */
+  /**
+   * The bill a SafeHaven debit paid for, claimed so no other debit matches
+   * it. SafeHaven debits a bill less its commission (₦48.50 for ₦50 of MTN
+   * airtime), so the debit may be up to BILL_DEBIT_MAX_COMMISSION below the
+   * bill. A bill whose number is in the narration ("Airtime-0803…") wins,
+   * then the one closest in amount.
+   */
+  private async claimBillForDebit(
+    userId: unknown,
+    debitKobo: number,
+    narration: string | undefined,
+    debitReference: string | null,
+  ): Promise<TransactionDocument | null> {
+    const candidates = await this.transactionModel
+      .find({
+        user_id: userId,
+        type: TransactionType.BILL_PAYMENT,
+        mode: TransactionMode.DEBIT,
+        amount: { $gte: debitKobo, $lte: Math.ceil(debitKobo / (1 - BILL_DEBIT_MAX_COMMISSION)) },
+        status: { $in: [TransactionStatus.PROCESSING, TransactionStatus.COMPLETED] },
+        created_at: { $gte: new Date(Date.now() - BILL_DEBIT_MATCH_MS) },
+        'meta.safehaven_debit_matched': { $ne: true },
+      })
+      .sort({ created_at: -1 })
+      .limit(10);
+    const inNarration = (bill: TransactionDocument) => {
+      const number = (bill.meta as Record<string, unknown> | undefined)?.customer_number;
+      return typeof number === 'string' && number.length > 0 && (narration ?? '').includes(number);
+    };
+    candidates.sort(
+      (a, b) =>
+        Number(inNarration(b)) - Number(inNarration(a)) ||
+        a.amount - debitKobo - (b.amount - debitKobo),
+    );
+    for (const bill of candidates) {
+      const claimed = await this.transactionModel.findOneAndUpdate(
+        { _id: bill._id, 'meta.safehaven_debit_matched': { $ne: true } },
+        {
+          $set: {
+            'meta.safehaven_debit_matched': true,
+            'meta.safehaven_debit_reference': debitReference,
+            'meta.safehaven_debit_kobo': debitKobo,
+          },
+        },
+        { new: true },
+      );
+      if (claimed) return claimed;
+    }
+    return null;
+  }
+
   private async syncUser(userId: string, reason: string) {
     try {
       const result = await this.walletLedger.syncMaster(userId, { reason });
