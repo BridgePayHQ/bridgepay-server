@@ -32,6 +32,12 @@ export interface VasProduct {
   /** Naira; null for a top-up, where the customer chooses the amount. */
   amount: number | null;
   duration?: string | null;
+  /**
+   * Data plans have no name or duration: SafeHaven describes them here,
+   * as "2.5GB@N600 2days" (MTN, Airtel) or just "30 Days" (Glo, MTN
+   * corporate, whose bundle code is the description). Not in their docs.
+   */
+  validity?: string | null;
   isAmountFixed?: boolean;
 }
 
