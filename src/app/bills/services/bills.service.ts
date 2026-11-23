@@ -487,11 +487,16 @@ export class BillsService {
   private async resolveProduct(dto: PayBillDto): Promise<BillProductView | null> {
     if (dto.type !== BillType.DATA && dto.type !== BillType.CABLE) return null;
     if (!dto.bundle_code) throw invalid('Choose a plan.');
-    const product = (await this.products(dto.type, dto.category_id)).find(
+    // SafeHaven reuses bundle codes: MTN's code "9" is 100MB for ₦100 and
+    // 5GB for ₦1,500. The code and the price together pick the plan.
+    const sameCode = (await this.products(dto.type, dto.category_id)).filter(
       (p) => p.bundle_code === dto.bundle_code,
     );
-    if (!product) throw invalid('That plan is no longer available.');
-    if (product.amount_kobo !== null && product.amount_kobo !== dto.amount_kobo) {
+    if (!sameCode.length) throw invalid('That plan is no longer available.');
+    const product = sameCode.find(
+      (p) => p.amount_kobo === null || p.amount_kobo === dto.amount_kobo,
+    );
+    if (!product) {
       throw invalid('The price of this plan has changed. Please choose it again.');
     }
     return product;
@@ -641,15 +646,51 @@ function text(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
+/** "30days" as "30 days", "1Day" as "1 day". */
+function tidyPeriod(period: string): string {
+  return period
+    .replace(/(\d)\s*([a-z]+)/gi, '$1 $2')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+const PERIOD_ONLY = /^\d+\s*(hrs?|hours?|days?|weeks?|months?)$/i;
+/** "2.5GB@N600 2days": the plan, then its price, then how long it lasts. */
+const DESCRIBED = /^(.+?)\s*@\s*N?[\d,.]+k?\s*(.*)$/i;
+
+/**
+ * A plan's name and duration. TV plans carry both; data plans carry
+ * neither, only SafeHaven's `validity` text and a bundle code that is
+ * either a bare number ("20") or the plan's description.
+ */
+export function describePlan(p: VasProduct): { name: string; duration: string | null } {
+  const validity = text(p.validity);
+  const code = text(p.bundleCode);
+  let description: string | null = null;
+  let period: string | null = null;
+  const described = validity ? DESCRIBED.exec(validity) : null;
+  if (described) {
+    description = described[1].trim();
+    period = text(described[2]) && tidyPeriod(described[2]);
+  } else if (validity && PERIOD_ONLY.test(validity)) {
+    period = tidyPeriod(validity);
+  } else {
+    description = validity;
+  }
+  // A bare-number code ("20", "349.03") means nothing to a customer.
+  const readableCode = code && !/^[\d.]+$/.test(code) ? code : null;
+  return {
+    name: text(p.name) ?? description ?? text(p.duration) ?? readableCode ?? period ?? p.bundleCode,
+    duration: text(p.duration) ?? period,
+  };
+}
+
 function toProductView(p: VasProduct): BillProductView {
   return {
-    // SafeHaven sends some plans (seen with Airtel data) with a blank name:
-    // fall back to the duration, then the bundle code, so no plan shows as
-    // an empty row and two plans at the same price can be told apart.
-    name: text(p.name) ?? text(p.duration) ?? p.bundleCode,
+    ...describePlan(p),
     bundle_code: p.bundleCode,
     amount_kobo: p.amount === null || p.amount === undefined ? null : nairaToKobo(p.amount),
-    duration: p.duration ?? null,
   };
 }
 

@@ -281,6 +281,27 @@ describe('BillsService.pay', () => {
     expect(vas.payData).not.toHaveBeenCalled();
   });
 
+  it('tells plans that share a bundle code apart by price', async () => {
+    vas.categories.mockResolvedValue([{ _id: CATEGORY_ID, name: 'MTN', identifier: 'MTN' }]);
+    // As SafeHaven lists MTN: one code, several plans.
+    vas.products.mockResolvedValue([
+      { validity: '160GB@N30,000 60days', bundleCode: '9', amount: 30_000, isAmountFixed: true },
+      { validity: '5GB@N1,500 7days', bundleCode: '9', amount: 1_500, isAmountFixed: true },
+    ]);
+    vas.payData.mockResolvedValue({ id: 'vas-1', status: 'successful' });
+
+    await pay({
+      type: BillType.DATA,
+      customer_number: '08012345678',
+      bundle_code: '9',
+      amount_kobo: 150_000,
+    });
+
+    expect(vas.payData).toHaveBeenCalledWith(
+      expect.objectContaining({ bundleCode: '9', amount: 1_500 }),
+    );
+  });
+
   it('never lists a plan without a name: duration, then bundle code', async () => {
     vas.categories.mockResolvedValue([{ _id: CATEGORY_ID, name: 'AIRTEL', identifier: 'AIRTEL' }]);
     vas.products.mockResolvedValue([
@@ -293,6 +314,36 @@ describe('BillsService.pay', () => {
 
     expect(plans.map((p) => p.name)).toEqual(['1.5GB', '7 days', 'AIR-500-1D']);
     expect(plans.map((p) => p.duration)).toEqual(['30 days', '7 days', null]);
+  });
+
+  it("names data plans from SafeHaven's validity text and bundle code", async () => {
+    vas.categories.mockResolvedValue([{ _id: CATEGORY_ID, name: 'MTN', identifier: 'MTN' }]);
+    // As the SafeHaven sandbox returns them: no name, no duration.
+    vas.products.mockResolvedValue([
+      { validity: '2.5GB@N600 2days', bundleCode: '20', amount: 600, isAmountFixed: true },
+      { validity: 'N100K Talk+4.5GB@N20,000 30days', bundleCode: '24', amount: 20000, isAmountFixed: true },
+      { validity: '40MB@N50 1day', bundleCode: '49.99', amount: 50, isAmountFixed: true },
+      // Some prices come without the N.
+      { validity: '20GB+2GB YT nite@5500 30days', bundleCode: '9', amount: 5500, isAmountFixed: true },
+      { validity: '30 Days', bundleCode: 'Glo 2.5GB/30Days', amount: '1000.00', isAmountFixed: true },
+      { validity: '1 Day', bundleCode: 'MTN DIRECT GIFTING 2.5GB Daily Plan', amount: '750.00', isAmountFixed: true },
+    ]);
+
+    const plans = await service.products(BillType.DATA, CATEGORY_ID);
+
+    expect(plans).toEqual([
+      { name: '2.5GB', duration: '2 days', bundle_code: '20', amount_kobo: 60_000 },
+      { name: 'N100K Talk+4.5GB', duration: '30 days', bundle_code: '24', amount_kobo: 2_000_000 },
+      { name: '40MB', duration: '1 day', bundle_code: '49.99', amount_kobo: 5_000 },
+      { name: '20GB+2GB YT nite', duration: '30 days', bundle_code: '9', amount_kobo: 550_000 },
+      { name: 'Glo 2.5GB/30Days', duration: '30 days', bundle_code: 'Glo 2.5GB/30Days', amount_kobo: 100_000 },
+      {
+        name: 'MTN DIRECT GIFTING 2.5GB Daily Plan',
+        duration: '1 day',
+        bundle_code: 'MTN DIRECT GIFTING 2.5GB Daily Plan',
+        amount_kobo: 75_000,
+      },
+    ]);
   });
 
   it('releases the money when SafeHaven clearly refuses', async () => {
