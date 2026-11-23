@@ -1635,7 +1635,8 @@ The kinds of organisation BridgePay accepts, with display labels. One source for
 
 ### Giving: Search Organisations
 
-- **URL**: `/giving/organisations?search=&page=&limit=`
+- **URL**: `/giving/organisations?search=&category=&page=&limit=`
+- **category** (optional): `religious` (churches, mosques and other faith organisations, recognised from their description or name) or `ngo` (every other non-profit).
 - **Method**: `GET`
 - **Auth Required**: Yes (user access token)
 - **Success Response**: paginated `{ docs: [ { "id", "name", "type": "non_profit", "type_label": "Church", "logo_url", "location": "Ikeja, Lagos" } ], totalDocs, page, ... }` — only approved **non-profit** organisations with a collection account. A business collects payments, not gifts, so it is never listed.
