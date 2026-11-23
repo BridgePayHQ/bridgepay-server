@@ -1,3 +1,8 @@
+import { isDeepStrictEqual } from 'util';
+import {
+  BILL_COMMISSION_SPLIT_KEY,
+  LEGACY_BILL_COMMISSION_SPLIT,
+} from '../../../bills/bill-commission';
 import { Injectable, OnModuleInit, Logger, NotFoundException } from '@nestjs/common';
 
 export interface FeeTier {
@@ -11,6 +16,13 @@ import { Model } from 'mongoose';
 import { Setting, SettingDocument } from '../schemas/setting.schema';
 import { DEFAULT_SETTINGS } from './setting.defaults';
 import { Convert } from 'easy-currencies';
+
+/** Defaults first shipped as placeholders, replaced while still untouched. */
+const LEGACY_DEFAULTS: Record<string, unknown> = {
+  [BILL_COMMISSION_SPLIT_KEY]: LEGACY_BILL_COMMISSION_SPLIT,
+};
+
+const toPlain = (value: unknown): unknown => JSON.parse(JSON.stringify(value ?? null));
 
 @Injectable()
 export class SettingsService implements OnModuleInit {
@@ -35,6 +47,17 @@ export class SettingsService implements OnModuleInit {
       if (!existing) {
         await this.settingModel.create(defaultSetting);
         this.logger.log(`Created default setting for key: ${defaultSetting.key}`);
+        continue;
+      }
+      // A default that shipped as a placeholder is replaced, but only while
+      // it is untouched: anything an admin set stays as it is.
+      const legacy = LEGACY_DEFAULTS[defaultSetting.key];
+      if (legacy !== undefined && isDeepStrictEqual(toPlain(existing.value), legacy)) {
+        await this.settingModel.updateOne(
+          { _id: existing._id },
+          { $set: { value: defaultSetting.value } },
+        );
+        this.logger.log(`Updated untouched default setting for key: ${defaultSetting.key}`);
       }
     }
 

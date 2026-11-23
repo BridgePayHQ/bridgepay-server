@@ -1,3 +1,7 @@
+import {
+  BILL_COMMISSION_SPLIT_KEY,
+  DEFAULT_BILL_COMMISSION_SPLIT,
+} from '../../../bills/bill-commission';
 export const DEFAULT_SETTINGS = [
   {
     key: 'payment_request_fees',
@@ -15,9 +19,9 @@ export const DEFAULT_SETTINGS = [
   },
   {
     // Bill commission: the customer's share (cashback); the rest is
-    // BridgePay's. Off until set from the pricing sheet. See bills/bill-commission.ts.
-    key: 'bill_commission_split',
-    value: { enabled: false, customer_share: 0.5, overrides: {} },
+    // BridgePay's, from the pricing sheet. See bills/bill-commission.ts.
+    key: BILL_COMMISSION_SPLIT_KEY,
+    value: DEFAULT_BILL_COMMISSION_SPLIT,
   },
   {
     key: 'platform',

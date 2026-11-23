@@ -4,26 +4,42 @@ import type { VasCommission } from '@common/http/safehaven/resources/vas/vas.res
  * How a bill's commission is shared between the customer (cashback) and
  * BridgePay. Kept in the `bill_commission_split` setting:
  *
- *   { enabled: false, customer_share: 0.5,
- *     overrides: { "airtime": 0.4, "airtime:MTN": 0.3 } }
+ *   { enabled: true, customer_share: 0.5,
+ *     overrides: { "airtime": 0.4, "airtime:MTN": 0.3 },
+ *     expected_rates: { "airtime": 3 } }
  *
  * `customer_share` is the customer's part of the commission (0–1); the rest
  * is BridgePay's. Overrides are by bill type, or bill type and provider
- * identifier (the more specific one wins). Off until an admin turns it on.
+ * identifier (the more specific one wins). `expected_rates` (percent) is the
+ * commission the pricing sheet expects, used only to estimate the cashback
+ * on the confirm screen when SafeHaven publishes no terms; the payment
+ * itself always splits what SafeHaven actually took.
  */
 export interface BillCommissionSplit {
   enabled: boolean;
   customer_share: number;
   overrides: Record<string, number>;
+  expected_rates: Record<string, number>;
 }
 
 export const BILL_COMMISSION_SPLIT_KEY = 'bill_commission_split';
 
+/**
+ * The pricing sheet ("Other product line", Bill Payment): commission from
+ * the bank, then the customer's part of it.
+ *   Airtime, Data: 3%, 2% to the customer (2/3), 1% BridgePay.
+ *   Cable TV: 1.5%, 0.8% to the customer (8/15), 0.7% BridgePay.
+ *   Electricity: 0.8–1.3%, half to the customer, half BridgePay.
+ */
 export const DEFAULT_BILL_COMMISSION_SPLIT: BillCommissionSplit = {
-  enabled: false,
+  enabled: true,
   customer_share: 0.5,
-  overrides: {},
+  overrides: { airtime: 2 / 3, data: 2 / 3, cable: 8 / 15, electricity: 0.5 },
+  expected_rates: { airtime: 3, data: 3, cable: 1.5, electricity: 0.8 },
 };
+
+/** The value first shipped, off; replaced on start-up if no one changed it. */
+export const LEGACY_BILL_COMMISSION_SPLIT = { enabled: false, customer_share: 0.5, overrides: {} };
 
 const clampShare = (n: unknown, fallback: number) =>
   typeof n === 'number' && Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : fallback;
@@ -36,7 +52,18 @@ export function readSplit(value: unknown): BillCommissionSplit {
   for (const [k, n] of Object.entries(v.overrides ?? {})) {
     if (typeof n === 'number' && Number.isFinite(n)) overrides[k.toLowerCase()] = clampShare(n, share);
   }
-  return { enabled: v.enabled === true, customer_share: share, overrides };
+  const expected_rates: Record<string, number> = {};
+  for (const [k, n] of Object.entries(v.expected_rates ?? {})) {
+    // A percent of the bill; never more than half of it.
+    if (typeof n === 'number' && Number.isFinite(n) && n > 0) expected_rates[k.toLowerCase()] = Math.min(n, 50);
+  }
+  return { enabled: v.enabled === true, customer_share: share, overrides, expected_rates };
+}
+
+/** The pricing sheet's expected commission on a bill, in kobo; 0 if none. */
+export function expectedCommission(split: BillCommissionSplit, billType: string, faceKobo: number): number {
+  const percent = split.expected_rates[billType.toLowerCase()] ?? 0;
+  return Math.floor((faceKobo * percent) / 100);
 }
 
 /** The customer's share for a bill type and provider identifier. */
@@ -81,6 +108,7 @@ export function splitCommission(
   customerShare: number,
 ): { cashbackKobo: number; bridgepayKobo: number } {
   const c = Math.max(0, Math.round(commissionKobo));
-  const cashbackKobo = Math.floor(c * clampShare(customerShare, 0));
+  // The epsilon keeps 150 × 2/3 at 100, not 99.999….
+  const cashbackKobo = Math.floor(c * clampShare(customerShare, 0) + 1e-9);
   return { cashbackKobo, bridgepayKobo: c - cashbackKobo };
 }
