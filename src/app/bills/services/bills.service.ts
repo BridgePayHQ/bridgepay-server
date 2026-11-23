@@ -56,6 +56,7 @@ import { SettingsService } from '../../master/settings/services/settings.service
 import {
   BILL_COMMISSION_SPLIT_KEY,
   commissionFromTerms,
+  expectedCommission,
   customerShareFor,
   readSplit,
   splitCommission,
@@ -220,7 +221,8 @@ export class BillsService {
     const category = await this.findCategory(type, categoryId);
     const split = await this.commissionSplit();
     const commissionKobo = split.enabled
-      ? commissionFromTerms(amountKobo, category.provider_commission)
+      ? commissionFromTerms(amountKobo, category.provider_commission) ||
+        expectedCommission(split, type, amountKobo)
       : 0;
     const { cashbackKobo } = splitCommission(
       commissionKobo,

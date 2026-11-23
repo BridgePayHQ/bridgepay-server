@@ -18,6 +18,8 @@ import { sweepAmountKobo } from '../../transfers/services/consumer-fee-sweep.ser
 import {
   commissionFromTerms,
   customerShareFor,
+  DEFAULT_BILL_COMMISSION_SPLIT,
+  expectedCommission,
   readSplit,
   splitCommission,
 } from '../bill-commission';
@@ -574,11 +576,25 @@ describe('providerAmounts', () => {
 
 describe('bill commission split', () => {
   it('reads the setting safely', () => {
-    expect(readSplit(null)).toEqual({ enabled: false, customer_share: 0.5, overrides: {} });
-    expect(readSplit({ enabled: true, customer_share: 7, overrides: { 'Airtime:MTN': -1, bad: 'x' } })).toEqual({
+    // Unreadable: off, so no money moves on a guess.
+    expect(readSplit(null)).toEqual({
+      enabled: false,
+      customer_share: 0.5,
+      overrides: {},
+      expected_rates: {},
+    });
+    expect(
+      readSplit({
+        enabled: true,
+        customer_share: 7,
+        overrides: { 'Airtime:MTN': -1, bad: 'x' },
+        expected_rates: { Airtime: 3, data: -1, cable: 99 },
+      }),
+    ).toEqual({
       enabled: true,
       customer_share: 1,
       overrides: { 'airtime:mtn': 0 },
+      expected_rates: { airtime: 3, cable: 50 },
     });
   });
 
@@ -593,6 +609,24 @@ describe('bill commission split', () => {
     expect(splitCommission(351, 0.5)).toEqual({ cashbackKobo: 175, bridgepayKobo: 176 });
     expect(splitCommission(0, 0.9)).toEqual({ cashbackKobo: 0, bridgepayKobo: 0 });
     expect(splitCommission(100, 1)).toEqual({ cashbackKobo: 100, bridgepayKobo: 0 });
+  });
+
+  it('follows the pricing sheet', () => {
+    const sheet = readSplit(DEFAULT_BILL_COMMISSION_SPLIT);
+    expect(sheet.enabled).toBe(true);
+    const split = (type: string, faceKobo: number, commissionKobo: number) =>
+      splitCommission(commissionKobo, customerShareFor(sheet, type, 'MTN'));
+    // ₦50 of airtime, 3% (₦1.50): 2% back (₦1), 1% BridgePay (₦0.50).
+    expect(split('airtime', 5_000, 150)).toEqual({ cashbackKobo: 100, bridgepayKobo: 50 });
+    // ₦1,000 of data: ₦30 = ₦20 + ₦10.
+    expect(split('data', 100_000, 3_000)).toEqual({ cashbackKobo: 2_000, bridgepayKobo: 1_000 });
+    // ₦10,000 of cable TV, 1.5% (₦150): 0.8% (₦80) back, 0.7% (₦70) BridgePay.
+    expect(split('cable', 1_000_000, 15_000)).toEqual({ cashbackKobo: 8_000, bridgepayKobo: 7_000 });
+    // ₦10,000 of electricity at 1.3% (₦130): half each.
+    expect(split('electricity', 1_000_000, 13_000)).toEqual({ cashbackKobo: 6_500, bridgepayKobo: 6_500 });
+    // The confirm screen's estimate when SafeHaven publishes no terms.
+    expect(expectedCommission(sheet, 'airtime', 5_000)).toBe(150);
+    expect(expectedCommission(sheet, 'electricity', 1_000_000)).toBe(8_000);
   });
 
   it("works out SafeHaven's commission terms", () => {
