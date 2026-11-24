@@ -41,9 +41,28 @@ export class ReferralListener {
     }
   }
 
+  /** A referee's transfer completed: the referral's clock starts. Nothing is paid. */
   @OnEvent(ReferralEvents.TRANSACTION_COMPLETED, { async: true })
   async handleTransactionCompleted(
     payload: ReferralTransactionCompletedPayload,
+  ): Promise<void> {
+    await this.advance(payload, false);
+  }
+
+  /**
+   * That transfer's fee has reached the revenue account: now the commission
+   * is paid, so it never goes out ahead of the fee it is a share of.
+   */
+  @OnEvent(ReferralEvents.FEE_COLLECTED, { async: true })
+  async handleFeeCollected(
+    payload: ReferralTransactionCompletedPayload,
+  ): Promise<void> {
+    await this.advance(payload, true);
+  }
+
+  private async advance(
+    payload: ReferralTransactionCompletedPayload,
+    pay: boolean,
   ): Promise<void> {
     try {
       const referral = await this.referralModel.findOne({
@@ -91,6 +110,7 @@ export class ReferralListener {
         return;
       }
 
+      if (!pay) return;
       await this.commissionService.processTransactionCommission(
         referral,
         payload.transaction_id,

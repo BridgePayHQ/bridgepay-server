@@ -1,4 +1,10 @@
 import { HttpStatus, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { koboToNaira } from '@common/utils/money.util';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import {
+  ReferralEvents,
+  type ReferralTransactionCompletedPayload,
+} from '../../referral/events/referral.events';
 import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { Cron, CronExpression } from '@nestjs/schedule';
@@ -103,6 +109,7 @@ export class ConsumerFeeSweepService {
     private readonly safeHavenAuditLog: SafeHavenAuditLogService,
     private readonly ledger: WalletLedgerService,
     private readonly transferLookup: TransferLookupService,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
 
   // ─── Per transfer ─────────────────────────────────────────────────────────
@@ -478,6 +485,7 @@ export class ConsumerFeeSweepService {
     );
     if (res.modifiedCount === 0) return;
     if (status === ConsumerFeeSweepStatus.COMPLETED) {
+      await this.announceCollected(sweep);
       try {
         await this.ledger.settleSweep('fee', String(sweep._id));
       } catch (err) {
@@ -502,6 +510,32 @@ export class ConsumerFeeSweepService {
     } else if (status === ConsumerFeeSweepStatus.COMPLETED) {
       this.logger.log(
         `Fee sweep successful: ref=${sweep.reference}, ${sweep.amount_kobo} kobo from ${sweep.source_reference}`,
+      );
+    }
+  }
+
+  /**
+   * Tells the referral programme a transfer's fee is in the revenue account,
+   * which is when its commission may be paid. Bills pay no referral
+   * commission. Runs once per sweep: settle() lets one caller through.
+   */
+  private async announceCollected(sweep: ConsumerFeeSweepDocument): Promise<void> {
+    try {
+      const tx = await this.transactionModel
+        .findById(sweep.transaction_id)
+        .select('user_id amount meta.bill')
+        .lean();
+      if (!tx || tx.meta?.bill) return;
+      this.eventEmitter.emit(ReferralEvents.FEE_COLLECTED, {
+        user_id: String(tx.user_id),
+        transaction_id: String(sweep.transaction_id),
+        bridgepay_fee_naira: koboToNaira(sweep.amount_kobo),
+        amount_kobo: tx.amount,
+      } satisfies ReferralTransactionCompletedPayload);
+    } catch (err) {
+      this.logger.error(
+        `Fee sweep ${sweep.reference} completed but the referral programme wasn't told`,
+        err,
       );
     }
   }
