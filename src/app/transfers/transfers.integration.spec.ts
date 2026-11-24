@@ -785,10 +785,13 @@ describe('Consumer transfers (integration)', () => {
     expect((await wallet(userId)).owed_kobo).toBe(BP_FEE);
     const firstRef = sweep.reference;
     // The fee isn't in yet, so the referral programme isn't told to pay.
-    const emit = moduleRef.get<{ emit: jest.Mock }>(EventEmitter2).emit;
-    const feeCollected = () =>
+    type Emitted = [string, { transaction_id: string; user_id: string; bridgepay_fee_naira: number }];
+    const emit = moduleRef.get<{ emit: jest.Mock<boolean, Emitted> }>(EventEmitter2).emit;
+    const feeCollected = (): Emitted[] =>
       emit.mock.calls.filter(
-        (c) => c[0] === 'referral.fee.collected' && (c[1] as { transaction_id: string }).transaction_id === String(sweep.transaction_id),
+        ([event, payload]) =>
+          event === 'referral.fee.collected' &&
+          payload.transaction_id === String(sweep.transaction_id),
       );
     expect(feeCollected()).toHaveLength(0);
 
