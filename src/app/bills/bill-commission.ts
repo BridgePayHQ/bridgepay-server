@@ -38,8 +38,43 @@ export const DEFAULT_BILL_COMMISSION_SPLIT: BillCommissionSplit = {
   expected_rates: { airtime: 3, data: 3, cable: 1.5, electricity: 0.8 },
 };
 
-/** The value first shipped, off; replaced on start-up if no one changed it. */
-export const LEGACY_BILL_COMMISSION_SPLIT = { enabled: false, customer_share: 0.5, overrides: {} };
+/**
+ * True for the placeholder first shipped (off, half, nothing else), which
+ * start-up replaces with the pricing sheet. Mongoose drops empty objects,
+ * so it was stored without its empty `overrides`.
+ */
+export function isPlaceholderSplit(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const v = value as Record<string, unknown>;
+  const empty = (o: unknown) => o == null || (typeof o === 'object' && Object.keys(o).length === 0);
+  return (
+    v.enabled === false &&
+    v.customer_share === 0.5 &&
+    empty(v.overrides) &&
+    empty(v.expected_rates) &&
+    Object.keys(v).every((k) => ['enabled', 'customer_share', 'overrides', 'expected_rates'].includes(k))
+  );
+}
+
+/**
+ * The cashback a customer gets on a bill, as a percent of its face value,
+ * for showing before they pay ("2% cashback"). From SafeHaven's published
+ * percentage, else the pricing sheet's expected rate. 0 while off.
+ */
+export function cashbackPercent(
+  split: BillCommissionSplit,
+  billType: string,
+  identifier: string | null | undefined,
+  terms: VasCommission | null | undefined,
+): number {
+  if (!split.enabled) return 0;
+  const published = Number(terms?.percentageAmount ?? 0);
+  const rate =
+    Number.isFinite(published) && published > 0
+      ? Math.min(published, 50)
+      : (split.expected_rates[billType.toLowerCase()] ?? 0);
+  return Math.round(rate * customerShareFor(split, billType, identifier) * 100) / 100;
+}
 
 const clampShare = (n: unknown, fallback: number) =>
   typeof n === 'number' && Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : fallback;

@@ -3,7 +3,7 @@
  * default still untouched is replaced, and anything an admin set is kept.
  */
 import { SettingsService } from './settings.service';
-import { DEFAULT_BILL_COMMISSION_SPLIT, LEGACY_BILL_COMMISSION_SPLIT } from '../../../bills/bill-commission';
+import { DEFAULT_BILL_COMMISSION_SPLIT } from '../../../bills/bill-commission';
 
 type Args = ConstructorParameters<typeof SettingsService>;
 
@@ -33,7 +33,8 @@ describe('SettingsService.syncSettings', () => {
     stored.set('bill_commission_split', {
       _id: 'bill_commission_split',
       key: 'bill_commission_split',
-      value: { ...LEGACY_BILL_COMMISSION_SPLIT, overrides: {} },
+      // As MongoDB holds it: Mongoose dropped the empty `overrides`.
+      value: { enabled: false, customer_share: 0.5 },
     });
 
     await service.syncSettings();

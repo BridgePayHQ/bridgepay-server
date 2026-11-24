@@ -17,8 +17,10 @@ import { BillsService } from './bills.service';
 import { sweepAmountKobo } from '../../transfers/services/consumer-fee-sweep.service';
 import {
   commissionFromTerms,
+  cashbackPercent,
   customerShareFor,
   DEFAULT_BILL_COMMISSION_SPLIT,
+  isPlaceholderSplit,
   expectedCommission,
   readSplit,
   splitCommission,
@@ -627,6 +629,23 @@ describe('bill commission split', () => {
     // The confirm screen's estimate when SafeHaven publishes no terms.
     expect(expectedCommission(sheet, 'airtime', 5_000)).toBe(150);
     expect(expectedCommission(sheet, 'electricity', 1_000_000)).toBe(8_000);
+  });
+
+  it('tells the app the cashback percent, and spots the old placeholder setting', () => {
+    const sheet = readSplit(DEFAULT_BILL_COMMISSION_SPLIT);
+    // Airtime 3% × 2/3 = 2%; cable 1.5% × 8/15 = 0.8%.
+    expect(cashbackPercent(sheet, 'airtime', 'MTN', null)).toBe(2);
+    expect(cashbackPercent(sheet, 'cable', 'DSTV', null)).toBe(0.8);
+    // SafeHaven's published rate wins over the sheet's.
+    expect(cashbackPercent(sheet, 'airtime', 'MTN', { percentageAmount: 3.5 })).toBe(2.33);
+    expect(cashbackPercent(readSplit({ enabled: false }), 'airtime', 'MTN', null)).toBe(0);
+
+    // As MongoDB held it (Mongoose drops the empty overrides), and as shipped.
+    expect(isPlaceholderSplit({ enabled: false, customer_share: 0.5 })).toBe(true);
+    expect(isPlaceholderSplit({ enabled: false, customer_share: 0.5, overrides: {} })).toBe(true);
+    expect(isPlaceholderSplit({ enabled: false, customer_share: 0.4 })).toBe(false);
+    expect(isPlaceholderSplit({ enabled: false, customer_share: 0.5, overrides: { airtime: 0.3 } })).toBe(false);
+    expect(isPlaceholderSplit(DEFAULT_BILL_COMMISSION_SPLIT)).toBe(false);
   });
 
   it("works out SafeHaven's commission terms", () => {
