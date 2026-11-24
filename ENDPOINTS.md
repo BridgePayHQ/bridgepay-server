@@ -503,7 +503,12 @@ Paginated list with filters.
 - **URL**: `/users/transactions`
 - **Method**: `GET`
 - **Auth Required**: Yes (JWT)
-- **Query Params**: `page`, `limit`, `type`, `status`
+- **Query Params**: `page`, `limit`, `type`, `category`, `status`, `currency`, `from`, `to` (YYYY-MM-DD, `to` inclusive)
+- **`category`** (overrides `type`):
+  - `bank_transfer`: bank-transfer + book-transfer
+  - `payment_request`: payment-request
+  - `bills`: every bill-payment
+  - `airtime`, `data`, `electricity`, `cable`: bill-payment of that kind (`meta.bill_type`)
 - **Success Response**:
   ```json
   {
@@ -519,7 +524,7 @@ Retrieve inflows and outflows statistics for the authenticated user, optionally 
 - **URL**: `/users/transactions/metrics`
 - **Method**: `GET`
 - **Auth Required**: Yes (JWT)
-- **Query Params**: `type`, `status`, `startDate`, `endDate`
+- **Query Params**: `category` (same values as the list), `from`, `to`. Counts completed transactions only; savings moves are excluded.
 - **Success Response**:
   - **Code**: 200 OK
   - **Content**:
@@ -1702,7 +1707,7 @@ SafeHaven publishes a `providerCommission` per provider (e.g. MTN airtime 3.5%) 
 Savings goals ("Save"; each plan is a **Goal**, either **Flexible** or **Locked**) are ledger buckets inside the user's own SafeHaven sub-account; there's no second account. `wallet.balance` (and the dashboard's `naira_balance`) is the **available** balance; the dashboard's `lock_balance` is the total in goals. Moves between the wallet and a goal are ledger-only: instant, free, no SafeHaven call. Money leaving a goal only goes to the user's own wallet. Full design: `SAVINGS_IMPLEMENTATION_PLAN.md`.
 
 - **Base**: `/api/v1/savings` · **Auth**: Bearer (JwtGuard) · amounts in **kobo**.
-- **Switches**: `SAVINGS_ENABLED`, `SAVINGS_ALLOWLIST` (comma-separated user ids; empty = everyone). Off: creating goals, deposits and turning auto-save on return `SAVINGS_NOT_ENABLED` (5104); withdrawals, breaks, deletes and maturity payouts keep working.
+- **Switches**: none. Savings is on for everyone (`GET /savings/config` always returns `enabled: true`); only the KYC tier limits creating goals, deposits and turning auto-save on. `SAVINGS_ENABLED` / `SAVINGS_ALLOWLIST` were removed, so `SAVINGS_NOT_ENABLED` (5104) is no longer returned.
 - **PIN**: `pin` (4 digits) is required to create, add money, withdraw, break, delete, and turn auto-save on or change it. Checked like the transfer PIN (`401` on a wrong PIN).
 - **Idempotency**: `X-Idempotency-Key` (8–128 chars) is required on every `POST` that moves money or creates a goal. A retry with the same key returns the first result and never moves money twice.
 - **Transactions**: every completed move writes **one** row in the transactions table, with `reference` = the move's `BPV-…` reference, `meta.channel = "Savings"` and `meta.savings_plan_id`, `plan_name`, `plan_type`, `move_kind`:
@@ -1798,7 +1803,7 @@ Savings goals ("Save"; each plan is a **Goal**, either **Flexible** or **Locked*
 - **URL**: `/admin/consumer-credits/:id/recheck` (`POST`, SUPER_ADMIN / ADMIN) — looks for a `pending` or `unconfirmed` credit on the statement now and credits the wallet if found (once; safe to repeat). Returns the updated record. Other statuses are returned unchanged.
 
 
-- Early-break penalties (only on goals broken before 14 Nov 2026; there is no early-withdrawal fee now) stay in the user's SafeHaven sub-account until swept to `SAFEHAVEN_REVENUE_ACCOUNT` (reference `BPT-SVP-…`, ignored by the webhook), daily at 02:30 Lagos, only when `SAVINGS_PENALTY_SWEEP_ENABLED="true"`. It takes min(penalties owed − already swept, SafeHaven balance − wallet − savings − transfers in flight), nothing under ₦50. Admin revenue counts a penalty only once its sweep has completed.
+- No early-break fee, and no penalty sweep: the daily sweep and `SAVINGS_PENALTY_SWEEP_ENABLED` were removed (no goal was broken while a penalty applied). The sweep records and `BPT-SVP-…` webhook skip remain only so historical data reads correctly.
 
 ## 🟡 Referral & Commission
 

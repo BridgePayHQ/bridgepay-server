@@ -104,8 +104,6 @@ describe('Savings ledger (integration)', () => {
   let userModel: Model<unknown>;
 
   const config: Record<string, string> = {
-    SAVINGS_ENABLED: 'true',
-    SAVINGS_ALLOWLIST: '',
   };
   const notifications = {
     enqueueNotification: jest.fn().mockResolvedValue(undefined),
@@ -193,7 +191,6 @@ describe('Savings ledger (integration)', () => {
       master_version: 1,
       ledger_initialised_at: new Date(),
     });
-    config.SAVINGS_ENABLED = 'true';
   });
 
   /**
@@ -322,16 +319,6 @@ describe('Savings ledger (integration)', () => {
     expect(
       await codeOf(plans.deposit(userId, goal.id, { pin: PIN, amount_kobo: naira(50) }, key())),
     ).toBe(ErrorCodes.SAVINGS_MIN_AMOUNT);
-  });
-
-  it('the kill switch blocks deposits but not withdrawals', async () => {
-    const goal = await createFlexible(5_000);
-    config.SAVINGS_ENABLED = 'false';
-    expect(
-      await codeOf(plans.deposit(userId, goal.id, { pin: PIN, amount_kobo: naira(1_000) }, key())),
-    ).toBe(ErrorCodes.SAVINGS_NOT_ENABLED);
-    await plans.withdraw(userId, goal.id, { pin: PIN, amount_kobo: naira(5_000) }, key());
-    expect(await wallet()).toBe(naira(67_000));
   });
 
   // ─── The worked example (plan §0) ─────────────────────────────────────────

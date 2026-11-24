@@ -67,12 +67,12 @@ export class SavingsController {
 
   @Get('config')
   @ApiOperation({
-    summary: 'Savings rules for this user',
-    description: 'Lock lengths, penalty, minimums, limits, terms; and whether savings is enabled for you.',
+    summary: 'Savings rules',
+    description: 'Lock lengths, penalty, minimums, limits and terms. `enabled` is always true (no kill switch).',
   })
   @ResponseMessage('Savings config retrieved')
-  config(@CurrentUser('id') userId: string) {
-    return this.plans.config(userId);
+  config() {
+    return this.plans.config();
   }
 
   @Get('summary')

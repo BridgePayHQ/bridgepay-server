@@ -71,8 +71,8 @@ export function savingsMoveMarkers(moveId: string) {
 
 /**
  * One move between a user's wallet and one of their savings plans. Ledger
- * only: SafeHaven isn't called and no fee is charged (a break's penalty is
- * owed to BridgePay and swept later by SavingsPenaltySweepService).
+ * only: SafeHaven isn't called and no fee is charged. (A break's penalty_kobo
+ * is 0: there is no early-break fee, and no penalty sweep.)
  */
 @Schema({
   timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' },

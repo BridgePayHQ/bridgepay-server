@@ -19,7 +19,6 @@ import { SavingsPlansService } from './services/savings-plans.service';
 import { SavingsNotifier } from './services/savings-notifier.service';
 import { SavingsAutoSaveService } from './services/savings-autosave.service';
 import { SavingsMaturityService } from './services/savings-maturity.service';
-import { SavingsPenaltySweepService } from './services/savings-penalty-sweep.service';
 import { SavingsAdminService } from './services/savings-admin.service';
 import { LedgerReconciliationService } from './services/ledger-reconciliation.service';
 
@@ -28,7 +27,8 @@ import { LedgerReconciliationService } from './services/ledger-reconciliation.se
  * buckets inside the user's one SafeHaven sub-account; the plan, move and
  * penalty-sweep models come from the global SavingsLedgerModule.
  *
- * Off for users unless SAVINGS_ENABLED=true (and, if set, SAVINGS_ALLOWLIST).
+ * On for everyone (no kill switch or allowlist), and there is no penalty
+ * sweep job: no early-break fee is charged.
  */
 @Module({
   imports: [
@@ -48,7 +48,6 @@ import { LedgerReconciliationService } from './services/ledger-reconciliation.se
     SavingsNotifier,
     SavingsAutoSaveService,
     SavingsMaturityService,
-    SavingsPenaltySweepService,
     SavingsAdminService,
     LedgerReconciliationService,
   ],

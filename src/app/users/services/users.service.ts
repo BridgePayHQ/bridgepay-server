@@ -23,14 +23,13 @@ import { Account, AccountDocument } from '../../auth/schemas/account.schema';
 import {
   Transaction,
   TransactionDocument,
-  TransactionType,
   SAVINGS_TRANSACTION_TYPES,
 } from '../../transactions/schemas/transaction.schema';
 import { NotificationActivityType } from '../../notifications/schemas/notification.schema';
 import { NotificationService } from '../../notifications/notification.service';
 import { StorageService } from '@common/storage/storage.service';
 import { loadExpoServerSdk } from '@common/utils/load-expo-sdk';
-import { TransactionFiltersDto, TransactionCategory } from '../dtos/transactions-filter.dto';
+import { TransactionFiltersDto, transactionCategoryQuery } from '../dtos/transactions-filter.dto';
 import { UpdateAddressDto } from '../dtos/address.dto';
 import { UpdateProfileDto } from '../dtos/users.dto';
 import { UpdateNotificationPreferencesDto } from '../dtos/update-notification-preferences.dto';
@@ -197,11 +196,7 @@ export class UsersService {
     const query: FilterQuery<TransactionDocument> = { user_id: userId };
 
     if (filters.category) {
-      if (filters.category === TransactionCategory.BANK_TRANSFER) {
-        query.type = { $in: [TransactionType.BANK_TRANSFER, TransactionType.BOOK_TRANSFER] };
-      } else if (filters.category === TransactionCategory.PAYMENT_REQUEST) {
-        query.type = TransactionType.PAYMENT_REQUEST;
-      }
+      Object.assign(query, transactionCategoryQuery(filters.category));
     } else if (filters.type) {
       query.type = filters.type;
     }
@@ -267,11 +262,7 @@ export class UsersService {
     // Moving money into or out of savings is neither spending nor income.
     query.type = { $nin: SAVINGS_TRANSACTION_TYPES };
     if (filters.category) {
-      if (filters.category === TransactionCategory.BANK_TRANSFER) {
-        query.type = { $in: [TransactionType.BANK_TRANSFER, TransactionType.BOOK_TRANSFER] };
-      } else if (filters.category === TransactionCategory.PAYMENT_REQUEST) {
-        query.type = TransactionType.PAYMENT_REQUEST;
-      }
+      Object.assign(query, transactionCategoryQuery(filters.category));
     }
 
     if (filters.from || filters.to) {

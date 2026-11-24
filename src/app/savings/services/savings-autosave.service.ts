@@ -85,7 +85,6 @@ export class SavingsAutoSaveService {
       (plan.type === SavingsPlanType.FIXED &&
         !!plan.maturity_at &&
         plan.maturity_at <= now) ||
-      !this.access.isOpenFor(plan.user_id) ||
       !(await this.userModel.exists({
         _id: plan.user_id,
         status: UserStatus.ACTIVE,

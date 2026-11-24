@@ -105,10 +105,11 @@ export class SavingsPlansService {
   // ─── Read ─────────────────────────────────────────────────────────────────
 
   /** GET /savings/config: the apps never hardcode these. */
-  config(userId: string) {
+  config() {
     const settings = this.access.settings();
     return {
-      enabled: this.access.isOpenFor(userId),
+      // Always on: the apps still read it, so it stays in the response.
+      enabled: true,
       types: [
         { type: SavingsPlanType.FLEXIBLE, label: 'Flexible' },
         { type: SavingsPlanType.FIXED, label: 'Locked' },
