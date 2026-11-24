@@ -42,6 +42,9 @@ export type BillTransaction = Pick<
  * SafeHaven gives a definite answer: it is released only when SafeHaven shows
  * the money is safe, and an unclear result goes to a person after 24 hours.
  */
+/** How long to wait before reading SafeHaven's payment list a second time. */
+export const AMOUNTS_RETRY_MS = 1_500;
+
 @Injectable()
 export class BillSettlementService {
   private readonly logger = new Logger(BillSettlementService.name);
@@ -126,6 +129,9 @@ export class BillSettlementService {
     );
   }
 
+  /** Shortened in tests. */
+  private readonly amountsRetryMs: number = AMOUNTS_RETRY_MS;
+
   /**
    * What SafeHaven really took for a bill, from its transaction record: the
    * face value, the amount debited and the fee. The commission is the share
@@ -138,11 +144,29 @@ export class BillSettlementService {
   ): Promise<ReturnType<typeof providerAmounts>> {
     if (isSafeHavenMocked(this.configService)) return null;
     try {
-      const record =
-        answer && answer.debitedAmount != null && answer.transactionAmount != null
-          ? answer
-          : await this.safeHavenService.vas().transaction(tx.reference);
-      return providerAmounts(tx.amount, record);
+      if (hasAmounts(answer)) return providerAmounts(tx.amount, answer);
+      // Only SafeHaven's list of payments carries the debited amount; the
+      // single-payment lookup doesn't. The record can trail the payment by a
+      // moment, so look twice.
+      const ids = new Set(
+        [tx.reference, answer?.id, answer?._id, answer?.reference].filter(
+          (v): v is string => typeof v === 'string' && v.length > 0,
+        ),
+      );
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (attempt > 0) await new Promise((r) => setTimeout(r, this.amountsRetryMs));
+        const record = (await this.safeHavenService.vas().transactions()).find(
+          (r) =>
+            [r.externalReference, r._id, r.id, r.reference].some(
+              (v) => typeof v === 'string' && ids.has(v),
+            ) && hasAmounts(r),
+        );
+        if (record) return providerAmounts(tx.amount, record);
+      }
+      this.logger.warn(
+        `SafeHaven's payment list has no amounts for bill ${tx.reference}: no cashback or BridgePay share recorded`,
+      );
+      return null;
     } catch (err) {
       this.logger.warn(
         `Could not read SafeHaven's amounts for bill ${tx.reference}: ${err instanceof Error ? err.message : String(err)}`,
@@ -300,6 +324,10 @@ export function mockToken(tx: Pick<BillTransaction, 'meta'>): string | null {
  * negative or more than half the bill; anything outside that is ignored as
  * a figure we don't understand.
  */
+function hasAmounts(record?: VasPayment | null): record is VasPayment & { debitedAmount: number; transactionAmount: number } {
+  return record?.debitedAmount != null && record?.transactionAmount != null;
+}
+
 export function providerAmounts(
   faceKobo: number,
   record: Pick<VasPayment, 'transactionAmount' | 'debitedAmount' | 'transactionFee'>,

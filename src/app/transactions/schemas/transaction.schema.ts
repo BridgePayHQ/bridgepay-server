@@ -155,6 +155,18 @@ interface SerializedTransaction {
   total_amount?: number;
 }
 
+/** Bill figures that are BridgePay's business, never sent to the apps. */
+const BRIDGEPAY_ONLY_META = [
+  'provider_commission',
+  'provider_amounts',
+  'provider_debited_kobo',
+  'provider_commission_kobo',
+  'bill_bridgepay_share_kobo',
+  'safehaven_debit_kobo',
+  'safehaven_debit_reference',
+  'safehaven_debit_matched',
+] as const;
+
 const stripSensitive = (_doc: any, ret: any): void => {
   const transaction = ret as SerializedTransaction & Record<string, unknown>;
   delete transaction.idempotency_key;
@@ -193,6 +205,10 @@ const stripSensitive = (_doc: any, ret: any): void => {
   //   DEBIT  → recipient_account_number (bank/book transfers out)
   //   CREDIT → sender_account_number   (SafeHaven inbound webhook)
   const meta = transaction.meta;
+  if (meta) {
+    // BridgePay's side of a bill: the customer sees only their cashback.
+    for (const key of BRIDGEPAY_ONLY_META) delete meta[key];
+  }
   if (
     meta &&
     (typeof meta.channel !== 'string' || meta.channel.trim().length === 0)

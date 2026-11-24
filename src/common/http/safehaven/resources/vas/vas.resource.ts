@@ -66,10 +66,14 @@ export interface VasPayment {
   reversalPaymentReference?: string | null;
   utilityToken?: string | null;
   amount?: number;
+  /** Our reference, as sent with the payment. Only on the list's records. */
+  externalReference?: string | null;
   /**
-   * On SafeHaven's transaction record (GET /vas/transaction/:id): the face
-   * value, what actually left the debit account, and any fee. The docs don't
-   * give the unit, so they are only ever compared with each other.
+   * The face value, what actually left the debit account, and any fee. Only
+   * on the records GET /vas/transactions lists: GET /vas/transaction/:id
+   * answers with a short record that has none of them (seen in sandbox,
+   * whatever the docs say). The docs don't give the unit, so they are only
+   * ever compared with each other.
    */
   transactionAmount?: number | null;
   debitedAmount?: number | null;
@@ -153,6 +157,15 @@ export class VasResource extends SafeHavenResourceAbstract {
     return this.unwrap<VasPayment>(
       await this.client.get(`/vas/transaction/${encodeURIComponent(idOrReference)}`),
     );
+  }
+
+  /**
+   * SafeHaven's full records of our recent payments, newest first. The only
+   * place the debited amount is given.
+   */
+  async transactions(): Promise<VasPayment[]> {
+    const list = this.unwrap<VasPayment[]>(await this.client.get('/vas/transactions'));
+    return Array.isArray(list) ? list : [];
   }
 
   private async pay(path: string, body: VasPaymentBase): Promise<VasPayment> {

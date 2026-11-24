@@ -391,7 +391,7 @@ describe('BillSettlementService', () => {
   const transactionModel = { find: jest.fn(), updateOne: jest.fn() };
   const config = { get: jest.fn() };
   const ledger = { capture: jest.fn(), release: jest.fn() };
-  const vas = { transaction: jest.fn() };
+  const vas = { transaction: jest.fn(), transactions: jest.fn() };
   const notifications = { enqueueNotification: jest.fn() };
   const settings = { getSettingByKey: jest.fn() };
   const service = new BillSettlementService(
@@ -402,6 +402,8 @@ describe('BillSettlementService', () => {
     notifications as unknown as SettlementArgs[4],
     settings as unknown as SettlementArgs[5],
   );
+  // No waiting between the two reads of SafeHaven's list.
+  Object.assign(service, { amountsRetryMs: 0 });
   const now = new Date('2026-11-18T12:00:00Z');
   const bill = (ageMs = 5 * 60_000, meta: Record<string, unknown> = {}): BillTransaction => ({
     _id: new Types.ObjectId(),
@@ -417,6 +419,7 @@ describe('BillSettlementService', () => {
     transactionModel.updateOne.mockResolvedValue({ modifiedCount: 1 });
     ledger.capture.mockResolvedValue({ wallet: { balance: 100 } });
     settings.getSettingByKey.mockResolvedValue({ value: { enabled: false } });
+    vas.transactions.mockResolvedValue([]);
   });
 
   it('captures once and stores the token', async () => {
@@ -479,16 +482,21 @@ describe('BillSettlementService', () => {
 
   it("records what SafeHaven really debited and the commission left over", async () => {
     // SafeHaven's own docs example: 10000 face value, 9870 debited.
-    vas.transaction.mockResolvedValue({
-      transactionStatus: 'successful',
-      transactionAmount: 10000,
-      debitedAmount: 9870,
-      transactionFee: 0,
-    });
+    // Only the list carries the amounts; ours is found by our reference.
+    vas.transactions.mockResolvedValue([
+      { externalReference: 'BPB-OTHER', transactionAmount: 500, debitedAmount: 400 },
+      {
+        externalReference: 'BPB-1',
+        transactionStatus: 'successful',
+        transactionAmount: 10000,
+        debitedAmount: 9870,
+        transactionFee: 0,
+      },
+    ]);
 
     await service.complete(bill(), { status: 'successful' });
 
-    expect(vas.transaction).toHaveBeenCalledWith('BPB-1');
+    expect(vas.transactions).toHaveBeenCalled();
     const recorded = transactionModel.updateOne.mock.calls
       .map((c) => (c as [unknown, { $set: Record<string, unknown> }])[1].$set)
       .find((set) => 'meta.provider_commission_kobo' in set);
@@ -507,7 +515,7 @@ describe('BillSettlementService', () => {
     settings.getSettingByKey.mockResolvedValue({
       value: { enabled: true, customer_share: 0.5, overrides: { 'airtime:mtn': 0.4 } },
     });
-    vas.transaction.mockResolvedValue({ transactionAmount: 100, debitedAmount: 96.5 });
+    vas.transactions.mockResolvedValue([{ externalReference: 'BPB-1', transactionAmount: 100, debitedAmount: 96.5 }]);
 
     // ₦100 MTN airtime; SafeHaven took ₦96.50, so the commission is ₦3.50.
     await service.complete(
@@ -534,7 +542,7 @@ describe('BillSettlementService', () => {
 
   it('takes nothing for BridgePay when SafeHaven debited the full amount', async () => {
     settings.getSettingByKey.mockResolvedValue({ value: { enabled: true, customer_share: 0.5 } });
-    vas.transaction.mockResolvedValue({ transactionAmount: 100, debitedAmount: 100 });
+    vas.transactions.mockResolvedValue([{ externalReference: 'BPB-1', transactionAmount: 100, debitedAmount: 100 }]);
 
     await service.complete(bill(), { status: 'successful' });
 
@@ -542,10 +550,33 @@ describe('BillSettlementService', () => {
   });
 
   it("never fails a completed bill when SafeHaven's record can't be read", async () => {
-    vas.transaction.mockRejectedValue(new Error('timeout'));
+    vas.transactions.mockRejectedValue(new Error('timeout'));
 
     await expect(service.complete(bill(), { status: 'successful' })).resolves.toBeUndefined();
     expect(ledger.capture).toHaveBeenCalled();
+  });
+
+  it("looks twice when SafeHaven's list doesn't have the payment yet, matching by SafeHaven's id too", async () => {
+    settings.getSettingByKey.mockResolvedValue({ value: { enabled: true, customer_share: 0.5 } });
+    vas.transactions
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ _id: 'sh-1', transactionAmount: 50, debitedAmount: 48.5 }]);
+
+    // ₦50; SafeHaven took ₦48.50: ₦0.75 each.
+    await service.complete({ ...bill(), amount: 5_000 }, { status: 'successful', id: 'sh-1' });
+
+    expect(vas.transactions).toHaveBeenCalledTimes(2);
+    expect(ledger.capture).toHaveBeenCalledWith('BPB-1', { takenKobo: 4_850, owedKobo: 75 });
+  });
+
+  it("records no cashback or share when SafeHaven's list never shows the amounts", async () => {
+    settings.getSettingByKey.mockResolvedValue({ value: { enabled: true, customer_share: 0.5 } });
+    // As the single-payment lookup answers: a record with no amounts.
+    vas.transactions.mockResolvedValue([{ externalReference: 'BPB-1', amount: 50 }]);
+
+    await service.complete(bill(), { status: 'successful' });
+
+    expect(ledger.capture).toHaveBeenCalledWith('BPB-1', { takenKobo: 500_000, owedKobo: 0 });
   });
 });
 
