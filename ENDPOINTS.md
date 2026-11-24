@@ -503,7 +503,12 @@ Paginated list with filters.
 - **URL**: `/users/transactions`
 - **Method**: `GET`
 - **Auth Required**: Yes (JWT)
-- **Query Params**: `page`, `limit`, `type`, `status`
+- **Query Params**: `page`, `limit`, `type`, `category`, `status`, `currency`, `from`, `to` (YYYY-MM-DD, `to` inclusive)
+- **`category`** (overrides `type`):
+  - `bank_transfer`: bank-transfer + book-transfer
+  - `payment_request`: payment-request
+  - `bills`: every bill-payment
+  - `airtime`, `data`, `electricity`, `cable`: bill-payment of that kind (`meta.bill_type`)
 - **Success Response**:
   ```json
   {
@@ -519,7 +524,7 @@ Retrieve inflows and outflows statistics for the authenticated user, optionally 
 - **URL**: `/users/transactions/metrics`
 - **Method**: `GET`
 - **Auth Required**: Yes (JWT)
-- **Query Params**: `type`, `status`, `startDate`, `endDate`
+- **Query Params**: `category` (same values as the list), `from`, `to`. Counts completed transactions only; savings moves are excluded.
 - **Success Response**:
   - **Code**: 200 OK
   - **Content**:
