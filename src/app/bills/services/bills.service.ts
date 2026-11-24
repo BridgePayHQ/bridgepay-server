@@ -55,6 +55,7 @@ import { PayBillDto, VerifyBillDto } from '../dtos/bills.dto';
 import { SettingsService } from '../../master/settings/services/settings.service';
 import {
   BILL_COMMISSION_SPLIT_KEY,
+  cashbackPercent,
   commissionFromTerms,
   expectedCommission,
   customerShareFor,
@@ -78,10 +79,12 @@ export interface BillCategoryView {
   name: string;
   identifier: string;
   logo_url: string | null;
+  /** The customer's cashback as a percent of the bill; 0 when there is none. */
+  cashback_percent: number;
 }
 
 /** Server-side only: the category with SafeHaven's commission terms. */
-export interface BillCategory extends BillCategoryView {
+export interface BillCategory extends Omit<BillCategoryView, 'cashback_percent'> {
   provider_commission: VasCommission | null;
 }
 
@@ -101,14 +104,14 @@ export interface BillCustomerView {
   max_amount_kobo: number | null;
 }
 
-const MOCK_CATEGORIES: Record<BillType, BillCategoryView> = {
+const MOCK_CATEGORIES: Record<BillType, Omit<BillCategoryView, 'cashback_percent'>> = {
   [BillType.ELECTRICITY]: mockCategory('1', 'IKEDC', 'IKEJA'),
   [BillType.AIRTIME]: mockCategory('2', 'MTN', 'MTN'),
   [BillType.DATA]: mockCategory('3', 'MTN Data', 'MTN'),
   [BillType.CABLE]: mockCategory('4', 'DSTV', 'DSTV'),
 };
 
-function mockCategory(id: string, name: string, identifier: string): BillCategoryView {
+function mockCategory(id: string, name: string, identifier: string): Omit<BillCategoryView, 'cashback_percent'> {
   return { id: id.padStart(24, '0'), name, identifier, logo_url: null };
 }
 
@@ -249,7 +252,11 @@ export class BillsService {
 
   /** The providers for a kind of bill, as the app sees them. */
   async categories(type: BillType): Promise<BillCategoryView[]> {
-    return (await this.categoriesWithTerms(type)).map(toCategoryView);
+    const split = await this.commissionSplit();
+    return (await this.categoriesWithTerms(type)).map((c) => ({
+      ...toCategoryView(c),
+      cashback_percent: cashbackPercent(split, type, c.identifier, c.provider_commission),
+    }));
   }
 
   private async categoriesWithTerms(type: BillType): Promise<BillCategory[]> {
@@ -640,7 +647,7 @@ function toCategory(c: VasCategory): BillCategory {
 
 /** What the app sees: commission terms stay on the server. */
 function toCategoryView(c: BillCategory): BillCategoryView {
-  return { id: c.id, name: c.name, identifier: c.identifier, logo_url: c.logo_url };
+  return { id: c.id, name: c.name, identifier: c.identifier, logo_url: c.logo_url, cashback_percent: 0 };
 }
 
 /** Trimmed text, or null when SafeHaven sent nothing useful. */
@@ -717,6 +724,8 @@ function toBillView(tx: BillTransaction & Pick<Transaction, 'status'>) {
     customer_name: (meta.customer_name as string | null) ?? null,
     product_name: (meta.product_name as string | null) ?? null,
     amount_kobo: tx.amount,
+    /** What the customer got back on this bill; 0 until it completes. */
+    cashback_kobo: Number(meta.bill_cashback_kobo ?? 0) || 0,
     status: String(tx.status).toLowerCase(),
     token: (meta.utility_token as string | undefined) ?? null,
     created_at: tx.created_at,
