@@ -784,6 +784,13 @@ describe('Consumer transfers (integration)', () => {
     expect(await ledger.lockedKobo(userId)).toBe(BP_FEE);
     expect((await wallet(userId)).owed_kobo).toBe(BP_FEE);
     const firstRef = sweep.reference;
+    // The fee isn't in yet, so the referral programme isn't told to pay.
+    const emit = moduleRef.get<{ emit: jest.Mock }>(EventEmitter2).emit;
+    const feeCollected = () =>
+      emit.mock.calls.filter(
+        (c) => c[0] === 'referral.fee.collected' && (c[1] as { transaction_id: string }).transaction_id === String(sweep.transaction_id),
+      );
+    expect(feeCollected()).toHaveLength(0);
 
     // Due again: the retry goes through, under a fresh reference.
     mockUserTransfer(() => Promise.resolve({ status: 'Completed' }));
@@ -794,6 +801,9 @@ describe('Consumer transfers (integration)', () => {
     expect(sweep.attempts).toBe(2);
     expect(sweep.reference).not.toBe(firstRef);
     expect(sweep.previous_references).toEqual([firstRef]);
+    // Collected: told once, with the amount that actually arrived.
+    expect(feeCollected()).toHaveLength(1);
+    expect(feeCollected()[0][1]).toMatchObject({ user_id: userId, bridgepay_fee_naira: BP_FEE / 100 });
     expect(await ledger.unsweptFeesKobo(userId)).toBe(0);
     expect((await wallet(userId)).owed_kobo).toBe(0);
     expect(await balance(userId)).toBe(naira(20_000) - naira(10_000) - BP_FEE - SH_HOLD);

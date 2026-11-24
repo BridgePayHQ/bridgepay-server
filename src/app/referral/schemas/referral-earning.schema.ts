@@ -7,6 +7,15 @@ export enum CommissionPeriod {
   LOYALTY = 'loyalty',
 }
 
+/** Records from before this field have none, and were all paid. */
+export enum CommissionPayoutStatus {
+  /** Claimed; the transfer is being sent. */
+  PENDING = 'pending',
+  PAID = 'paid',
+  /** No definite answer from SafeHaven: never retried automatically. */
+  UNCONFIRMED = 'unconfirmed',
+}
+
 @Schema({
   timestamps: { createdAt: 'created_at' },
   collection: 'referral_earnings',
@@ -40,6 +49,9 @@ export class ReferralEarning {
 
   @Prop({ required: true, enum: Object.values(CommissionPeriod) })
   period: CommissionPeriod;
+
+  @Prop({ type: String, enum: Object.values(CommissionPayoutStatus) })
+  payout_status?: CommissionPayoutStatus;
 
   created_at: Date;
 }

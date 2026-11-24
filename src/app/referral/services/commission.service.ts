@@ -1,6 +1,6 @@
 import * as moment from 'moment';
 import { koboToNaira, nairaToKobo } from '@common/utils/money.util';
-import { Injectable, Logger } from '@nestjs/common';
+import { HttpException, Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { ConfigService } from '@nestjs/config';
@@ -25,6 +25,7 @@ import {
 import {
   ReferralEarning,
   ReferralEarningDocument,
+  CommissionPayoutStatus,
   CommissionPeriod,
 } from '../schemas/referral-earning.schema';
 import { NotificationService } from '@app/notifications/notification.service';
@@ -98,16 +99,6 @@ export class CommissionService {
     const commissionKobo = Math.round(bridgepayFeeKobo * rateInfo.rate);
     if (commissionKobo <= 0) return;
 
-    // 1. Check for duplicate to ensure idempotency before external calls
-    const existing = await this.earningModel.exists({
-      transaction_id: transactionId,
-    });
-    if (existing) {
-      this.logger.warn(
-        `Commission already processed for transaction ${transactionId} — skipping`,
-      );
-      return;
-    }
 
     // 2. Fetch referrer's SafeHaven account and name for the transfer
     const [referrerAccount, refereeUser] = await Promise.all([
@@ -131,7 +122,7 @@ export class CommissionService {
     const narration =
       `Commission: Ref ${refereeName} - ${transactionId}`.substring(0, 100);
 
-    // 3. Initiate SafeHaven Intra-bank Transfer
+    // The account commissions are paid from.
     const debitAccount =
       this.configService.get<string>('SAFEHAVEN_REVENUE_ACCOUNT') ||
       this.configService.get<string>('SAFEHAVEN_DEBIT_ACCOUNT');
@@ -142,8 +133,37 @@ export class CommissionService {
       return;
     }
 
+    // 3. Record first: the earning is the claim on this transaction. Its
+    // unique transaction_id lets only one caller through, so the same
+    // transfer can never be paid for twice, however the calls overlap.
+    let claim: ReferralEarningDocument;
     try {
-      // First resolve the name at SafeHaven to get a sessionId
+      claim = await this.earningModel.create({
+        referral_id: referral._id.toString(),
+        referrer_id: referral.referrer_id,
+        referee_id: referral.referee_id,
+        transaction_id: transactionId,
+        transaction_amount_kobo: transactionAmountKobo,
+        bridgepay_fee_kobo: bridgepayFeeKobo,
+        rate: rateInfo.rate,
+        commission_kobo: commissionKobo,
+        period: rateInfo.period,
+        payout_status: CommissionPayoutStatus.PENDING,
+      });
+    } catch (err) {
+      if ((err as { code?: number })?.code === 11000) {
+        this.logger.warn(
+          `Commission already processed for transaction ${transactionId} — skipping`,
+        );
+        return;
+      }
+      throw err;
+    }
+
+    // 4. Pay. A definite refusal moved no money, so the claim is dropped; no
+    // definite answer keeps it (as unconfirmed) so nothing can pay it twice.
+    const payoutReference = `BPT-COM-${transactionId}`;
+    try {
       const bankCode =
         this.configService.get<string>('SAFEHAVEN_BANK_CODE') || '999240';
       const enquiry = await this.safeHavenService.transfers().nameEnquiry({
@@ -151,7 +171,6 @@ export class CommissionService {
         accountNumber: referrerAccount.account_number,
       });
 
-      const payoutReference = `BPT-COM-${transactionId}`;
       const safeHavenResponse = await this.safeHavenService
         .transfers()
         .transfer({
@@ -167,25 +186,39 @@ export class CommissionService {
         });
 
       if (safeHavenResponse.status === 'Failed') {
-        throw new Error(
-          safeHavenResponse.message || 'SafeHaven transfer rejected',
+        await this.earningModel.deleteOne({ _id: claim._id });
+        this.logger.error(
+          `Commission payout refused for transaction ${transactionId}: ${safeHavenResponse.message || 'SafeHaven transfer rejected'}`,
+        );
+        return;
+      }
+    } catch (err) {
+      // The SafeHaven client throws a 4xx for a refusal; anything else
+      // (a timeout, a 5xx) may still have moved the money.
+      const status = err instanceof HttpException ? err.getStatus() : null;
+      const refused = status !== null && status >= 400 && status < 500;
+      if (refused) {
+        await this.earningModel.deleteOne({ _id: claim._id });
+      } else {
+        await this.earningModel.updateOne(
+          { _id: claim._id },
+          { $set: { payout_status: CommissionPayoutStatus.UNCONFIRMED } },
         );
       }
+      this.logger.error(
+        `Commission payout ${refused ? 'refused' : 'unconfirmed (check SafeHaven for ' + payoutReference + ' before paying by hand)'} for transaction ${transactionId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return;
+    }
 
-      // 4. Record the earning record
-      await this.earningModel.create({
-        referral_id: referral._id.toString(),
-        referrer_id: referral.referrer_id,
-        referee_id: referral.referee_id,
-        transaction_id: transactionId,
-        transaction_amount_kobo: transactionAmountKobo,
-        bridgepay_fee_kobo: bridgepayFeeKobo,
-        rate: rateInfo.rate,
-        commission_kobo: commissionKobo,
-        period: rateInfo.period,
-      });
+    // 5. The money moved: the rest is bookkeeping, and never undoes the claim.
+    try {
+      await this.earningModel.updateOne(
+        { _id: claim._id },
+        { $set: { payout_status: CommissionPayoutStatus.PAID } },
+      );
 
-      // 5. The commission is a real SafeHaven transfer into the referrer's
+      // The commission is a real SafeHaven transfer into the referrer's
       // sub-account, so their balance follows SafeHaven (a sync; mocked:
       // the amount is added to master once). commission_balance is not
       // involved: commissions are paid straight to the main balance.
@@ -241,9 +274,9 @@ export class CommissionService {
       );
     } catch (err) {
       this.logger.error(
-        `Instant commission payout failed for transaction ${transactionId}: ${err instanceof Error ? err.message : String(err)}`,
+        `Commission ${payoutReference} was paid but not fully recorded for transaction ${transactionId}: ${err instanceof Error ? err.message : String(err)}`,
       );
-      // We don't throw here to avoid crashing the event listener, but it's logged for manual reconciliation
+      // Not thrown, so the event listener carries on; logged for reconciliation.
     }
   }
 }

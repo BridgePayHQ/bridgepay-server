@@ -1,4 +1,5 @@
 import { randomBytes } from 'crypto';
+import { CommissionPayoutStatus } from '../schemas/referral-earning.schema';
 import { koboToNaira } from '@common/utils/money.util';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
@@ -122,7 +123,8 @@ export class ReferralService {
     limit = 20,
   ): Promise<Record<string, any>> {
     const result = await this.earningModel.paginate(
-      { referrer_id: userId },
+      // Paid ones only (records from before payout_status have none).
+      { referrer_id: userId, payout_status: { $in: [null, CommissionPayoutStatus.PAID] } },
       {
         page,
         limit,
