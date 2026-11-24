@@ -395,6 +395,8 @@ export class BillsService {
           // SafeHaven's commission terms when the bill was paid.
           provider_commission: category.provider_commission,
           provider_identifier: category.identifier,
+          // For the app's history: SafeHaven's logo for the provider.
+          provider_logo_url: category.logo_url,
           customer_number: dto.customer_number,
           customer_name: customer?.name ?? null,
           vend_type: customer?.vendType ?? null,
