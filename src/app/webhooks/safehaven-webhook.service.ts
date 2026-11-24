@@ -147,7 +147,7 @@ export class SafeHavenWebhookService {
     if (data) {
       const isInternalTransfer =
         data.paymentReference?.startsWith('BPT-SWP-') ||
-        // Savings early-break penalties swept to revenue (SavingsPenaltySweepService).
+        // Savings early-break penalty sweeps (no longer run; kept so any old one is ignored).
         data.paymentReference?.startsWith('BPT-SVP-') ||
         data.narration?.startsWith('BridgePay Fee Sweep:') ||
         data.paymentReference?.startsWith('BPT-COM-') ||

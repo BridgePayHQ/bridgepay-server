@@ -1,5 +1,3 @@
-import { ConfigService } from '@nestjs/config';
-
 /**
  * Savings rules. The defaults are the suggestions in
  * SAVINGS_IMPLEMENTATION_PLAN.md §1 (D1–D6); confirm or change them there.
@@ -17,8 +15,8 @@ export const MAX_LOCK_DAYS = 5 * 365;
  * D2: early-break penalty in basis points. 0 since 14 Nov 2026: savings earns
  * no interest, so there is no fee for taking money out of a Locked goal early;
  * instead only part of it can come out (EARLY_WITHDRAWAL_MAX_BPS). Goals
- * created before then keep their snapshotted penalty_bps, and the penalty
- * sweep (SAVINGS_PENALTY_SWEEP_ENABLED) stays for those and for later use.
+ * created before then keep their snapshotted penalty_bps. There is no
+ * penalty sweep: no goal was broken while a penalty applied.
  */
 export const DEFAULT_PENALTY_BPS = 0;
 /** D2: minimum penalty, ₦50. */
@@ -73,36 +71,20 @@ export const SAVINGS_TERMS_TEXT = [
 ].join('\n');
 
 export interface SavingsSettings {
-  enabled: boolean;
-  allowlist: string[];
   penaltyBps: number;
   termsVersion: string;
 }
 
-/** Reads the env switches (plan §4.6 "Config"). */
-export function readSavingsSettings(config: ConfigService): SavingsSettings {
+/**
+ * Savings is on for everyone: there is no kill switch or beta allowlist
+ * (SAVINGS_ENABLED / SAVINGS_ALLOWLIST were removed). Only the KYC tier
+ * (MIN_KYC_TIER) limits who can put money in.
+ */
+export function readSavingsSettings(): SavingsSettings {
   return {
-    enabled: config.get<string>('SAVINGS_ENABLED') === 'true',
-    allowlist: (config.get<string>('SAVINGS_ALLOWLIST') ?? '')
-      .split(',')
-      .map((id) => id.trim())
-      .filter(Boolean),
     penaltyBps: DEFAULT_PENALTY_BPS,
     termsVersion: DEFAULT_TERMS_VERSION,
   };
-}
-
-/**
- * Whether new plans and deposits are open to this user (D10). An empty
- * allowlist with the flag on means everyone. The kill switch only blocks
- * money going in: withdrawals, maturity payouts and breaks always work.
- */
-export function savingsOpenFor(
-  settings: SavingsSettings,
-  userId: string,
-): boolean {
-  if (!settings.enabled) return false;
-  return settings.allowlist.length === 0 || settings.allowlist.includes(userId);
 }
 
 /** D2: whole kobo, at least the minimum, never more than the balance. */

@@ -159,8 +159,6 @@ describe('Savings boundaries (integration)', () => {
     ),
   };
   const config: Record<string, string> = {
-    SAVINGS_ENABLED: 'true',
-    SAVINGS_ALLOWLIST: '',
     SAFEHAVEN_BANK_CODE: '999240',
   };
   const notifications = {
