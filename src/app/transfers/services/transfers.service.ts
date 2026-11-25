@@ -145,6 +145,16 @@ export class TransfersService {
     };
   }
 
+  /**
+   * A book transfer, or a bank transfer to BridgePay's own bank code: both
+   * are priced as BridgePay to BridgePay.
+   */
+  private staysInBridgePay(type: TransactionType, bankCode?: string | null): boolean {
+    if (type === TransactionType.BOOK_TRANSFER) return true;
+    const own = this.configService.get<string>('SAFEHAVEN_BANK_CODE');
+    return Boolean(own && bankCode && bankCode === own);
+  }
+
   // ── Step 2: Initiate Transfer (PENDING) ───────────────────────────────────
 
   async initiateTransfer(
@@ -281,6 +291,7 @@ export class TransfersService {
       sender.tier as TierLevel,
       type,
       dto.amount,
+      this.staysInBridgePay(type, dto.bank_code),
     );
     const feeKobo = nairaToKobo(fees.total_bridgepay);
     // The same total confirmTransfer will hold: amount + BridgePay fee +
@@ -459,6 +470,10 @@ export class TransfersService {
       sender.tier as TierLevel,
       pendingTx.type,
       koboToNaira(amount),
+      this.staysInBridgePay(
+        pendingTx.type,
+        (pendingTx.meta as { bank_code?: string } | undefined)?.bank_code,
+      ),
     );
     const feeKobo = nairaToKobo(fees.total_bridgepay);
     // SafeHaven's own charge is held up front from an estimate (P0.3), so

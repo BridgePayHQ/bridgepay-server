@@ -20,14 +20,26 @@ const ZERO_FEE: FeeBreakdown = {
   safehaven_stamp_duty: 0,
 };
 
+/** BridgePay to BridgePay: free from ₦1 to ₦1,000, a flat ₦5 above it. */
+const BOOK_FREE_UP_TO_NAIRA = 1_000;
+const BOOK_FEE_NAIRA = 5;
+
 @Injectable()
 export class FeeService {
+  /**
+   * `toBridgePay`: the money stays inside BridgePay (a book transfer, or a
+   * bank transfer addressed to a BridgePay account number), so the
+   * BridgePay-to-BridgePay price applies whatever the sender's tier.
+   */
   calculate(
     tier: TierLevel,
     type: TransactionType,
     amountNaira: number,
+    toBridgePay = type === TransactionType.BOOK_TRANSFER,
   ): FeeBreakdown {
-    const bridgepay_fee = this.resolveBridgePayFee(tier, type, amountNaira);
+    const bridgepay_fee = toBridgePay
+      ? this.bookFee(amountNaira)
+      : this.resolveBridgePayFee(tier, type, amountNaira);
     return {
       ...ZERO_FEE,
       bridgepay_fee,
@@ -36,12 +48,16 @@ export class FeeService {
     };
   }
 
+  private bookFee(amountNaira: number): number {
+    return amountNaira > BOOK_FREE_UP_TO_NAIRA ? BOOK_FEE_NAIRA : 0;
+  }
+
   private resolveBridgePayFee(
     tier: TierLevel,
     type: TransactionType,
     amountNaira: number,
   ): number {
-    if (type === TransactionType.BOOK_TRANSFER) return 5;
+    if (type === TransactionType.BOOK_TRANSFER) return this.bookFee(amountNaira);
 
     if (type === TransactionType.BANK_TRANSFER) {
       switch (tier) {
