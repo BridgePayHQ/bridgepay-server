@@ -46,6 +46,8 @@ import { MerchantStaffService } from './services/merchant-staff.service';
 import { MerchantFeeSweepService } from './services/merchant-fee-sweep.service';
 import { MerchantPushService } from './services/merchant-push.service';
 import { MerchantOpsAlertsService } from './services/merchant-ops-alerts.service';
+import { RevenueReportService } from './services/revenue-report.service';
+import { AdminRevenueController } from './controllers/admin-revenue.controller';
 import {
   ConsumerFeeSweep,
   ConsumerFeeSweepSchema,
@@ -172,6 +174,7 @@ import {
     WithdrawalsController,
     MerchantTransfersController,
     AdminMerchantsController,
+    AdminRevenueController,
     MerchantNotificationsController,
     OrganisationTypesController,
   ],
@@ -183,6 +186,7 @@ import {
     MerchantFeeSweepService,
     MerchantPushService,
     MerchantOpsAlertsService,
+    RevenueReportService,
     MerchantDocumentsService,
     MerchantBeneficiariesService,
     MerchantLogoService,
