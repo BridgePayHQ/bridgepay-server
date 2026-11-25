@@ -92,11 +92,13 @@ jest.setTimeout(120_000);
 
 const STAFF_ID = new Types.ObjectId().toString();
 const ACCOUNT_NUMBER = '9978777577';
+/** Money received is free: a gift is charged nothing. */
+const GIFT_FEE = 0;
 /**
- * The fee on a gift paid by bank transfer: interbank Tier 1 on the pricing
- * sheet (₦10 bank fee + ₦0.75 VAT + ₦5 BridgePay fee), as for transfers.
+ * What a bank-transfer gift was charged before inflow became free (₦15.75).
+ * Gifts recorded then keep that fee, and it is still BridgePay's to sweep.
  */
-const GIFT_FEE = 1_575;
+const OLD_GIFT_FEE = 1_575;
 /** What the purpose receives from a bank-transfer gift of `naira`. */
 const net = (naira: number) => naira * 100 - GIFT_FEE;
 /** Mocked business-tier payout fee: ₦25 → 2,500 kobo. */
@@ -432,8 +434,8 @@ describe('Merchant ledger (integration)', () => {
       expect(await balanceOf(general._id)).toBe(net(100));
     });
 
-    it('prices gifts like transfers: BridgePay to BridgePay, or interbank', async () => {
-      // From the BridgePay app: free up to ₦1,000, then ₦5 whatever the size.
+    it('charges nothing on money received, from the app or by bank transfer', async () => {
+      // From the BridgePay app, whatever the size.
       const small = await donations.record({
         merchantId: merchant._id.toString(),
         amountKobo: 100_000,
@@ -447,36 +449,39 @@ describe('Merchant ledger (integration)', () => {
         donorName: 'Big Giver',
       });
       expect(small.fee_kobo).toBe(0);
-      expect(large.fee_kobo).toBe(500);
+      expect(large.fee_kobo).toBe(0);
+      expect(large.net_kobo).toBe(100_000_000);
       expect(large.fee_breakdown).toMatchObject({ internal: true, tier: null });
 
-      // By bank transfer: interbank, ₦15.75 at Tier 1, with its parts kept.
+      // By bank transfer into the account number: nothing kept back either.
       const bank = await donations.record({
         merchantId: merchant._id.toString(),
         amountKobo: 500_000,
         source: DonationSource.TRANSFER,
         donorName: 'Chidi Okeke',
       });
-      expect(bank.fee_kobo).toBe(GIFT_FEE);
+      expect(bank.fee_kobo).toBe(0);
+      expect(bank.net_kobo).toBe(500_000);
       expect(bank.fee_breakdown).toMatchObject({
-        tier: 'tier_1',
-        bank_fee_kobo: 1_000,
-        vat_kobo: 75,
-        bridgepay_fee_kobo: 500,
+        internal: false,
+        bank_fee_kobo: 0,
+        vat_kobo: 0,
+        bridgepay_fee_kobo: 0,
+        total_kobo: 0,
       });
 
-      // Never more than the gift: a ₦10 transfer keeps ₦10, not ₦15.75.
+      // A small transfer arrives whole.
       const tiny = await donations.record({
         merchantId: merchant._id.toString(),
         amountKobo: 1_000,
         source: DonationSource.TRANSFER,
         donorName: 'Tiny',
       });
-      expect(tiny.fee_kobo).toBe(1_000);
-      expect(tiny.net_kobo).toBe(0);
+      expect(tiny.fee_kobo).toBe(0);
+      expect(tiny.net_kobo).toBe(1_000);
 
       expect(await balanceOf(general._id)).toBe(
-        100_000 + (100_000_000 - 500) + (500_000 - GIFT_FEE),
+        100_000 + 100_000_000 + 500_000 + 1_000,
       );
     });
 
@@ -642,7 +647,7 @@ describe('Merchant ledger (integration)', () => {
         providerReference: giftRef,
       });
       expect(await donationModel.countDocuments({})).toBe(1);
-      expect(await balanceOf(building._id)).toBe(200_000 - 500);
+      expect(await balanceOf(building._id)).toBe(200_000);
     });
 
     it('holds a credit SafeHaven flags as a reversal instead of booking it', async () => {
@@ -1542,12 +1547,13 @@ describe('Merchant ledger (integration)', () => {
     const holds = (naira: number) =>
       accounts.getAccount.mockResolvedValue({ accountBalance: naira });
     /**
-     * 70 bank-transfer gifts of ₦1,000: ₦1,102.50 of fees (70 × ₦15.75),
-     * enough for one sweep (the minimum is ₦1,000).
+     * 70 bank-transfer gifts of ₦1,000 from before inflow became free, each
+     * charged ₦15.75: ₦1,102.50 of fees, enough for one sweep (the minimum
+     * is ₦1,000).
      */
     const GIFTS = 70;
-    const EARNED = GIFTS * GIFT_FEE; // 110,250 kobo
-    const TO_PURPOSES = GIFTS * net(1_000);
+    const EARNED = GIFTS * OLD_GIFT_FEE; // 110,250 kobo
+    const TO_PURPOSES = GIFTS * (100_000 - OLD_GIFT_FEE);
     const giveSeventy = async (tag: string) => {
       for (let i = 0; i < GIFTS; i++) {
         await donations.record({
@@ -1558,6 +1564,20 @@ describe('Merchant ledger (integration)', () => {
           providerReference: `${tag}-${i}`,
         });
       }
+      // As they were recorded then: the fee kept back from the purpose.
+      await donationModel.updateMany(
+        { provider_reference: { $regex: `^${tag}-` } },
+        {
+          $set: {
+            fee_kobo: OLD_GIFT_FEE,
+            net_kobo: 100_000 - OLD_GIFT_FEE,
+          },
+        },
+      );
+      await purposeModel.updateOne(
+        { _id: general._id },
+        { $inc: { balance_kobo: -GIFTS * OLD_GIFT_FEE } },
+      );
     };
 
     it('sends one sweep when two start at once (the 02:00 run and an operator)', async () => {
@@ -2157,14 +2177,14 @@ describe('Merchant ledger (integration)', () => {
 
   describe('crash windows and recovery', () => {
     // Fund through the ledger, not a raw $set, so reconciliation stays meaningful:
-    // a ₦1,005 gift from the BridgePay app nets exactly ₦1,000 after its ₦5 fee.
+    // a ₦1,000 gift from the BridgePay app, which arrives whole.
     const fund = async (netKobo: number) => {
       if (netKobo !== 100_000)
         throw new Error('fund() is calibrated for 100_000');
       await donations.record({
         merchantId: merchant._id.toString(),
         purposeId: general._id.toString(),
-        amountKobo: 100_500,
+        amountKobo: 100_000,
         source: DonationSource.APP,
         donorName: 'Seed Giver',
       });
@@ -2409,7 +2429,7 @@ describe('Merchant ledger (integration)', () => {
       await donations.record({
         merchantId: merchant._id.toString(),
         purposeId: general._id.toString(),
-        amountKobo: 100_500,
+        amountKobo: 100_000,
         source: DonationSource.APP,
         donorName: 'Seed Giver',
       });

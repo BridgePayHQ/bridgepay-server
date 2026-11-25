@@ -138,37 +138,37 @@ describe('DonationsService', () => {
       source: DonationSource.TRANSFER,
     };
 
-    it('prices a bank-transfer gift as interbank (₦15.75 at Tier 1) and credits the net', async () => {
+    it('charges nothing on a bank transfer in: the purpose gets the whole amount', async () => {
       const donation = await service.record({
         ...base,
         purposeId: buildingId.toString(),
         donorName: 'Ada Okoro',
       });
-      expect(donation.fee_kobo).toBe(1_575);
-      expect(donation.net_kobo).toBe(248_425);
+      expect(donation.fee_kobo).toBe(0);
+      expect(donation.net_kobo).toBe(250_000);
       expect(donation.donor_name).toBe('Ada O.');
       expect(donation.reference).toMatch(/^BPD-/);
       expect(purposeModel.findOneAndUpdate).toHaveBeenCalledWith(
         { _id: buildingId.toString() },
-        { $inc: { balance_kobo: 248_425 } },
+        { $inc: { balance_kobo: 250_000 } },
         { new: true },
       );
     });
 
-    it('prices an app gift as BridgePay to BridgePay: ₦5 above ₦1,000, free below', async () => {
+    it('charges nothing on a gift from the BridgePay app, whatever its size', async () => {
       const large = await service.record({
         ...base,
         source: DonationSource.APP,
         amountKobo: 100_000_000,
       });
-      expect(large.fee_kobo).toBe(500);
-      expect(large.net_kobo).toBe(99_999_500);
-      const small = await service.record({
-        ...base,
-        source: DonationSource.APP,
-        amountKobo: 50_000,
+      expect(large.fee_kobo).toBe(0);
+      expect(large.net_kobo).toBe(100_000_000);
+      expect(large.fee_breakdown).toMatchObject({
+        bank_fee_kobo: 0,
+        vat_kobo: 0,
+        bridgepay_fee_kobo: 0,
+        total_kobo: 0,
       });
-      expect(small.fee_kobo).toBe(0);
     });
 
     it('falls back to General when the purpose is missing or unknown', async () => {

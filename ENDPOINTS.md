@@ -1502,7 +1502,7 @@ Cursor-paged, newest first; `total_kobo`/`count` cover the whole filter.
 - **Method**: `GET`
 - **Success Response**: `data` is CSV text (Date, Reference, Purpose, Donor, Donor email, Amount, Fee, Net). Donor emails only where consent was given (MER-31).
 
-How gifts get in: a completed SafeHaven credit to an organisation's account is recorded by the webhook (`handleCreditWebhook`) into General, or into the purpose named by a `BPP:<purposeId>` tag in the transfer narration. Fee = the transfer pricing sheet (`transfer-pricing.ts`), paid by the organisation: a gift from the BridgePay app is BridgePay-to-BridgePay (free up to ₦1,000, then ₦5); a bank transfer is interbank by the organisation's tier that week, counting its bank-transfer gifts since Monday (Tier 1: ₦10 bank fee + ₦0.75 VAT + ₦5 = ₦15.75). Never more than the gift. Each gift keeps `fee_breakdown`; the purpose is credited the net amount.
+How gifts get in: a completed SafeHaven credit to an organisation's account is recorded by the webhook (`handleCreditWebhook`) into General, or into the purpose named by a `BPP:<purposeId>` tag in the transfer narration. Money received is free: no fee on a gift from the BridgePay app or on a bank transfer into the account number, so `fee_kobo` is 0 and the purpose is credited the whole amount (`fee_breakdown` is all zeros). Gifts recorded before 25 Nov 2026 keep the fee they were charged then (app gift: free up to ₦1,000, then ₦5; bank transfer: ₦15.75 at Tier 1).
 
 ### Merchant Withdrawals: Overview
 
@@ -1565,7 +1565,7 @@ Every organisation type (business and non-profit) can send money from a purpose 
   ```json
   { "data": { "month": "2026-09", "organisations": { "total", "pending_approval", "active", "suspended", "deactivated" }, "gifts_this_month": { "count", "amount_kobo", "fee_kobo", "net_kobo" }, "gifts_all_time": { "count", "amount_kobo", "fee_kobo", "net_kobo" }, "payouts_this_month": { "count", "amount_kobo", "fee_kobo", "pending_count" }, "top_organisations": [ { "id", "name", "type", "donation_count", "raised_kobo" } ] } }
   ```
-  `fee_kobo` on gifts is BridgePay's organisation-paid giving fee; `top_organisations` ranks by net raised, 5 at most. `needs_review: { withdrawals, donations }` counts money-movement records a person must settle.
+  `fee_kobo` on gifts is the fee older gifts were charged (money received is free since 25 Nov 2026); `top_organisations` ranks by net raised, 5 at most. `needs_review: { withdrawals, donations }` counts money-movement records a person must settle.
 
 ### Admin Merchants: Fee Sweep
 

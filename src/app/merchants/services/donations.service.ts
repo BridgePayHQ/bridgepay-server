@@ -21,8 +21,7 @@ import { IncomingTerms, incomingTerms } from '../organisation-terms';
 import { MerchantNotificationsService } from './merchant-notifications.service';
 import { MerchantNotificationType } from '../schemas/merchant-notification.schema';
 import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
-import { priceTransfer, type TransferFeeBreakdown } from '../transfer-pricing';
-import { startOfLagosWeek } from './merchant-transfer-limits.service';
+import type { TransferFeeBreakdown } from '../transfer-pricing';
 import {
   MerchantPendingCredit,
   MerchantPendingCreditDocument,
@@ -123,11 +122,7 @@ export class DonationsService {
       input.merchantId,
       input.purposeId,
     );
-    const feeBreakdown = await this.giftFee(
-      input.merchantId,
-      input.amountKobo,
-      input.source,
-    );
+    const feeBreakdown = this.giftFee(input.source);
     const feeKobo = feeBreakdown.total_kobo;
     const netKobo = input.amountKobo - feeKobo;
 
@@ -620,29 +615,20 @@ export class DonationsService {
   // ─── Helpers ──────────────────────────────────────────────────────────────
 
   /**
-   * The organisation-paid fee on money received, by the same pricing sheet
-   * as transfers (transfer-pricing.ts): a gift from the BridgePay app is
-   * BridgePay to BridgePay (free up to ₦1,000, then ₦5); a bank transfer
-   * from another bank is interbank, by the organisation's tier this week
-   * (its bank-transfer gifts since Monday, Lagos). Never more than the gift.
+   * Money received is free: BridgePay charges an organisation nothing on
+   * inflow, whether a gift from the BridgePay app or a bank transfer into
+   * its account number. The whole amount reaches the purpose. (Gifts from
+   * before this rule keep the fee and breakdown they were recorded with.)
    */
-  private async giftFee(
-    merchantId: string,
-    amountKobo: number,
-    source: DonationSource,
-  ): Promise<TransferFeeBreakdown> {
-    const internal = source === DonationSource.APP;
-    const sentThisWeek = internal
-      ? 0
-      : await this.donationModel.countDocuments({
-          merchant_id: merchantId,
-          source: DonationSource.TRANSFER,
-          created_at: { $gte: startOfLagosWeek() },
-        });
-    const priced = priceTransfer(amountKobo, { internal, sentThisWeek });
-    if (priced.total_kobo <= amountKobo) return priced;
-    // A gift smaller than its fee keeps nothing back beyond the gift itself.
-    return { ...priced, total_kobo: amountKobo };
+  private giftFee(source: DonationSource): TransferFeeBreakdown {
+    return {
+      tier: null,
+      internal: source === DonationSource.APP,
+      bank_fee_kobo: 0,
+      vat_kobo: 0,
+      bridgepay_fee_kobo: 0,
+      total_kobo: 0,
+    };
   }
 
   private async resolvePurpose(
