@@ -1,13 +1,11 @@
 /**
  * BridgePay's fee income, as it reaches the revenue account: what the
- * report holds and how the email reads. The figures are gathered by
+ * admin revenue page shows. The figures are gathered by
  * RevenueReportService.
  *
  * "Collected" always means a sweep SafeHaven completed: money that is in
  * the revenue account, with a reference to find it on the statement.
  */
-import { naira } from './ops-alerts';
-
 export type RevenueSource = 'customer' | 'business';
 
 /** Money collected into the revenue account over one period. */
@@ -74,93 +72,4 @@ export function emptyPeriod(): RevenuePeriod {
     business_count: 0,
     total_kobo: 0,
   };
-}
-
-const escapeHtml = (s: string) =>
-  s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-
-const plural = (n: number, one: string, many: string) =>
-  `${n} ${n === 1 ? one : many}`;
-
-export interface RevenueEmail {
-  subject: string;
-  text: string;
-  html: string;
-}
-
-/**
- * The email for a report. `weekly` leads with the last 7 days (the Monday
- * summary); otherwise with the last 24 hours.
- */
-export function buildRevenueEmail(
-  report: RevenueReport,
-  options: { weekly: boolean; adminUrl?: string | null },
-): RevenueEmail {
-  const lead = options.weekly ? report.last_7d : report.last_24h;
-  const span = options.weekly ? 'in the last 7 days' : 'in the last 24 hours';
-  const account = report.revenue_account_last4
-    ? `revenue account ending ${report.revenue_account_last4}`
-    : 'revenue account';
-  const subject = `BridgePay revenue: ${naira(lead.total_kobo)} collected ${span}`;
-
-  const lines: string[] = [
-    `${naira(lead.total_kobo)} reached the ${account} ${span}.`,
-    '',
-    `Customer transfer fees: ${naira(lead.customer_kobo)} (${plural(lead.customer_count, 'transfer', 'transfers')})`,
-    `Business fees: ${naira(lead.business_kobo)} (${plural(lead.business_count, 'collection', 'collections')})`,
-    '',
-    `Last 7 days: ${naira(report.last_7d.total_kobo)}`,
-    `Last 30 days: ${naira(report.last_30d.total_kobo)}`,
-    `All time: ${naira(report.all_time.total_kobo)}`,
-    '',
-    `Earned from businesses, not collected yet: ${naira(report.waiting.business_kobo)} (a business is collected once it owes ${naira(report.waiting.business_minimum_kobo)})`,
-  ];
-  if (report.waiting.customer_count > 0) {
-    lines.push(
-      `Customer fees still being collected: ${naira(report.waiting.customer_kobo)} (${report.waiting.customer_count})`,
-    );
-  }
-  if (report.waiting.needs_review_count > 0) {
-    lines.push(
-      `Needs a person: ${plural(report.waiting.needs_review_count, 'collection has', 'collections have')} no definite answer from SafeHaven.`,
-    );
-  }
-
-  const since = Date.parse(report.generated_at) - (options.weekly ? 7 : 1) * 86_400_000;
-  const businessCollections = report.recent.filter(
-    (c) =>
-      c.source === 'business' &&
-      c.status === 'completed' &&
-      Date.parse(c.at) >= since,
-  );
-  if (businessCollections.length > 0) {
-    lines.push('', 'Business collections (search the statement for the reference):');
-    for (const c of businessCollections) {
-      lines.push(`- ${naira(c.amount_kobo)} from ${c.name ?? 'an organisation'} (${c.reference})`);
-    }
-  }
-
-  const link = options.adminUrl
-    ? `${options.adminUrl.replace(/\/+$/, '')}/revenue`
-    : null;
-  if (link) lines.push('', `Details: ${link}`);
-
-  const text = lines.join('\n');
-  const html =
-    `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:22px;color:#0e121b">` +
-    lines
-      .map((l) =>
-        l === ''
-          ? '<br>'
-          : link && l === `Details: ${link}`
-            ? `<p style="margin:0"><a href="${escapeHtml(link)}">Open the revenue page</a></p>`
-            : `<p style="margin:0">${escapeHtml(l)}</p>`,
-      )
-      .join('') +
-    `</div>`;
-  return { subject, text, html };
 }

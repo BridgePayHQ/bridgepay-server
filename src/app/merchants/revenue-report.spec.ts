@@ -1,158 +1,133 @@
-import {
-  buildRevenueEmail,
-  emptyPeriod,
-  type RevenueReport,
-} from './revenue-report';
 import { RevenueReportService } from './services/revenue-report.service';
+import { FeeSweepStatus } from './schemas/merchant-fee-sweep.schema';
 
-const period = (customerKobo: number, businessKobo: number) => ({
-  ...emptyPeriod(),
-  customer_kobo: customerKobo,
-  customer_count: customerKobo ? 3 : 0,
-  business_kobo: businessKobo,
-  business_count: businessKobo ? 1 : 0,
-  total_kobo: customerKobo + businessKobo,
-});
+type Args = ConstructorParameters<typeof RevenueReportService>;
+type Stage = { $match?: Record<string, unknown> };
 
-const report = (overrides: Partial<RevenueReport> = {}): RevenueReport => ({
-  generated_at: '2026-11-26T07:00:00.000Z',
-  revenue_account_last4: '9471',
-  last_24h: period(1_500, 120_000),
-  last_7d: period(20_000, 120_000),
-  last_30d: period(36_550, 120_000),
-  all_time: period(36_550, 120_000),
-  waiting: {
-    business_kobo: 18_675,
-    business_minimum_kobo: 100_000,
-    customer_kobo: 0,
-    customer_count: 0,
-    needs_review_count: 0,
-  },
-  businesses: [],
-  recent: [
-    {
-      source: 'business',
-      reference: 'BPS-01',
-      amount_kobo: 120_000,
-      status: 'completed',
-      name: 'Grace <Chapel>',
-      at: '2026-11-26T01:00:05.000Z',
-    },
-    {
-      source: 'business',
-      reference: 'BPS-OLD',
-      amount_kobo: 110_000,
-      status: 'completed',
-      name: 'Ada Stores',
-      at: '2026-11-10T01:00:05.000Z',
-    },
-  ],
-  ...overrides,
-});
+const lean = <T>(value: T) => {
+  const chain = {
+    sort: () => chain,
+    limit: () => chain,
+    select: () => chain,
+    lean: () => Promise.resolve(value),
+  };
+  return chain;
+};
 
-describe('revenue email', () => {
-  it('leads with what reached the revenue account in the last 24 hours', () => {
-    const email = buildRevenueEmail(report(), {
-      weekly: false,
-      adminUrl: 'https://admin.bridgepay.com.ng/',
-    });
-
-    expect(email.subject).toBe(
-      'BridgePay revenue: ₦1,215.00 collected in the last 24 hours',
-    );
-    expect(email.text).toContain('revenue account ending 9471');
-    expect(email.text).toContain('Customer transfer fees: ₦15.00 (3 transfers)');
-    expect(email.text).toContain('Business fees: ₦1,200.00 (1 collection)');
-    expect(email.text).toContain('not collected yet: ₦186.75');
-    expect(email.text).toContain('https://admin.bridgepay.com.ng/revenue');
-  });
-
-  it('names each business collection of the period with its statement reference', () => {
-    const email = buildRevenueEmail(report(), { weekly: false });
-
-    expect(email.text).toContain('₦1,200.00 from Grace <Chapel> (BPS-01)');
-    expect(email.text).not.toContain('BPS-OLD');
-    expect(email.html).toContain('Grace &lt;Chapel&gt;');
-  });
-
-  it('leads with the last 7 days on the weekly summary', () => {
-    const email = buildRevenueEmail(report(), { weekly: true });
-    expect(email.subject).toBe(
-      'BridgePay revenue: ₦1,400.00 collected in the last 7 days',
-    );
-  });
-
-  it('says when a collection needs a person', () => {
-    const email = buildRevenueEmail(
-      report({
-        waiting: { ...report().waiting, needs_review_count: 2 },
-      }),
-      { weekly: false },
-    );
-    expect(email.text).toContain('2 collections have no definite answer');
-  });
-});
-
-describe('RevenueReportService.sendEmail', () => {
-  type Args = ConstructorParameters<typeof RevenueReportService>;
-  const mail = { sendMail: jest.fn() };
-  const env: Record<string, string | undefined> = {};
-  const make = () => {
-    const service = new RevenueReportService(
-      {} as Args[0],
-      {} as Args[1],
-      {} as Args[2],
-      {} as Args[3],
-      mail as unknown as Args[4],
-      { get: (key: string, fallback?: string) => env[key] ?? fallback } as unknown as Args[5],
-    );
-    return service;
+describe('revenue report', () => {
+  const now = new Date('2026-11-26T07:00:00.000Z');
+  const customerSweeps = {
+    aggregate: jest.fn(([first]: Stage[]) => {
+      const match = first.$match ?? {};
+      if (match.status !== FeeSweepStatus.COMPLETED) return Promise.resolve([]);
+      // 3 transfers in the last day; 33 ever.
+      const since = (match.completed_at as { $gte: Date } | undefined)?.$gte;
+      const recent = since && now.getTime() - since.getTime() <= 86_400_000;
+      return Promise.resolve([
+        recent ? { kobo: 1_500, count: 3 } : { kobo: 36_550, count: 33 },
+      ]);
+    }),
+    countDocuments: jest.fn().mockResolvedValue(0),
+    find: jest.fn(() =>
+      lean([
+        {
+          reference: 'BPT-SWP-1',
+          amount_kobo: 500,
+          status: 'completed',
+          completed_at: new Date('2026-11-26T05:00:00.000Z'),
+          created_at: new Date('2026-11-26T04:59:00.000Z'),
+        },
+      ]),
+    ),
+  };
+  const businessSweeps = {
+    aggregate: jest.fn(([first]: Stage[]) => {
+      const match = first.$match ?? {};
+      // One organisation has been collected, once: ₦1,200.
+      if (match.merchant_id && match.merchant_id !== 'm1') {
+        return Promise.resolve([]);
+      }
+      return Promise.resolve([{ kobo: 120_000, count: 1 }]);
+    }),
+    countDocuments: jest.fn().mockResolvedValue(1),
+    find: jest.fn(() =>
+      lean([
+        {
+          merchant_id: 'm1',
+          reference: 'BPS-01',
+          amount_kobo: 120_000,
+          status: 'completed',
+          completed_at: new Date('2026-11-26T01:00:05.000Z'),
+          created_at: new Date('2026-11-26T01:00:00.000Z'),
+        },
+      ]),
+    ),
+  };
+  const merchants = {
+    find: jest.fn(() =>
+      lean([
+        { _id: { toString: () => 'm1' }, name: 'Grace Chapel' },
+        { _id: { toString: () => 'm2' }, name: 'Ada Stores' },
+      ]),
+    ),
+  };
+  const earned: Record<string, number> = { m1: 126_725, m2: 5_150 };
+  const feeSweeps = {
+    earned: jest.fn((id: string) => Promise.resolve(earned[id])),
   };
 
-  beforeEach(() => {
-    jest.clearAllMocks();
-    for (const key of Object.keys(env)) delete env[key];
-    env.NODE_ENV = 'production';
-    env.MERCHANT_OPS_ALERT_EMAILS = 'ops@example.com';
+  const service = new RevenueReportService(
+    merchants as unknown as Args[0],
+    businessSweeps as unknown as Args[1],
+    customerSweeps as unknown as Args[2],
+    feeSweeps as unknown as Args[3],
+    { get: () => '0100009471' } as unknown as Args[4],
+  );
+
+  it('adds up what reached the revenue account, by period and by source', async () => {
+    const report = await service.report(now);
+
+    expect(report.revenue_account_last4).toBe('9471');
+    expect(report.last_24h).toEqual({
+      customer_kobo: 1_500,
+      customer_count: 3,
+      business_kobo: 120_000,
+      business_count: 1,
+      total_kobo: 121_500,
+    });
+    expect(report.all_time.total_kobo).toBe(36_550 + 120_000);
   });
 
-  it('sends nothing on a day nothing was collected', async () => {
-    const service = make();
-    jest
-      .spyOn(service, 'report')
-      .mockResolvedValue(report({ last_24h: period(0, 0) }));
+  it('shows each business: earned, collected, and what still waits in its account', async () => {
+    const report = await service.report(now);
 
-    expect(
-      await service.sendEmail({ weekly: false, onlyIfCollected: true }),
-    ).toEqual({ sent: false, reason: 'nothing was collected' });
-    expect(mail.sendMail).not.toHaveBeenCalled();
+    expect(report.businesses).toEqual([
+      {
+        id: 'm1',
+        name: 'Grace Chapel',
+        earned_kobo: 126_725,
+        collected_kobo: 120_000,
+        waiting_kobo: 6_725,
+      },
+      {
+        id: 'm2',
+        name: 'Ada Stores',
+        earned_kobo: 5_150,
+        collected_kobo: 0,
+        waiting_kobo: 5_150,
+      },
+    ]);
+    expect(report.waiting.business_kobo).toBe(6_725 + 5_150);
+    expect(report.waiting.business_minimum_kobo).toBe(100_000);
+    expect(report.waiting.needs_review_count).toBe(1);
   });
 
-  it('goes to REVENUE_REPORT_EMAILS when set, otherwise to operations', async () => {
-    const service = make();
-    jest.spyOn(service, 'report').mockResolvedValue(report());
+  it('lists the latest collections, newest first, with their statement references', async () => {
+    const report = await service.report(now);
 
-    await service.sendEmail({ weekly: false, onlyIfCollected: true });
-    expect(mail.sendMail).toHaveBeenLastCalledWith(
-      expect.objectContaining({ to: ['ops@example.com'] }),
-    );
-
-    env.REVENUE_REPORT_EMAILS = 'ceo@example.com, finance@example.com';
-    await service.sendEmail({ weekly: false });
-    expect(mail.sendMail).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        to: ['ceo@example.com', 'finance@example.com'],
-        subject: 'BridgePay revenue: ₦1,215.00 collected in the last 24 hours',
-      }),
-    );
-  });
-
-  it('only logs outside production', async () => {
-    env.NODE_ENV = 'staging';
-    const service = make();
-    jest.spyOn(service, 'report').mockResolvedValue(report());
-
-    expect((await service.sendEmail({ weekly: false })).sent).toBe(false);
-    expect(mail.sendMail).not.toHaveBeenCalled();
+    expect(report.recent.map((c) => [c.source, c.reference, c.name])).toEqual([
+      ['customer', 'BPT-SWP-1', null],
+      ['business', 'BPS-01', 'Grace Chapel'],
+    ]);
   });
 });

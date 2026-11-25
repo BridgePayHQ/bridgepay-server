@@ -1,9 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
-import { Cron } from '@nestjs/schedule';
 import { Model } from 'mongoose';
-import { MailService } from '../../modules/mail/mail.service';
 import { Merchant, MerchantDocument } from '../schemas/merchant.schema';
 import {
   FeeSweepStatus,
@@ -15,9 +13,7 @@ import {
   ConsumerFeeSweepDocument,
 } from '../../transfers/schemas/consumer-fee-sweep.schema';
 import { MIN_SWEEP_KOBO } from '../fee-sweep';
-import { parseAlertRecipients } from '../ops-alerts';
 import {
-  buildRevenueEmail,
   emptyPeriod,
   type RevenueBusinessRow,
   type RevenueCollection,
@@ -43,18 +39,12 @@ interface SweepTotals {
 
 /**
  * What BridgePay's fees have brought into the revenue account, for the
- * admin revenue page and a morning email. Read-only: collecting is done by
+ * admin revenue page. Read-only: collecting is done by
  * ConsumerFeeSweepService (after each customer transfer) and
  * MerchantFeeSweepService (organisations, 02:00).
- *
- * The email goes to REVENUE_REPORT_EMAILS (or MERCHANT_OPS_ALERT_EMAILS when
- * that is not set) at 08:00 Lagos: every day money was collected in the
- * last 24 hours, and every Monday whatever the week brought.
  */
 @Injectable()
 export class RevenueReportService {
-  private readonly logger = new Logger(RevenueReportService.name);
-
   constructor(
     @InjectModel(Merchant.name)
     private readonly merchantModel: Model<MerchantDocument>,
@@ -63,25 +53,8 @@ export class RevenueReportService {
     @InjectModel(ConsumerFeeSweep.name)
     private readonly customerSweepModel: Model<ConsumerFeeSweepDocument>,
     private readonly feeSweeps: MerchantFeeSweepService,
-    private readonly mailService: MailService,
     private readonly configService: ConfigService,
   ) {}
-
-  @Cron('0 0 8 * * *', { timeZone: 'Africa/Lagos' })
-  async morningEmailCron(): Promise<void> {
-    try {
-      const monday =
-        new Intl.DateTimeFormat('en-GB', {
-          weekday: 'short',
-          timeZone: 'Africa/Lagos',
-        }).format(new Date()) === 'Mon';
-      await this.sendEmail({ weekly: monday, onlyIfCollected: !monday });
-    } catch (err) {
-      this.logger.error(
-        `Revenue email failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
-  }
 
   async report(now = new Date()): Promise<RevenueReport> {
     const [last24h, last7d, last30d, allTime, waiting, businesses, recent] =
@@ -113,53 +86,6 @@ export class RevenueReportService {
       businesses,
       recent,
     };
-  }
-
-  /**
-   * Sends the email. With `onlyIfCollected`, a day that brought nothing in
-   * sends nothing.
-   */
-  async sendEmail(options: {
-    weekly: boolean;
-    onlyIfCollected?: boolean;
-  }): Promise<{ sent: boolean; reason?: string }> {
-    const report = await this.report();
-    const lead = options.weekly ? report.last_7d : report.last_24h;
-    if (options.onlyIfCollected && lead.total_kobo === 0) {
-      return { sent: false, reason: 'nothing was collected' };
-    }
-    const email = buildRevenueEmail(report, {
-      weekly: options.weekly,
-      adminUrl: this.configService.get<string>('ADMIN_APP_URL'),
-    });
-    const recipients = parseAlertRecipients(
-      this.configService.get<string>('REVENUE_REPORT_EMAILS') ||
-        this.configService.get<string>('MERCHANT_OPS_ALERT_EMAILS'),
-    );
-    const env = this.configService.get<string>('NODE_ENV');
-    if (recipients.length === 0 || env === 'development' || env === 'staging') {
-      this.logger.warn(
-        `${recipients.length === 0 ? '[NO REVENUE_REPORT_EMAILS]' : '[DEV MODE]'} ${email.subject}\n${email.text}`,
-      );
-      return {
-        sent: false,
-        reason:
-          recipients.length === 0
-            ? 'no email addresses are set'
-            : 'emails are only logged outside production',
-      };
-    }
-    await this.mailService.sendMail({
-      from: this.senderAddress(),
-      to: recipients,
-      subject: email.subject,
-      text: email.text,
-      html: email.html,
-    });
-    this.logger.log(
-      `Revenue email sent to ${recipients.length} address(es): ${email.subject}`,
-    );
-    return { sent: true };
   }
 
   // ─── Figures ──────────────────────────────────────────────────────────────
@@ -301,14 +227,5 @@ export class RevenueReportService {
       })),
     ];
     return rows.sort((a, b) => b.at.localeCompare(a.at)).slice(0, RECENT);
-  }
-
-  private senderAddress(): string {
-    const name =
-      this.configService.get<string>('RESEND_SENDER_NAME') ?? 'BridgePay';
-    const email =
-      this.configService.get<string>('RESEND_SENDER_EMAIL') ??
-      this.configService.get<string>('MAIL_FROM', 'no-reply@bridgepay.com.ng');
-    return `${name} <${email}>`;
   }
 }

@@ -1,11 +1,4 @@
-import {
-  Controller,
-  Get,
-  HttpCode,
-  HttpStatus,
-  Post,
-  UseGuards,
-} from '@nestjs/common';
+import { Controller, Get, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ResponseMessage, Roles } from '@common/decorators';
 import { UserRole } from '@common/enums/roles.enum';
@@ -30,16 +23,5 @@ export class AdminRevenueController {
   @ResponseMessage('Revenue retrieved')
   report() {
     return this.revenue.report();
-  }
-
-  @Post('email')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary:
-      'Send the revenue email now (normally 08:00 Lagos, on days money was collected, and every Monday)',
-  })
-  @ResponseMessage('Revenue email run')
-  sendEmail() {
-    return this.revenue.sendEmail({ weekly: false });
   }
 }
