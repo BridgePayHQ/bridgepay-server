@@ -68,7 +68,9 @@ export class AdminSavingsController {
   }
 
   @Post('savings/reconciliation/users/:id')
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)
+  // Customer Support too: a check that records what it finds; it moves no
+  // money (settling a stuck move below stays with admins).
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)
   @ApiOperation({ summary: 'Reconcile one user now' })
   @ResponseMessage('User reconciled')
   reconcileUser(@Param('id') userId: string) {
