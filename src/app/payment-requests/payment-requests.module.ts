@@ -10,6 +10,7 @@ import {
   PaymentRequestSchema,
 } from './schemas/payment-request.schema';
 import { Account, AccountSchema } from '../auth/schemas/account.schema';
+import { User, UserSchema } from '../users/schemas/user.schema';
 import {
   Transaction,
   TransactionSchema,
@@ -30,6 +31,7 @@ import { PaymentRequestQueueAlertsService } from './services/payment-request-que
     MongooseModule.forFeature([
       { name: PaymentRequest.name, schema: PaymentRequestSchema },
       { name: Account.name, schema: AccountSchema },
+      { name: User.name, schema: UserSchema },
       { name: Transaction.name, schema: TransactionSchema },
       { name: Assistant.name, schema: AssistantSchema },
       { name: AssistantInvite.name, schema: AssistantInviteSchema },

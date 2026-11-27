@@ -7,6 +7,8 @@ import {
   IsEnum,
   MaxLength,
   Min,
+  Matches,
+  ValidateIf,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -64,6 +66,15 @@ export class FundPaymentRequestDto {
   @ApiProperty({ enum: FundingMethod, example: FundingMethod.WALLET, description: 'How to fund this payment request' })
   @IsEnum(FundingMethod)
   funding_method: FundingMethod;
+
+  @ApiPropertyOptional({
+    example: '1234',
+    description: 'Transaction PIN (4–6 digits). Required to pay from the wallet; not used for BANK_TRANSFER.',
+  })
+  @ValidateIf((o: FundPaymentRequestDto) => o.funding_method === FundingMethod.WALLET || o.pin !== undefined)
+  @IsString({ message: 'Enter your transaction PIN to pay from your wallet.' })
+  @Matches(/^\d{4,6}$/, { message: 'PIN must be 4 to 6 digits' })
+  pin?: string;
 }
 
 export class QueryPaymentRequestsDto extends PaginationDto {
