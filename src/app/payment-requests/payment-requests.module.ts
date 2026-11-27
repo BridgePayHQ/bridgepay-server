@@ -23,6 +23,7 @@ import { SettingsModule } from '../master/settings/settings.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { AuditModule } from '../audit/audit.module';
 import { PaymentRequestEventsService } from './services/payment-request-events.service';
+import { PaymentRequestQueueAlertsService } from './services/payment-request-queue-alerts.service';
 
 @Module({
   imports: [
@@ -49,6 +50,7 @@ import { PaymentRequestEventsService } from './services/payment-request-events.s
     PaymentRequestsService,
     PaymentRequestAutoCloseService,
     PaymentRequestEventsService,
+    PaymentRequestQueueAlertsService,
   ],
   exports: [PaymentRequestsService],
 })

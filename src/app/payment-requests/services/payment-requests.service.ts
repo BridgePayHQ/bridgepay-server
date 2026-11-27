@@ -893,7 +893,8 @@ export class PaymentRequestsService {
       },
       {
         status: PaymentRequestStatus.FUNDED,
-        $unset: { assigned_assistant_id: 1 },
+        // Back in the queue: clearing queue_alerted_at announces it again.
+        $unset: { assigned_assistant_id: 1, queue_alerted_at: 1 },
       },
       { new: true },
     );
