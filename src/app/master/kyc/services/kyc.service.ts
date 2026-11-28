@@ -420,10 +420,21 @@ export class KYCService {
       
       const hasSocialMedia = docTypes.has(KYCDocumentType.SOCIAL_MEDIA_PROFILE);
       
-      if (hasProfile && hasGovId && hasUtility && hasPhoto && hasSocialMedia) {
-        newTier = TierLevel.TIER_2;
+      // Every step is an admin's decision: a tier is reached only when an
+      // admin has approved each of its documents (and every tier below).
+      const qualifiesTier2 =
+        hasProfile && hasGovId && hasUtility && hasPhoto && hasSocialMedia;
+      if (qualifiesTier2) newTier = TierLevel.TIER_2;
+
+      // Tier 3: all of Tier 2, plus Enhanced Due Diligence and Proof of
+      // Funds, each reviewed and approved by an admin.
+      if (
+        qualifiesTier2 &&
+        docTypes.has(KYCDocumentType.ENHANCED_DUE_DILIGENCE) &&
+        docTypes.has(KYCDocumentType.PROOF_OF_FUNDS)
+      ) {
+        newTier = TierLevel.TIER_3;
       }
-      // TIER_3 is promoted manually by admin (Enhanced Due Diligence + Proof of Funds)
     }
 
     if (oldTier !== newTier) {

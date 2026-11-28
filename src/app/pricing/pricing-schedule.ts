@@ -11,6 +11,11 @@
  *    estimate is only used to hold enough money before sending, to show the
  *    expected total, and on business transfers, where it is taken from the
  *    purpose at quote time. Keep it in line with SafeHaven's published fees.
+ *
+ * And the transfer limits of each tier (`transfer_limits`): how much a
+ * personal Tier 0-3 account or a business Level 1-3 account can send in one
+ * transfer and in a day, and hold. Changed through the same proposal and
+ * second-person approval as the fees.
  */
 
 /** One amount band: applies up to and including `up_to_kobo` (null = no top). */
@@ -25,6 +30,28 @@ export interface BankChargeBand {
   /** VAT on the bank partner's fee (7.5%), as the sheet rounds it. */
   vat_kobo: number;
 }
+
+/** One tier's limits, in kobo. */
+export interface TierLimits {
+  /** The most one transfer can be. */
+  single_kobo: number;
+  /** The most that can be sent in a day (UTC). */
+  daily_kobo: number;
+  /** The most the account can hold; null = no limit. */
+  max_balance_kobo: number | null;
+}
+
+/** Personal KYC tiers 0-3 and business account levels 1-3. */
+export const LIMIT_TIERS = [
+  'tier_0',
+  'tier_1',
+  'tier_2',
+  'tier_3',
+  'business_1',
+  'business_2',
+  'business_3',
+] as const;
+export type LimitTier = (typeof LIMIT_TIERS)[number];
 
 export interface PricingSchedule {
   /**
@@ -44,6 +71,8 @@ export interface PricingSchedule {
   book_transfer: { free_up_to_kobo: number; fee_kobo: number };
   /** A gift from the BridgePay app to an organisation: the donor pays it. */
   gift: { rate_bps: number; cap_kobo: number };
+  /** Transfer limits of each tier. */
+  transfer_limits: Record<LimitTier, TierLimits>;
 }
 
 const NAIRA = 100;
@@ -80,7 +109,57 @@ export const DEFAULT_SCHEDULE: PricingSchedule = {
   ],
   book_transfer: { free_up_to_kobo: 1_000 * NAIRA, fee_kobo: 500 },
   gift: { rate_bps: 100, cap_kobo: 200 * NAIRA },
+  // Personal tiers: the PRD (v1), section 4. Business levels: as they were
+  // in tier.defaults.ts (SafeHaven's own caps apply on top).
+  transfer_limits: {
+    tier_0: {
+      single_kobo: 10 * THOUSAND,
+      daily_kobo: 20 * THOUSAND,
+      max_balance_kobo: 100 * THOUSAND,
+    },
+    tier_1: {
+      single_kobo: 50 * THOUSAND,
+      daily_kobo: 200 * THOUSAND,
+      max_balance_kobo: 300 * THOUSAND,
+    },
+    tier_2: {
+      single_kobo: 500 * THOUSAND,
+      daily_kobo: 3 * MILLION,
+      max_balance_kobo: 5 * MILLION,
+    },
+    tier_3: {
+      single_kobo: 2_500_000 * NAIRA,
+      daily_kobo: 10 * MILLION,
+      max_balance_kobo: null,
+    },
+    business_1: {
+      single_kobo: 500 * THOUSAND,
+      daily_kobo: 500 * THOUSAND,
+      max_balance_kobo: null,
+    },
+    business_2: {
+      single_kobo: 2 * MILLION,
+      daily_kobo: 10 * MILLION,
+      max_balance_kobo: null,
+    },
+    business_3: {
+      single_kobo: 5 * MILLION,
+      daily_kobo: 100 * MILLION,
+      max_balance_kobo: null,
+    },
+  },
 };
+
+/**
+ * Versions approved before limits were part of the schedule have none: they
+ * take the code's limits, which is what was in force when they were approved.
+ */
+export function withLimits(input: unknown): unknown {
+  if (!input || typeof input !== 'object') return input;
+  const s = input as Partial<PricingSchedule>;
+  if (s.transfer_limits !== undefined) return input;
+  return { ...s, transfer_limits: DEFAULT_SCHEDULE.transfer_limits };
+}
 
 /**
  * Ceilings no version may pass, whoever approves it: the highest figure each
@@ -103,6 +182,14 @@ export const HARD_LIMITS = {
   gift_cap_kobo: 200 * NAIRA,
   /** Bands per list. */
   bands: 20,
+  /**
+   * Transfer limits: personal accounts, the PRD's platform ceiling (₦2.5M a
+   * transfer, ₦10M a day); business accounts, the highest level's figures.
+   */
+  personal_single_kobo: 2_500_000 * NAIRA,
+  personal_daily_kobo: 10 * MILLION,
+  business_single_kobo: 5 * MILLION,
+  business_daily_kobo: 100 * MILLION,
 } as const;
 
 const isWholeKobo = (n: unknown): n is number =>
@@ -242,6 +329,64 @@ export function validateSchedule(input: unknown): string[] {
       `gift.cap_kobo: a whole number of kobo up to ${HARD_LIMITS.gift_cap_kobo}.`,
     );
   }
+
+  const limits = (s.transfer_limits ?? null) as Record<string, unknown> | null;
+  if (!limits || typeof limits !== 'object') {
+    errors.push('transfer_limits: the limits of every tier are needed.');
+  } else {
+    for (const key of LIMIT_TIERS) {
+      const where = `transfer_limits.${key}`;
+      const raw: unknown = limits[key];
+      if (!raw || typeof raw !== 'object') {
+        errors.push(`${where}: missing.`);
+        continue;
+      }
+      const t: Partial<TierLimits> = raw;
+      const business = key.startsWith('business_');
+      const maxSingle = business
+        ? HARD_LIMITS.business_single_kobo
+        : HARD_LIMITS.personal_single_kobo;
+      const maxDaily = business
+        ? HARD_LIMITS.business_daily_kobo
+        : HARD_LIMITS.personal_daily_kobo;
+      // 0 is not "no limit" here: every tier has a real cap.
+      if (
+        !isWholeKobo(t.single_kobo) ||
+        t.single_kobo < 1 ||
+        t.single_kobo > maxSingle
+      ) {
+        errors.push(
+          `${where}.single_kobo: a whole number of kobo from 1 to ${maxSingle}.`,
+        );
+      }
+      if (
+        !isWholeKobo(t.daily_kobo) ||
+        t.daily_kobo < 1 ||
+        t.daily_kobo > maxDaily
+      ) {
+        errors.push(
+          `${where}.daily_kobo: a whole number of kobo from 1 to ${maxDaily}.`,
+        );
+      }
+      if (
+        isWholeKobo(t.single_kobo) &&
+        isWholeKobo(t.daily_kobo) &&
+        t.single_kobo > t.daily_kobo
+      ) {
+        errors.push(
+          `${where}: one transfer can't be more than the daily limit.`,
+        );
+      }
+      if (
+        t.max_balance_kobo !== null &&
+        (!isWholeKobo(t.max_balance_kobo) || t.max_balance_kobo < 1)
+      ) {
+        errors.push(
+          `${where}.max_balance_kobo: a whole number of kobo, or empty for no limit.`,
+        );
+      }
+    }
+  }
   return errors;
 }
 
@@ -265,5 +410,18 @@ export function normaliseSchedule(s: PricingSchedule): PricingSchedule {
       fee_kobo: s.book_transfer.fee_kobo,
     },
     gift: { rate_bps: s.gift.rate_bps, cap_kobo: s.gift.cap_kobo },
+    transfer_limits: Object.fromEntries(
+      LIMIT_TIERS.map((key) => {
+        const t = s.transfer_limits[key];
+        return [
+          key,
+          {
+            single_kobo: t.single_kobo,
+            daily_kobo: t.daily_kobo,
+            max_balance_kobo: t.max_balance_kobo ?? null,
+          },
+        ];
+      }),
+    ) as Record<LimitTier, TierLimits>,
   };
 }

@@ -171,6 +171,40 @@ describe('PricingService (integration)', () => {
     // Still version 1, never a zero or broken price.
     expect(pricing.current().version).toBe(1);
   });
+
+  it('gives a version from before limits existed the code limits', async () => {
+    const oldShape: Partial<PricingSchedule> = structuredClone(DEFAULT_SCHEDULE);
+    delete oldShape.transfer_limits;
+    await versions.create({
+      version: 2,
+      status: PricingVersionStatus.APPROVED,
+      schedule: oldShape,
+      effective_from: new Date(Date.now() - 1_000),
+      proposed_by: PROPOSER,
+    });
+    await pricing.refresh();
+    expect(pricing.current().version).toBe(2);
+    expect(pricing.current().schedule.transfer_limits).toEqual(
+      DEFAULT_SCHEDULE.transfer_limits,
+    );
+  });
+
+  it('changes a limit only once a second admin approves it', async () => {
+    const s = structuredClone(DEFAULT_SCHEDULE);
+    s.transfer_limits.tier_2.daily_kobo = 2_000_000_00; // ₦2M
+    const proposed = await pricing.propose(PROPOSER, { schedule: s, note: 'Lower Tier 2 daily' });
+    expect(pricing.current().schedule.transfer_limits.tier_2.daily_kobo).toBe(3_000_000_00);
+    await expect(pricing.approve(PROPOSER, proposed.id)).rejects.toThrow(/second person/);
+    await pricing.approve(APPROVER, proposed.id);
+    expect(pricing.current().schedule.transfer_limits.tier_2.daily_kobo).toBe(2_000_000_00);
+  });
+
+  it('keeps the limits in force when a fee change leaves them out', async () => {
+    const feesOnly: Partial<PricingSchedule> = raisedTier1();
+    delete feesOnly.transfer_limits;
+    const proposed = await pricing.propose(PROPOSER, { schedule: feesOnly, note: 'Fees only' });
+    expect(proposed.schedule.transfer_limits).toEqual(DEFAULT_SCHEDULE.transfer_limits);
+  });
 });
 
 describe('validateSchedule', () => {
@@ -196,6 +230,29 @@ describe('validateSchedule', () => {
     expect(errors).toMatch(/gift.rate_bps/);
     expect(errors).toMatch(/book_transfer.fee_kobo/);
     expect(errors).toMatch(/bank_charge_estimate\[0\]: VAT/);
+  });
+
+  it('holds transfer limits under the platform ceiling, and sane', () => {
+    const s = structuredClone(DEFAULT_SCHEDULE);
+    s.transfer_limits.tier_3.single_kobo = HARD_LIMITS.personal_single_kobo + 1;
+    s.transfer_limits.tier_3.daily_kobo = HARD_LIMITS.personal_daily_kobo + 1;
+    s.transfer_limits.tier_1.single_kobo = s.transfer_limits.tier_1.daily_kobo + 1;
+    s.transfer_limits.tier_0.daily_kobo = 0; // 0 is never "no limit"
+    s.transfer_limits.business_3.single_kobo = HARD_LIMITS.business_single_kobo + 1;
+    const errors = validateSchedule(s).join(' ');
+    expect(errors).toMatch(/transfer_limits.tier_3.single_kobo/);
+    expect(errors).toMatch(/transfer_limits.tier_3.daily_kobo/);
+    expect(errors).toMatch(/transfer_limits.tier_1: one transfer can't be more/);
+    expect(errors).toMatch(/transfer_limits.tier_0.daily_kobo/);
+    expect(errors).toMatch(/transfer_limits.business_3.single_kobo/);
+  });
+
+  it('matches the PRD limits for personal tiers', () => {
+    const l = DEFAULT_SCHEDULE.transfer_limits;
+    expect([l.tier_0.single_kobo, l.tier_0.daily_kobo, l.tier_0.max_balance_kobo]).toEqual([10_000_00, 20_000_00, 100_000_00]);
+    expect([l.tier_1.single_kobo, l.tier_1.daily_kobo, l.tier_1.max_balance_kobo]).toEqual([50_000_00, 200_000_00, 300_000_00]);
+    expect([l.tier_2.single_kobo, l.tier_2.daily_kobo, l.tier_2.max_balance_kobo]).toEqual([500_000_00, 3_000_000_00, 5_000_000_00]);
+    expect([l.tier_3.single_kobo, l.tier_3.daily_kobo, l.tier_3.max_balance_kobo]).toEqual([2_500_000_00, 10_000_000_00, null]);
   });
 
   it('works the gift fee from basis points', () => {

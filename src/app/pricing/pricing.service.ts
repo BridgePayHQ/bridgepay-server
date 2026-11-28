@@ -15,6 +15,7 @@ import {
   DEFAULT_SCHEDULE,
   normaliseSchedule,
   validateSchedule,
+  withLimits,
   type PricingSchedule,
 } from './pricing-schedule';
 import {
@@ -101,7 +102,8 @@ export class PricingService implements OnModuleInit, OnModuleDestroy {
       .lean();
     const loaded: typeof this.approved = [];
     for (const d of docs) {
-      const errors = validateSchedule(d.schedule);
+      const schedule = withLimits(d.schedule) as PricingSchedule;
+      const errors = validateSchedule(schedule);
       if (errors.length > 0) {
         // Validated before approval, so this means a hand-edited record.
         this.logger.error(
@@ -112,7 +114,7 @@ export class PricingService implements OnModuleInit, OnModuleDestroy {
       loaded.push({
         version: d.version,
         effectiveFrom: (d.effective_from ?? new Date(0)).getTime(),
-        schedule: normaliseSchedule(d.schedule),
+        schedule: normaliseSchedule(schedule),
       });
     }
     if (loaded.length > 0) this.approved = loaded;
@@ -183,7 +185,17 @@ export class PricingService implements OnModuleInit, OnModuleDestroy {
       note?: string | null;
     },
   ) {
-    const errors = validateSchedule(input.schedule);
+    // A proposal that leaves the limits out keeps the ones in force.
+    const proposed =
+      input.schedule &&
+      typeof input.schedule === 'object' &&
+      (input.schedule as Partial<PricingSchedule>).transfer_limits === undefined
+        ? {
+            ...(input.schedule),
+            transfer_limits: this.current().schedule.transfer_limits,
+          }
+        : input.schedule;
+    const errors = validateSchedule(proposed);
     if (errors.length > 0) {
       throw new ValidationException(
         'This fee schedule is not valid.',
@@ -215,7 +227,7 @@ export class PricingService implements OnModuleInit, OnModuleDestroy {
     const doc = await this.versionModel.create({
       version: (latest?.version ?? 0) + 1,
       status: PricingVersionStatus.PENDING,
-      schedule: normaliseSchedule(input.schedule as PricingSchedule),
+      schedule: normaliseSchedule(proposed as PricingSchedule),
       effective_from: effective,
       note: input.note?.trim() || null,
       proposed_by: actor,
@@ -239,7 +251,7 @@ export class PricingService implements OnModuleInit, OnModuleDestroy {
         'A fee change needs a second person: someone else must approve it.',
       );
     }
-    const errors = validateSchedule(doc.schedule);
+    const errors = validateSchedule(withLimits(doc.schedule));
     if (errors.length > 0) {
       throw new ValidationException(
         'This fee schedule is not valid.',
@@ -350,7 +362,7 @@ export class PricingService implements OnModuleInit, OnModuleDestroy {
       id: String(d._id),
       version: d.version,
       status: d.status,
-      schedule: d.schedule,
+      schedule: withLimits(d.schedule) as PricingSchedule,
       effective_from: d.effective_from,
       note: d.note,
       proposed_by: d.proposed_by,
