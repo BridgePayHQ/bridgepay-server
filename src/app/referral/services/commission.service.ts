@@ -2,7 +2,7 @@ import * as moment from 'moment';
 import { koboToNaira, nairaToKobo } from '@common/utils/money.util';
 import { HttpException, Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import { Model, Types } from 'mongoose';
 import { ConfigService } from '@nestjs/config';
 import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
 import {
@@ -19,8 +19,8 @@ import { User, UserDocument } from '../../users/schemas/user.schema';
 import {
   Referral,
   ReferralDocument,
+  ReferralPartyType,
   ReferralStatus,
-  ReferrerTier,
 } from '../schemas/referral.schema';
 import {
   ReferralEarning,
@@ -29,6 +29,22 @@ import {
   CommissionPeriod,
 } from '../schemas/referral-earning.schema';
 import { NotificationService } from '@app/notifications/notification.service';
+import {
+  Merchant,
+  MerchantDocument,
+} from '../../merchants/schemas/merchant.schema';
+import {
+  Withdrawal,
+  WithdrawalDocument,
+  WithdrawalStatus,
+} from '../../merchants/schemas/withdrawal.schema';
+import { bridgepayShareOfFee } from '../../merchants/fee-sweep';
+import {
+  HOT_RATE,
+  LOYALTY_RATE,
+  levelEarnsCommission,
+  tierEarnsCommission,
+} from '../referral-terms';
 
 @Injectable()
 export class CommissionService {
@@ -50,6 +66,10 @@ export class CommissionService {
     private readonly safeHavenService: SafeHavenService,
     private readonly configService: ConfigService,
     private readonly notificationService: NotificationService,
+    @InjectModel(Merchant.name)
+    private readonly merchantModel: Model<MerchantDocument>,
+    @InjectModel(Withdrawal.name)
+    private readonly withdrawalModel: Model<WithdrawalDocument>,
   ) {}
 
   /**
@@ -68,15 +88,98 @@ export class CommissionService {
     const isSteppedDown =
       referral.step_down_at != null && now >= referral.step_down_at;
 
-    if (isSteppedDown) {
-      const rate =
-        referral.referrer_tier === ReferrerTier.INSTITUTION ? 0.07 : 0.05;
-      return { rate, period: CommissionPeriod.LOYALTY };
-    }
+    // One rate for every referrer (the sheet has no institution rate).
+    return isSteppedDown
+      ? { rate: LOYALTY_RATE, period: CommissionPeriod.LOYALTY }
+      : { rate: HOT_RATE, period: CommissionPeriod.HOT };
+  }
 
-    const rate =
-      referral.referrer_tier === ReferrerTier.INSTITUTION ? 0.15 : 0.1;
-    return { rate, period: CommissionPeriod.HOT };
+  /**
+   * An interbank transfer by a referred account that is Tier 2 or 3: a
+   * person's BANK_TRANSFER, or a business's completed transfer or payout
+   * to another bank (its account level at SafeHaven).
+   */
+  private async earnsCommission(
+    referral: ReferralDocument,
+    transactionId: string,
+  ): Promise<boolean> {
+    if (referral.referee_type === ReferralPartyType.MERCHANT) {
+      if (!Types.ObjectId.isValid(transactionId)) return false;
+      const [w, merchant] = await Promise.all([
+        this.withdrawalModel
+          .findById(transactionId)
+          .select('merchant_id status fee_breakdown')
+          .lean(),
+        this.merchantModel
+          .findById(referral.referee_id)
+          .select('safehaven_kyc_level')
+          .lean(),
+      ]);
+      if (!w || w.merchant_id !== referral.referee_id) return false;
+      if (w.status !== WithdrawalStatus.COMPLETED) return false;
+      if (w.fee_breakdown?.internal) return false;
+      return levelEarnsCommission(merchant?.safehaven_kyc_level ?? null);
+    }
+    const [tx, referee] = await Promise.all([
+      this.transactionModel.findById(transactionId).select('type').lean(),
+      this.userModel.findById(referral.referee_id).select('tier').lean(),
+    ]);
+    if (tx?.type !== TransactionType.BANK_TRANSFER) return false;
+    return tierEarnsCommission(referee?.tier);
+  }
+
+  /**
+   * A referred business's fees reached the revenue account (a fee sweep
+   * completed and covered every fee earned before `coveredUntil`): pay the
+   * referrer's commission on each of its completed interbank transfers up to
+   * then. Each transfer is paid at most once (the earning's unique key).
+   */
+  async payForMerchantTransfers(
+    merchantId: string,
+    coveredUntil: Date,
+  ): Promise<number> {
+    const referral = await this.referralModel.findOne({
+      referee_id: merchantId,
+      referee_type: ReferralPartyType.MERCHANT,
+    });
+    if (!referral?.activated_at) return 0;
+    const transfers = await this.withdrawalModel
+      .find({
+        merchant_id: merchantId,
+        status: WithdrawalStatus.COMPLETED,
+        completed_at: { $gte: referral.activated_at, $lte: coveredUntil },
+        'fee_breakdown.internal': { $ne: true },
+      })
+      .select('_id amount_kobo fee_kobo fee_breakdown')
+      .sort({ completed_at: 1 })
+      .limit(500)
+      .lean();
+    if (transfers.length === 0) return 0;
+    const paid = new Set(
+      (
+        await this.earningModel
+          .find({
+            transaction_id: { $in: transfers.map((t) => String(t._id)) },
+          })
+          .select('transaction_id')
+          .lean()
+      ).map((e) => e.transaction_id),
+    );
+    let count = 0;
+    for (const t of transfers) {
+      const id = String(t._id);
+      if (paid.has(id)) continue;
+      const feeKobo = bridgepayShareOfFee(t);
+      if (feeKobo <= 0) continue;
+      await this.processTransactionCommission(
+        referral,
+        id,
+        koboToNaira(feeKobo),
+        t.amount_kobo,
+      );
+      count++;
+    }
+    return count;
   }
 
   /**
@@ -96,17 +199,35 @@ export class CommissionService {
     const bridgepayFeeKobo = nairaToKobo(bridgepayFeeNaira);
     if (bridgepayFeeKobo <= 0) return;
 
+    // The sheet pays on interbank transfers by Tier 2 and 3 users only (not
+    // book transfers, gifts or bills, whose fees are swept the same way).
+    if (!(await this.earnsCommission(referral, transactionId))) return;
+
     const commissionKobo = Math.round(bridgepayFeeKobo * rateInfo.rate);
     if (commissionKobo <= 0) return;
 
-
-    // 2. Fetch referrer's SafeHaven account and name for the transfer
-    const [referrerAccount, refereeUser] = await Promise.all([
-      this.accountModel.findOne({ user_id: referral.referrer_id }).lean(),
-      this.userModel
-        .findById(referral.referee_id)
-        .select('firstname lastname')
-        .lean(),
+    // 2. Where the commission goes (a person's wallet, or a business's
+    // account, booked into its General pocket) and who was referred.
+    const referrerIsMerchant =
+      referral.referrer_type === ReferralPartyType.MERCHANT;
+    const refereeIsMerchant =
+      referral.referee_type === ReferralPartyType.MERCHANT;
+    const [referrerAccount, refereeUser, refereeMerchant] = await Promise.all([
+      referrerIsMerchant
+        ? this.merchantModel
+            .findById(referral.referrer_id)
+            .select('account_number')
+            .lean()
+        : this.accountModel.findOne({ user_id: referral.referrer_id }).lean(),
+      refereeIsMerchant
+        ? Promise.resolve(null)
+        : this.userModel
+            .findById(referral.referee_id)
+            .select('firstname lastname')
+            .lean(),
+      refereeIsMerchant
+        ? this.merchantModel.findById(referral.referee_id).select('name').lean()
+        : Promise.resolve(null),
     ]);
 
     if (!referrerAccount?.account_number) {
@@ -116,9 +237,11 @@ export class CommissionService {
       return;
     }
 
-    const refereeName = refereeUser
-      ? `${refereeUser.firstname} ${refereeUser.lastname}`.trim()
-      : 'BridgePay User';
+    const refereeName = refereeMerchant?.name
+      ? refereeMerchant.name
+      : refereeUser
+        ? `${refereeUser.firstname} ${refereeUser.lastname}`.trim()
+        : 'BridgePay User';
     const narration =
       `Commission: Ref ${refereeName} - ${transactionId}`.substring(0, 100);
 
@@ -142,6 +265,14 @@ export class CommissionService {
         referral_id: referral._id.toString(),
         referrer_id: referral.referrer_id,
         referee_id: referral.referee_id,
+        referrer_type: referral.referrer_type ?? ReferralPartyType.USER,
+        referee_type: referral.referee_type ?? ReferralPartyType.USER,
+        // Shown to the referrer: a person's first name and initial, or the business.
+        referee_name: refereeMerchant?.name
+          ? refereeMerchant.name
+          : refereeUser
+            ? `${refereeUser.firstname} ${(refereeUser.lastname ?? '').charAt(0)}.`.trim()
+            : null,
         transaction_id: transactionId,
         transaction_amount_kobo: transactionAmountKobo,
         bridgepay_fee_kobo: bridgepayFeeKobo,
@@ -222,12 +353,14 @@ export class CommissionService {
       // sub-account, so their balance follows SafeHaven (a sync; mocked:
       // the amount is added to master once). commission_balance is not
       // involved: commissions are paid straight to the main balance.
-      const creditResult = await this.walletLedger.creditReceived(
-        referral.referrer_id,
-        payoutReference,
-        commissionKobo,
-        `referral commission ${payoutReference}`,
-      );
+      const creditResult = referrerIsMerchant
+        ? null
+        : await this.walletLedger.creditReceived(
+            referral.referrer_id,
+            payoutReference,
+            commissionKobo,
+            `referral commission ${payoutReference}`,
+          );
 
       if (creditResult) {
         await this.transactionModel.create({
@@ -262,10 +395,12 @@ export class CommissionService {
         this.referralModel.findByIdAndUpdate(referral._id, {
           $inc: { total_earnings_kobo: commissionKobo },
         }),
-        this.walletService.incrementTotalCommissionEarned(
-          referral.referrer_id,
-          commissionKobo,
-        ),
+        referrerIsMerchant
+          ? Promise.resolve()
+          : this.walletService.incrementTotalCommissionEarned(
+              referral.referrer_id,
+              commissionKobo,
+            ),
       ]);
 
       this.logger.log(

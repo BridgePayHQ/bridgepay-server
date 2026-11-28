@@ -21,8 +21,7 @@ import { IncomingTerms, incomingTerms } from '../organisation-terms';
 import { MerchantNotificationsService } from './merchant-notifications.service';
 import { MerchantNotificationType } from '../schemas/merchant-notification.schema';
 import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
-import { priceTransfer, type TransferFeeBreakdown } from '../transfer-pricing';
-import { startOfLagosWeek } from './merchant-transfer-limits.service';
+import type { TransferFeeBreakdown } from '../transfer-pricing';
 import {
   MerchantPendingCredit,
   MerchantPendingCreditDocument,
@@ -63,6 +62,11 @@ export interface RecordDonationInput {
   narration?: string | null;
   /** The sending bank, for a bank transfer (see payerBankCodeFrom). */
   payerBankCode?: string | null;
+  /**
+   * A bank transfer: the bank partner's charge on it as SafeHaven reported it,
+   * taken from the payment before the purpose is credited.
+   */
+  bankChargeKobo?: number;
 }
 
 /**
@@ -123,10 +127,10 @@ export class DonationsService {
       input.merchantId,
       input.purposeId,
     );
-    const feeBreakdown = await this.giftFee(
-      input.merchantId,
+    const feeBreakdown = this.inflowFee(
       input.amountKobo,
       input.source,
+      input.bankChargeKobo ?? 0,
     );
     const feeKobo = feeBreakdown.total_kobo;
     const netKobo = input.amountKobo - feeKobo;
@@ -236,6 +240,8 @@ export class DonationsService {
     narration?: string;
     /** SafeHaven flagged it as money coming back from a transfer. */
     isReversal?: boolean;
+    /** SafeHaven's fee on the credit, in naira, as the webhook reported it. */
+    feesNaira?: number;
   }): Promise<boolean> {
     let merchant: MerchantDocument | null = null;
     if (params.safehavenAccountId) {
@@ -252,6 +258,10 @@ export class DonationsService {
     const merchantId = merchant._id.toString();
 
     const claimedKobo = Math.round((params.amountNaira ?? 0) * 100);
+    const claimedFeeKobo = Math.max(
+      0,
+      Math.round((Number(params.feesNaira) || 0) * 100),
+    );
     const reference =
       params.reference ?? params.sessionId ?? params.transactionId ?? null;
 
@@ -271,6 +281,7 @@ export class DonationsService {
         providerReference: reference,
         narration: params.narration ?? null,
         payerBankCode: payerBankCodeFrom(params.sessionId),
+        bankChargeKobo: claimedFeeKobo,
       });
       return true;
     }
@@ -293,6 +304,7 @@ export class DonationsService {
             session_id: params.sessionId ?? null,
             transaction_id: params.transactionId ?? null,
             claimed_amount_kobo: Math.max(0, claimedKobo),
+            claimed_fee_kobo: claimedFeeKobo,
             payer_name: params.payerName ?? null,
             narration: params.narration ?? null,
             status: PendingCreditStatus.PENDING,
@@ -344,8 +356,12 @@ export class DonationsService {
               `Credit ${pending.reference} for merchant ${pending.merchant_id}: webhook claimed ${pending.claimed_amount_kobo} kobo, SafeHaven shows ${amountKobo}; booking SafeHaven's amount`,
             );
           }
-          const { bookingKey, giftReference, returnedTransfer } =
-            statementBooking(match);
+          const {
+            bookingKey,
+            giftReference,
+            returnedTransfer,
+            commissionReference,
+          } = statementBooking(match);
           if (returnedTransfer || pending.is_reversal) {
             // A bank sending back one of our own transfers: booking it as a
             // payment would count it twice (it may also be refunded).
@@ -389,13 +405,21 @@ export class DonationsService {
                 (match.narration ?? '').match(NARRATION_PURPOSE_TAG)?.[1] ??
                 null,
               amountKobo,
-              source: DonationSource.TRANSFER,
-              donorName: pending.payer_name,
+              // A referral commission from BridgePay, or a payment.
+              source: commissionReference
+                ? DonationSource.COMMISSION
+                : DonationSource.TRANSFER,
+              donorName: commissionReference
+                ? 'BridgePay referral commission'
+                : pending.payer_name,
               providerReference: bookingKey,
               narration: match.narration ?? null,
               payerBankCode: payerBankCodeFrom(
                 match.sessionId ?? pending.session_id,
               ),
+              // SafeHaven's fee: from the statement line when it carries one,
+              // else the webhook's figure (as for consumer credits).
+              bankChargeKobo: statementFeeKobo(match, pending.claimed_fee_kobo),
             });
           } else {
             this.logger.log(
@@ -620,29 +644,29 @@ export class DonationsService {
   // ─── Helpers ──────────────────────────────────────────────────────────────
 
   /**
-   * The organisation-paid fee on money received, by the same pricing sheet
-   * as transfers (transfer-pricing.ts): a gift from the BridgePay app is
-   * BridgePay to BridgePay (free up to ₦1,000, then ₦5); a bank transfer
-   * from another bank is interbank, by the organisation's tier this week
-   * (its bank-transfer gifts since Monday, Lagos). Never more than the gift.
+   * The fee on money received, from the pricing sheet ("INFLOW"): BridgePay
+   * takes nothing. A bank transfer loses only the bank partner's own charge,
+   * as SafeHaven reported it; a gift from the BridgePay app arrives whole
+   * (its 1% fee was the donor's, on top of the gift: GivingService).
    */
-  private async giftFee(
-    merchantId: string,
+  private inflowFee(
     amountKobo: number,
     source: DonationSource,
-  ): Promise<TransferFeeBreakdown> {
+    bankChargeKobo: number,
+  ): TransferFeeBreakdown {
     const internal = source === DonationSource.APP;
-    const sentThisWeek = internal
+    const bank = internal
       ? 0
-      : await this.donationModel.countDocuments({
-          merchant_id: merchantId,
-          source: DonationSource.TRANSFER,
-          created_at: { $gte: startOfLagosWeek() },
-        });
-    const priced = priceTransfer(amountKobo, { internal, sentThisWeek });
-    if (priced.total_kobo <= amountKobo) return priced;
-    // A gift smaller than its fee keeps nothing back beyond the gift itself.
-    return { ...priced, total_kobo: amountKobo };
+      : Math.max(0, Math.min(amountKobo, Math.round(bankChargeKobo)));
+    return {
+      tier: null,
+      internal,
+      bank_fee_kobo: bank,
+      vat_kobo: 0,
+      bridgepay_fee_kobo: 0,
+      total_kobo: bank,
+      charged_by_bank: true,
+    };
   }
 
   private async resolvePurpose(
@@ -766,4 +790,16 @@ export class DonationsService {
 function csvCell(value: string): string {
   const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
   return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+
+/** SafeHaven's fee on a credit: the statement line's, else the webhook's. */
+function statementFeeKobo(
+  line: { fees?: unknown },
+  claimedFeeKobo: number | null | undefined,
+): number {
+  const fees = line.fees;
+  if (typeof fees === 'number' && Number.isFinite(fees)) {
+    return Math.max(0, Math.round(fees * 100));
+  }
+  return Math.max(0, claimedFeeKobo ?? 0);
 }

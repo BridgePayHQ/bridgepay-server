@@ -31,9 +31,22 @@ describe('FeeService', () => {
     expect(fee(TierLevel.TIER_3, TransactionType.BANK_TRANSFER, 20_000, true)).toBe(5);
   });
 
+  // BridgePay's part of the pricing sheet's interbank rows (the bank partner's
+  // fee and VAT are SafeHaven's, read from its answer).
   it('a bank transfer to another bank keeps its tier price', () => {
     expect(fee(TierLevel.TIER_1, TransactionType.BANK_TRANSFER, 20_000)).toBe(5);
+    expect(fee(TierLevel.TIER_1, TransactionType.BANK_TRANSFER, 50_001)).toBe(10);
+    expect(fee(TierLevel.TIER_2, TransactionType.BANK_TRANSFER, 10_000)).toBe(5);
     expect(fee(TierLevel.TIER_2, TransactionType.BANK_TRANSFER, 20_000)).toBe(10);
-    expect(fee(TierLevel.TIER_3, TransactionType.BANK_TRANSFER, 20_000)).toBe(15);
+    expect(fee(TierLevel.TIER_2, TransactionType.BANK_TRANSFER, 50_001)).toBe(15);
+    expect(fee(TierLevel.TIER_3, TransactionType.BANK_TRANSFER, 20_000)).toBe(10);
+    expect(fee(TierLevel.TIER_3, TransactionType.BANK_TRANSFER, 1_000_001)).toBe(25);
+    expect(fee(TierLevel.TIER_3, TransactionType.BANK_TRANSFER, 2_500_001)).toBe(30);
+  });
+
+  it('a business tier prices as its level', () => {
+    expect(fee(TierLevel.BUSINESS_1, TransactionType.BANK_TRANSFER, 20_000)).toBe(5);
+    expect(fee(TierLevel.BUSINESS_2, TransactionType.BANK_TRANSFER, 20_000)).toBe(10);
+    expect(fee(TierLevel.BUSINESS_3, TransactionType.BANK_TRANSFER, 2_500_001)).toBe(30);
   });
 });

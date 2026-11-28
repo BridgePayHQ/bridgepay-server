@@ -87,20 +87,24 @@ import {
   MerchantFeeSweep,
   MerchantFeeSweepSchema,
 } from './schemas/merchant-fee-sweep.schema';
+import { pricingStubProvider } from '../pricing/pricing.testing';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { ReferralService } from '../referral/services/referral.service';
 
 jest.setTimeout(120_000);
 
 const STAFF_ID = new Types.ObjectId().toString();
 const ACCOUNT_NUMBER = '9978777577';
 /**
- * The fee on a gift paid by bank transfer: interbank Tier 1 on the pricing
- * sheet (₦10 bank fee + ₦0.75 VAT + ₦5 BridgePay fee), as for transfers.
+ * The fee on a gift paid by bank transfer: BridgePay takes nothing from money
+ * received (pricing sheet, INFLOW); only the bank partner's own charge, as
+ * SafeHaven reports it on the statement line (₦10 in these tests), is taken.
  */
-const GIFT_FEE = 1_575;
+const GIFT_FEE = 1_000;
 /** What the purpose receives from a bank-transfer gift of `naira`. */
 const net = (naira: number) => naira * 100 - GIFT_FEE;
-/** Mocked business-tier payout fee: ₦25 → 2,500 kobo. */
-const PAYOUT_FEE_KOBO = 2_500;
+/** A payout to the settlement account: interbank, Tier 1 (₦10 + ₦0.75 + ₦5). */
+const PAYOUT_FEE_KOBO = 1_575;
 /** Interbank, Tier 1 on the pricing sheet: ₦10 bank fee + ₦0.75 VAT + ₦5. */
 const TRANSFER_FEE_KOBO = 1_575;
 
@@ -152,6 +156,8 @@ describe('Merchant ledger (integration)', () => {
         _id: `tx-${payload.reference}`,
         type: 'Credit',
         amount: payload.amountNaira,
+        // The bank partner's charge on the credit, as SafeHaven reports it.
+        fees: GIFT_FEE / 100,
         paymentReference: payload.reference,
         narration: `Internal Fund Transfer|${payload.narration ?? ''}|${payload.reference}`,
       });
@@ -164,7 +170,7 @@ describe('Merchant ledger (integration)', () => {
   const config: Record<string, string> = {
     SAFEHAVEN_BANK_CODE: BRIDGEPAY_BANK_CODE,
     SAFEHAVEN_MOCK_ENABLED: 'false',
-    MERCHANT_FEE_SWEEP_ENABLED: 'true',
+    MERCHANT_FEE_SWEEP_ENABLED: 'false',
     SAFEHAVEN_REVENUE_ACCOUNT: '0119999999',
   };
 
@@ -193,6 +199,12 @@ describe('Merchant ledger (integration)', () => {
         ]),
       ],
       providers: [
+        { provide: EventEmitter2, useValue: { emit: jest.fn() } },
+        {
+          provide: ReferralService,
+          useValue: { setupMerchantReferral: jest.fn().mockResolvedValue(undefined) },
+        },
+        pricingStubProvider,
         DonationsService,
         WithdrawalsService,
         MerchantActivityService,
@@ -367,7 +379,7 @@ describe('Merchant ledger (integration)', () => {
   // ─── Donations ────────────────────────────────────────────────────────────
 
   describe('webhook credits', () => {
-    it('credits the purpose the net of the organisation-paid fee and notifies once', async () => {
+    it('credits the purpose the payment less the bank’s own charge, and notifies once', async () => {
       const handled = await creditViaWebhook({
         creditAccountNumber: ACCOUNT_NUMBER,
         amountNaira: 100,
@@ -378,7 +390,7 @@ describe('Merchant ledger (integration)', () => {
       await settle();
 
       expect(handled).toBe(true);
-      // ₦100 less the ₦15.75 interbank fee: 8,425 kobo credited.
+      // ₦100 less SafeHaven's ₦10 charge; BridgePay takes nothing.
       expect(await balanceOf(general._id)).toBe(net(100));
       const [donation] = await donationModel.find({}).lean();
       expect(donation).toMatchObject({
@@ -432,51 +444,53 @@ describe('Merchant ledger (integration)', () => {
       expect(await balanceOf(general._id)).toBe(net(100));
     });
 
-    it('prices gifts like transfers: BridgePay to BridgePay, or interbank', async () => {
-      // From the BridgePay app: free up to ₦1,000, then ₦5 whatever the size.
-      const small = await donations.record({
-        merchantId: merchant._id.toString(),
-        amountKobo: 100_000,
-        source: DonationSource.APP,
-        donorName: 'Ada Okoro',
-      });
-      const large = await donations.record({
+    it('takes nothing for BridgePay from money received', async () => {
+      // From the BridgePay app: the donor paid the fee on top, so the
+      // organisation gets the whole gift, whatever its size.
+      const app = await donations.record({
         merchantId: merchant._id.toString(),
         amountKobo: 100_000_000,
         source: DonationSource.APP,
         donorName: 'Big Giver',
       });
-      expect(small.fee_kobo).toBe(0);
-      expect(large.fee_kobo).toBe(500);
-      expect(large.fee_breakdown).toMatchObject({ internal: true, tier: null });
+      expect(app.fee_kobo).toBe(0);
+      expect(app.net_kobo).toBe(100_000_000);
+      expect(app.fee_breakdown).toMatchObject({
+        internal: true,
+        bridgepay_fee_kobo: 0,
+      });
 
-      // By bank transfer: interbank, ₦15.75 at Tier 1, with its parts kept.
+      // By bank transfer: only the bank partner's charge, as SafeHaven
+      // reported it, and none of it BridgePay's.
       const bank = await donations.record({
         merchantId: merchant._id.toString(),
         amountKobo: 500_000,
         source: DonationSource.TRANSFER,
         donorName: 'Chidi Okeke',
+        bankChargeKobo: 5_000,
       });
-      expect(bank.fee_kobo).toBe(GIFT_FEE);
+      expect(bank.fee_kobo).toBe(5_000);
       expect(bank.fee_breakdown).toMatchObject({
-        tier: 'tier_1',
-        bank_fee_kobo: 1_000,
-        vat_kobo: 75,
-        bridgepay_fee_kobo: 500,
+        tier: null,
+        bank_fee_kobo: 5_000,
+        vat_kobo: 0,
+        bridgepay_fee_kobo: 0,
+        charged_by_bank: true,
       });
 
-      // Never more than the gift: a ₦10 transfer keeps ₦10, not ₦15.75.
+      // Never more than the payment.
       const tiny = await donations.record({
         merchantId: merchant._id.toString(),
         amountKobo: 1_000,
         source: DonationSource.TRANSFER,
         donorName: 'Tiny',
+        bankChargeKobo: 5_000,
       });
       expect(tiny.fee_kobo).toBe(1_000);
       expect(tiny.net_kobo).toBe(0);
 
       expect(await balanceOf(general._id)).toBe(
-        100_000 + (100_000_000 - 500) + (500_000 - GIFT_FEE),
+        100_000_000 + (500_000 - 5_000),
       );
     });
 
@@ -510,6 +524,7 @@ describe('Merchant ledger (integration)', () => {
         _id: 'tx-forged-1',
         type: 'Credit',
         amount: 100,
+        fees: GIFT_FEE / 100,
         paymentReference: 'forged-1',
       });
       await pendingCreditModel.updateOne(
@@ -539,6 +554,7 @@ describe('Merchant ledger (integration)', () => {
         _id: 'tx-real',
         type: 'Credit',
         amount: 100_000,
+        fees: GIFT_FEE / 100,
         paymentReference: 'pay-real',
         sessionId: '000015261001062525582392359896',
         narration: 'Gift',
@@ -575,6 +591,7 @@ describe('Merchant ledger (integration)', () => {
         _id: 'tx-old',
         type: 'Credit',
         amount: 5_000,
+        fees: GIFT_FEE / 100,
         paymentReference: 'pay-old',
         sessionId: '000015261001062525582392350000',
       });
@@ -600,6 +617,7 @@ describe('Merchant ledger (integration)', () => {
         _id: 'tx-untagged',
         type: 'Credit',
         amount: 300,
+        fees: GIFT_FEE / 100,
         paymentReference: 'pay-untagged',
         narration: 'Offering',
       });
@@ -619,6 +637,7 @@ describe('Merchant ledger (integration)', () => {
         _id: 'tx-app-gift',
         type: 'Credit',
         amount: 2_000,
+        fees: GIFT_FEE / 100,
         paymentReference: giftRef,
         narration: `BridgePay gift|${giftRef}`,
       });
@@ -642,7 +661,8 @@ describe('Merchant ledger (integration)', () => {
         providerReference: giftRef,
       });
       expect(await donationModel.countDocuments({})).toBe(1);
-      expect(await balanceOf(building._id)).toBe(200_000 - 500);
+      // The whole gift: its fee was the donor's, paid on top.
+      expect(await balanceOf(building._id)).toBe(200_000);
     });
 
     it('holds a credit SafeHaven flags as a reversal instead of booking it', async () => {
@@ -650,6 +670,7 @@ describe('Merchant ledger (integration)', () => {
         _id: 'tx-rev-flag',
         type: 'Credit',
         amount: 800,
+        fees: GIFT_FEE / 100,
         paymentReference: 'pay-rev-flag',
         narration: 'Returned',
       });
@@ -761,14 +782,14 @@ describe('Merchant ledger (integration)', () => {
       await settle();
 
       // Not refunded: the money stays held, and a person checks it.
-      expect(await balanceOf(general._id)).toBe(100_000 - 52_500);
+      expect(await balanceOf(general._id)).toBe(100_000 - (50_000 + PAYOUT_FEE_KOBO));
       const held = await withdrawalModel.findOne({}).lean();
       expect(held!.status).toBe(WithdrawalStatus.NEEDS_REVIEW);
       expect(held!.provider_session_id).toBe('sess-accepted');
     });
 
     it('a refund never disappears into a deleted pocket', async () => {
-      await fund(building._id, 52_500);
+      await fund(building._id, (50_000 + PAYOUT_FEE_KOBO));
       const quote = await quoteFor(building._id, 50_000);
       transfers.transfer.mockResolvedValueOnce({
         status: 'Processing',
@@ -795,7 +816,7 @@ describe('Merchant ledger (integration)', () => {
       await withdrawals.applyTransferWebhook(w.reference, 'Failed');
       await settle();
       const pocket = await purposeModel.findById(building._id).lean();
-      expect(pocket!.balance_kobo).toBe(52_500);
+      expect(pocket!.balance_kobo).toBe((50_000 + PAYOUT_FEE_KOBO));
       expect(pocket!.status).toBe(PurposeStatus.ACTIVE);
     });
 
@@ -809,13 +830,14 @@ describe('Merchant ledger (integration)', () => {
       );
       await settle();
       expect(sent.status).toBe('completed');
-      expect(await balanceOf(general._id)).toBe(100_000 - 52_500);
+      expect(await balanceOf(general._id)).toBe(100_000 - (50_000 + PAYOUT_FEE_KOBO));
 
       // The bank sends it back: a credit naming our transfer reference.
       statement.push({
         _id: 'tx-return',
         type: 'Credit',
         amount: 500,
+        fees: GIFT_FEE / 100,
         paymentReference: 'NIP-RET-1',
         narration: `REVERSAL|${sent.reference}`,
       });
@@ -825,7 +847,7 @@ describe('Merchant ledger (integration)', () => {
         reference: 'NIP-RET-1',
       });
       expect(await donationModel.countDocuments({})).toBe(0);
-      expect(await balanceOf(general._id)).toBe(100_000 - 52_500);
+      expect(await balanceOf(general._id)).toBe(100_000 - (50_000 + PAYOUT_FEE_KOBO));
       const held = await pendingCreditModel.findOne({ reference: 'NIP-RET-1' });
       expect(held!.status).toBe(PendingCreditStatus.NEEDS_REVIEW);
       expect(held!.last_error).toContain(sent.reference);
@@ -838,7 +860,7 @@ describe('Merchant ledger (integration)', () => {
             returned_transfer: expect.objectContaining({
               id: sent.id,
               status: 'completed',
-              total_debit_kobo: 52_500,
+              total_debit_kobo: (50_000 + PAYOUT_FEE_KOBO),
             }) as object,
           }),
         ]),
@@ -851,7 +873,7 @@ describe('Merchant ledger (integration)', () => {
         'reversed',
         'Beneficiary bank returned the funds',
       );
-      expect(done).toMatchObject({ status: 'reversed', refunded_kobo: 52_500 });
+      expect(done).toMatchObject({ status: 'reversed', refunded_kobo: (50_000 + PAYOUT_FEE_KOBO) });
       expect(await balanceOf(general._id)).toBe(100_000);
       expect(
         (await pendingCreditModel.findOne({ reference: 'NIP-RET-1' }))!.status,
@@ -889,7 +911,7 @@ describe('Merchant ledger (integration)', () => {
       await expect(
         recovery.resolveWithdrawal(w.id, 'admin', 'refund', 'looks failed'),
       ).rejects.toThrow('SafeHaven says this transfer was paid');
-      expect(await balanceOf(general._id)).toBe(100_000 - 52_500);
+      expect(await balanceOf(general._id)).toBe(100_000 - (50_000 + PAYOUT_FEE_KOBO));
 
       // SafeHaven says it failed: refunded.
       transfers.getStatus.mockResolvedValueOnce({ status: 'Failed' });
@@ -916,7 +938,7 @@ describe('Merchant ledger (integration)', () => {
       await settle();
 
       expect(result.status).toBe('completed');
-      expect(await balanceOf(general._id)).toBe(100_000 - 52_500);
+      expect(await balanceOf(general._id)).toBe(100_000 - (50_000 + PAYOUT_FEE_KOBO));
       expect(transfers.transfer).toHaveBeenCalledWith(
         expect.objectContaining({
           amount: 500,
@@ -968,7 +990,7 @@ describe('Merchant ledger (integration)', () => {
         ),
       ).rejects.toThrow(/couldn’t confirm with the bank/);
 
-      expect(await balanceOf(general._id)).toBe(100_000 - 52_500);
+      expect(await balanceOf(general._id)).toBe(100_000 - (50_000 + PAYOUT_FEE_KOBO));
       const [w] = await withdrawalModel.find({}).lean();
       expect(w.status).toBe(WithdrawalStatus.NEEDS_REVIEW);
       expect(w.review_reason).toMatch(/no definite answer.*ECONNRESET/);
@@ -1000,7 +1022,7 @@ describe('Merchant ledger (integration)', () => {
         ),
       ).rejects.toThrow(/couldn’t confirm with the bank/);
 
-      expect(await balanceOf(general._id)).toBe(100_000 - 52_500);
+      expect(await balanceOf(general._id)).toBe(100_000 - (50_000 + PAYOUT_FEE_KOBO));
       const [w] = await withdrawalModel.find({}).lean();
       expect(w.status).toBe(WithdrawalStatus.NEEDS_REVIEW);
     });
@@ -1018,7 +1040,7 @@ describe('Merchant ledger (integration)', () => {
           .create(STAFF_ID, { quote_id: quote.quote_id, pin: '1234' }, key)
           .catch(() => undefined);
       }
-      expect(await balanceOf(general._id)).toBe(200_000 - 2 * 52_500);
+      expect(await balanceOf(general._id)).toBe(200_000 - 2 * (50_000 + PAYOUT_FEE_KOBO));
       const [first, second] = await withdrawalModel
         .find({})
         .sort({ created_at: 1 })
@@ -1034,7 +1056,7 @@ describe('Merchant ledger (integration)', () => {
       expect(transfers.getStatus).toHaveBeenCalledWith({
         paymentReference: first.reference,
       });
-      expect(await balanceOf(general._id)).toBe(200_000 - 2 * 52_500);
+      expect(await balanceOf(general._id)).toBe(200_000 - 2 * (50_000 + PAYOUT_FEE_KOBO));
       const after = await withdrawalModel
         .find({})
         .sort({ created_at: 1 })
@@ -1073,7 +1095,7 @@ describe('Merchant ledger (integration)', () => {
       await withdrawals.applyTransferWebhook(pending.reference, 'Failed');
       w = await withdrawalModel.findOne({ reference: pending.reference });
       expect(w!.status).toBe(WithdrawalStatus.COMPLETED);
-      expect(await balanceOf(general._id)).toBe(100_000 - 52_500);
+      expect(await balanceOf(general._id)).toBe(100_000 - (50_000 + PAYOUT_FEE_KOBO));
     });
 
     it('refunds when the failure came before the transfer was even requested', async () => {
@@ -1120,7 +1142,7 @@ describe('Merchant ledger (integration)', () => {
 
       expect(again.id).toBe(first.id);
       expect(await withdrawalModel.countDocuments({})).toBe(1);
-      expect(await balanceOf(general._id)).toBe(100_000 - 52_500);
+      expect(await balanceOf(general._id)).toBe(100_000 - (50_000 + PAYOUT_FEE_KOBO));
       expect(transfers.transfer).toHaveBeenCalledTimes(1);
     });
 
@@ -1151,7 +1173,7 @@ describe('Merchant ledger (integration)', () => {
       expect(fulfilled).toHaveLength(1);
       expect(rejected).toHaveLength(1);
       expect(rejected[0].reason).toBeInstanceOf(BaseException);
-      expect(await balanceOf(general._id)).toBe(60_000 - 42_500);
+      expect(await balanceOf(general._id)).toBe(60_000 - (40_000 + PAYOUT_FEE_KOBO));
       // Both attempts leave a record; only one ever debited.
       expect(
         await withdrawalModel.countDocuments({
@@ -1210,7 +1232,7 @@ describe('Merchant ledger (integration)', () => {
           'idem-5',
         ),
       ).rejects.toThrow('already been used');
-      expect(await balanceOf(general._id)).toBe(100_000 - 52_500);
+      expect(await balanceOf(general._id)).toBe(100_000 - (50_000 + PAYOUT_FEE_KOBO));
     });
 
     it('a confirmed reversal refunds a pending payout exactly once', async () => {
@@ -1228,7 +1250,7 @@ describe('Merchant ledger (integration)', () => {
         'idem-6',
       );
       expect(pending.status).toBe('processing');
-      expect(await balanceOf(general._id)).toBe(47_500);
+      expect(await balanceOf(general._id)).toBe(100_000 - (50_000 + PAYOUT_FEE_KOBO));
 
       await withdrawals.applyTransferWebhook(pending.reference, 'Reversed');
       await withdrawals.applyTransferWebhook(pending.reference, 'Reversed');
@@ -1539,15 +1561,23 @@ describe('Merchant ledger (integration)', () => {
     beforeAll(() => {
       sweeps = moduleRef.get(MerchantFeeSweepService);
     });
+    beforeEach(() => {
+      config.MERCHANT_FEE_SWEEP_ENABLED = 'true';
+    });
+    afterEach(() => {
+      config.MERCHANT_FEE_SWEEP_ENABLED = 'false';
+    });
     const holds = (naira: number) =>
       accounts.getAccount.mockResolvedValue({ accountBalance: naira });
     /**
-     * 70 bank-transfer gifts of ₦1,000: ₦1,102.50 of fees (70 × ₦15.75),
-     * enough for one sweep (the minimum is ₦1,000).
+     * 70 bank-transfer gifts of ₦1,000 booked under the earlier pricing, when
+     * BridgePay kept ₦15.75 of each: ₦1,102.50 earned, enough for one sweep
+     * (the minimum is ₦1,000). Fees from then are still BridgePay's.
      */
     const GIFTS = 70;
-    const EARNED = GIFTS * GIFT_FEE; // 110,250 kobo
-    const TO_PURPOSES = GIFTS * net(1_000);
+    const OLD_GIFT_FEE = 1_575;
+    const EARNED = GIFTS * OLD_GIFT_FEE; // 110,250 kobo
+    const TO_PURPOSES = GIFTS * (100_000 - OLD_GIFT_FEE);
     const giveSeventy = async (tag: string) => {
       for (let i = 0; i < GIFTS; i++) {
         await donations.record({
@@ -1556,9 +1586,34 @@ describe('Merchant ledger (integration)', () => {
           source: DonationSource.TRANSFER,
           donorName: 'Chidi Okeke',
           providerReference: `${tag}-${i}`,
+          bankChargeKobo: OLD_GIFT_FEE,
         });
       }
+      // As the earlier pricing booked them: no "charged by the bank" mark.
+      await donationModel.updateMany(
+        { provider_reference: { $regex: `^${tag}-` } },
+        { $unset: { 'fee_breakdown.charged_by_bank': '' } },
+      );
     };
+
+    it('never sweeps the bank’s own charge on money received', async () => {
+      for (let i = 0; i < GIFTS; i++) {
+        await donations.record({
+          merchantId: merchant._id.toString(),
+          amountKobo: 100_000,
+          source: DonationSource.TRANSFER,
+          donorName: 'Chidi Okeke',
+          providerReference: `sweep-new-${i}`,
+          bankChargeKobo: OLD_GIFT_FEE,
+        });
+      }
+      holds(GIFTS * 1_000);
+
+      expect(await sweeps.sweepOne(merchant._id.toString())).toMatchObject({
+        swept: false,
+      });
+      expect(transfers.transfer).not.toHaveBeenCalled();
+    });
 
     it('sends one sweep when two start at once (the 02:00 run and an operator)', async () => {
       await giveSeventy('sweep-race');
@@ -1660,6 +1715,53 @@ describe('Merchant ledger (integration)', () => {
       });
     });
 
+    it('sweeps a completed transfer’s BridgePay fee at once, labelled with the transfer', async () => {
+      await purposeModel.updateOne(
+        { _id: general._id },
+        { $set: { balance_kobo: 100_000 } },
+      );
+      transfers.nameEnquiry.mockResolvedValue({
+        sessionId: 'sess-x',
+        accountName: 'GRACE CHAPEL LAGOS',
+      });
+      transfers.transfer.mockResolvedValue({
+        status: 'Completed',
+        sessionId: 'sess-out',
+      });
+      const quote = await withdrawals.quote(STAFF_ID, {
+        purpose_id: general._id.toString(),
+        amount_kobo: 50_000,
+      });
+      // After the payout SafeHaven holds what the purpose is owed, plus
+      // BridgePay's ₦5 (₦10.75 of the ₦15.75 was the bank's own charge).
+      holds((100_000 - 51_575 + 500) / 100);
+
+      const payout = await withdrawals.create(
+        STAFF_ID,
+        { quote_id: quote.quote_id, pin: '1234' },
+        'sweep-after-transfer',
+      );
+      // The sweep runs in the background once the payout completes.
+      let sweep: { amount_kobo: number } | null = null;
+      for (let i = 0; i < 120 && !sweep; i++) {
+        await new Promise((r) => setTimeout(r, 25));
+        sweep = await moduleRef
+          .get<Model<{ source_reference: string | null; amount_kobo: number }>>(
+            getModelToken(MerchantFeeSweep.name),
+          )
+          .findOne({ source_reference: payout.reference })
+          .lean();
+      }
+
+      expect(sweep).toMatchObject({ amount_kobo: 500 });
+      const calls = transfers.transfer.mock.calls as [{ narration: string; amount: number }][];
+      const [feeCall] = calls[calls.length - 1];
+      expect(feeCall).toMatchObject({
+        narration: `BridgePay fee for ${payout.reference}`,
+        amount: 5,
+      });
+    });
+
     it('does nothing when switched off', async () => {
       config.MERCHANT_FEE_SWEEP_ENABLED = 'false';
       try {
@@ -1670,6 +1772,7 @@ describe('Merchant ledger (integration)', () => {
       } finally {
         config.MERCHANT_FEE_SWEEP_ENABLED = 'true';
       }
+      // A transfer completing with sweeping off moves nothing either.
     });
   });
 
@@ -1961,6 +2064,8 @@ describe('Merchant ledger (integration)', () => {
         vat_kobo: 75,
         bridgepay_fee_kobo: 500,
         total_kobo: TRANSFER_FEE_KOBO,
+        // Priced under the pricing version in force (the stub serves 1).
+        pricing_version: 1,
       });
 
       const toBridgePay = {
@@ -2157,14 +2262,14 @@ describe('Merchant ledger (integration)', () => {
 
   describe('crash windows and recovery', () => {
     // Fund through the ledger, not a raw $set, so reconciliation stays meaningful:
-    // a ₦1,005 gift from the BridgePay app nets exactly ₦1,000 after its ₦5 fee.
+    // a ₦1,000 gift from the BridgePay app arrives whole (the donor paid the fee).
     const fund = async (netKobo: number) => {
       if (netKobo !== 100_000)
         throw new Error('fund() is calibrated for 100_000');
       await donations.record({
         merchantId: merchant._id.toString(),
         purposeId: general._id.toString(),
-        amountKobo: 100_500,
+        amountKobo: 100_000,
         source: DonationSource.APP,
         donorName: 'Seed Giver',
       });
@@ -2286,7 +2391,7 @@ describe('Merchant ledger (integration)', () => {
       await recovery.pollProcessingWithdrawals();
       w = await withdrawalModel.findById(pending.id);
       expect(w!.status).toBe(WithdrawalStatus.COMPLETED);
-      expect(await balanceOf(general._id)).toBe(47_500);
+      expect(await balanceOf(general._id)).toBe(100_000 - (50_000 + PAYOUT_FEE_KOBO));
       expect(transfers.getStatus).toHaveBeenCalledWith({ sessionId: 'sess-p' });
     });
 
@@ -2309,7 +2414,7 @@ describe('Merchant ledger (integration)', () => {
         { quote_id: q2.quote_id, pin: '1234' },
         'poll-3',
       );
-      expect(await balanceOf(general._id)).toBe(100_000 - 2 * 22_500);
+      expect(await balanceOf(general._id)).toBe(100_000 - 2 * (20_000 + PAYOUT_FEE_KOBO));
 
       await ageBy(new Types.ObjectId(failing.id), 2 * 60_000);
       await ageBy(new Types.ObjectId(silent.id), 25 * 60 * 60_000);
@@ -2324,7 +2429,7 @@ describe('Merchant ledger (integration)', () => {
       expect(f!.status).toBe(WithdrawalStatus.FAILED);
       expect(s!.status).toBe(WithdrawalStatus.NEEDS_REVIEW);
       // Only the confirmed failure was refunded; the unknown one stays reserved.
-      expect(await balanceOf(general._id)).toBe(100_000 - 22_500);
+      expect(await balanceOf(general._id)).toBe(100_000 - (20_000 + PAYOUT_FEE_KOBO));
 
       // Operations later learn it was paid.
       const done = await recovery.resolveWithdrawal(
@@ -2334,7 +2439,7 @@ describe('Merchant ledger (integration)', () => {
         'SafeHaven support confirmed settlement',
       );
       expect(done.status).toBe('completed');
-      expect(await balanceOf(general._id)).toBe(100_000 - 22_500);
+      expect(await balanceOf(general._id)).toBe(100_000 - (20_000 + PAYOUT_FEE_KOBO));
       expect((await recovery.reconcile(merchant._id.toString())).ok).toBe(true);
     });
 
@@ -2409,7 +2514,7 @@ describe('Merchant ledger (integration)', () => {
       await donations.record({
         merchantId: merchant._id.toString(),
         purposeId: general._id.toString(),
-        amountKobo: 100_500,
+        amountKobo: 100_000,
         source: DonationSource.APP,
         donorName: 'Seed Giver',
       });
@@ -2427,7 +2532,7 @@ describe('Merchant ledger (integration)', () => {
         { quote_id: quote.quote_id, pin: '1234' },
         'race-settle',
       );
-      expect(await balanceOf(general._id)).toBe(100_000 - 22_500);
+      expect(await balanceOf(general._id)).toBe(100_000 - (20_000 + PAYOUT_FEE_KOBO));
 
       // The webhook and the status-query job each hold their own copy.
       const [copyA, copyB] = await Promise.all([

@@ -11,6 +11,8 @@ export enum DonationSource {
   APP = 'APP',
   /** Bank transfer into the organisation's account (SafeHaven credit webhook). */
   TRANSFER = 'TRANSFER',
+  /** A referral commission BridgePay paid this organisation (BPT-COM-…). */
+  COMMISSION = 'COMMISSION',
 }
 
 /**

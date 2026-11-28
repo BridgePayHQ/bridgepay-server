@@ -1,15 +1,24 @@
+import {
+  DEFAULT_SCHEDULE,
+  type FeeBand,
+  type PricingSchedule,
+} from '../pricing/pricing-schedule';
+
 /**
- * What a merchant pays to send money, from BridgePay's pricing sheet
- * ("OUTFLOW - Interbank Transfer" and "Transfer BridgePay-to-BridgePay").
- * All figures are kobo.
+ * What sending money costs, worked out from a fee schedule: the one in force
+ * in the database (PricingService, edited on the admin dashboard's Pricing
+ * page), or the code defaults in tests. One set of rules for both apps:
+ * personal banking (FeeService, which collects the BridgePay part) and
+ * business banking (merchant transfers and settlement payouts, which take
+ * the whole fee from the purpose). All figures are kobo.
  *
- * Interbank: the fee is the bank partner's fee, VAT on it (7.5%, rounded as
- * the sheet rounds it) and BridgePay's fee. Which row applies depends on the
- * organisation's tier, set by how many transfers it has sent this week, and
- * on the amount.
+ * Interbank: the bank partner's fee and VAT on it (an estimate of SafeHaven's
+ * charge, by amount) plus BridgePay's fee (by the sender's tier and amount).
+ * A personal user's tier is their KYC tier; a business's is its account's
+ * KYC level at SafeHaven (1–3).
  *
- * BridgePay to BridgePay (book to book): free up to ₦1,000, then ₦5. There
- * is no bank partner fee and no VAT.
+ * BridgePay to BridgePay (book to book): free up to a limit, then a flat fee;
+ * no bank partner fee and no VAT.
  */
 
 export enum TransferPricingTier {
@@ -26,62 +35,77 @@ export interface TransferFeeBreakdown {
   vat_kobo: number;
   bridgepay_fee_kobo: number;
   total_kobo: number;
+  /**
+   * Money received only: the fee is the bank partner's own charge as SafeHaven
+   * reported it (BridgePay takes nothing from inflows), so the fee sweep counts
+   * none of it as BridgePay's. Absent on gifts booked before this pricing.
+   */
+  charged_by_bank?: boolean;
+  /** The pricing version it was priced under (absent before versions existed). */
+  pricing_version?: number;
 }
 
-/** The sheet's "weekly volume count" bands, inclusive at the top. */
-const TIER_1_MAX_WEEKLY = 100_000;
-const TIER_2_MAX_WEEKLY = 500_000;
-
-const NAIRA = 100;
-const ONE_MILLION = 1_000_000 * NAIRA;
-
-interface Row {
-  /** Inclusive upper bound of the amount band; null = no upper bound. */
-  upToKobo: number | null;
-  bank: number;
-  vat: number;
-  bridgepay: number;
+function inBand<T extends { up_to_kobo: number | null }>(
+  bands: T[],
+  amountKobo: number,
+): T {
+  return (
+    bands.find((b) => b.up_to_kobo === null || amountKobo <= b.up_to_kobo) ??
+    bands[bands.length - 1]
+  );
 }
 
-const ROWS: Record<TransferPricingTier, Row[]> = {
-  [TransferPricingTier.TIER_1]: [
-    { upToKobo: ONE_MILLION, bank: 1_000, vat: 75, bridgepay: 500 },
-    // The sheet stops Tier 1 at ₦1M. Above that the Tier 2 "₦1M – Above"
-    // row is the only one written down, so it applies here too.
-    { upToKobo: null, bank: 1_500, vat: 113, bridgepay: 1_000 },
-  ],
-  [TransferPricingTier.TIER_2]: [
-    { upToKobo: ONE_MILLION, bank: 1_000, vat: 75, bridgepay: 1_000 },
-    { upToKobo: null, bank: 1_500, vat: 113, bridgepay: 1_000 },
-  ],
-  [TransferPricingTier.TIER_3]: [
-    { upToKobo: 5_000 * NAIRA, bank: 1_000, vat: 75, bridgepay: 500 },
-    { upToKobo: 10_000 * NAIRA, bank: 1_000, vat: 75, bridgepay: 1_000 },
-    { upToKobo: null, bank: 1_000, vat: 75, bridgepay: 1_500 },
-  ],
-};
-
-/** ₦1 – ₦1,000 is free between BridgePay accounts; above it, ₦5. */
-const INTERNAL_FREE_UP_TO_KOBO = 1_000 * NAIRA;
-const INTERNAL_FEE_KOBO = 500;
+/** A KYC level (1–3) as a pricing tier; unknown or out of range → nearest. */
+export function pricingTierForLevel(
+  level: number | null | undefined,
+): TransferPricingTier {
+  if (level !== null && level !== undefined && level >= 3)
+    return TransferPricingTier.TIER_3;
+  if (level === 2) return TransferPricingTier.TIER_2;
+  return TransferPricingTier.TIER_1;
+}
 
 /**
- * The tier for an organisation that has already sent `sentThisWeek`
- * transfers this week; the one being priced is counted too.
+ * BridgePay's own fee (its revenue) on an interbank transfer. A tier whose
+ * bands end below the amount uses Tier 3's bands for it.
  */
-export function pricingTierFor(sentThisWeek: number): TransferPricingTier {
-  const count = sentThisWeek + 1;
-  if (count <= TIER_1_MAX_WEEKLY) return TransferPricingTier.TIER_1;
-  if (count <= TIER_2_MAX_WEEKLY) return TransferPricingTier.TIER_2;
-  return TransferPricingTier.TIER_3;
+export function bridgepayInterbankFeeKobo(
+  tier: TransferPricingTier,
+  amountKobo: number,
+  schedule: PricingSchedule = DEFAULT_SCHEDULE,
+): number {
+  const fees = schedule.interbank_bridgepay_fee;
+  const own: FeeBand[] = fees[tier];
+  const top = own[own.length - 1]?.up_to_kobo ?? null;
+  const rows = top !== null && amountKobo > top ? fees.tier_3 : own;
+  return inBand(rows, amountKobo).fee_kobo;
+}
+
+/** BridgePay to BridgePay: free up to the allowance, then a flat fee. */
+export function bookTransferFeeKobo(
+  amountKobo: number,
+  schedule: PricingSchedule = DEFAULT_SCHEDULE,
+): number {
+  const book = schedule.book_transfer;
+  return amountKobo > book.free_up_to_kobo ? book.fee_kobo : 0;
+}
+
+/** The bank partner's fee and VAT on a transfer to another bank (an estimate). */
+export function bankChargeEstimate(
+  amountKobo: number,
+  schedule: PricingSchedule = DEFAULT_SCHEDULE,
+): { fee_kobo: number; vat_kobo: number } {
+  const band = inBand(schedule.bank_charge_estimate, amountKobo);
+  return { fee_kobo: band.fee_kobo, vat_kobo: band.vat_kobo };
 }
 
 export function priceTransfer(
   amountKobo: number,
-  options: { internal: boolean; sentThisWeek: number },
+  options: { internal: boolean; tier: TransferPricingTier },
+  schedule: PricingSchedule = DEFAULT_SCHEDULE,
 ): TransferFeeBreakdown {
   if (options.internal) {
-    const fee = amountKobo > INTERNAL_FREE_UP_TO_KOBO ? INTERNAL_FEE_KOBO : 0;
+    const fee = bookTransferFeeKobo(amountKobo, schedule);
     return {
       tier: null,
       internal: true,
@@ -92,16 +116,32 @@ export function priceTransfer(
     };
   }
 
-  const tier = pricingTierFor(options.sentThisWeek);
-  const row =
-    ROWS[tier].find((r) => r.upToKobo === null || amountKobo <= r.upToKobo) ??
-    ROWS[tier][ROWS[tier].length - 1];
+  const bank = bankChargeEstimate(amountKobo, schedule);
+  const bridgepay = bridgepayInterbankFeeKobo(
+    options.tier,
+    amountKobo,
+    schedule,
+  );
   return {
-    tier,
+    tier: options.tier,
     internal: false,
-    bank_fee_kobo: row.bank,
-    vat_kobo: row.vat,
-    bridgepay_fee_kobo: row.bridgepay,
-    total_kobo: row.bank + row.vat + row.bridgepay,
+    bank_fee_kobo: bank.fee_kobo,
+    vat_kobo: bank.vat_kobo,
+    bridgepay_fee_kobo: bridgepay,
+    total_kobo: bank.fee_kobo + bank.vat_kobo + bridgepay,
   };
+}
+
+/**
+ * The donor's fee on a gift from the BridgePay app to an organisation: a
+ * rate of the gift up to a cap, all of it BridgePay's. The organisation gets
+ * the whole gift.
+ */
+export function giftFeeKobo(
+  amountKobo: number,
+  schedule: PricingSchedule = DEFAULT_SCHEDULE,
+): number {
+  if (amountKobo <= 0) return 0;
+  const { rate_bps, cap_kobo } = schedule.gift;
+  return Math.min(cap_kobo, Math.round((amountKobo * rate_bps) / 10_000));
 }

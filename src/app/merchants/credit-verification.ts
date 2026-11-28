@@ -66,11 +66,16 @@ const OWN_TRANSFER_REFERENCE = /^BP[WS]-[0-9A-HJKMNP-TV-Z]{26}$/;
  * gift references is the BridgePay app's to book (with the donor's chosen
  * purpose and the app fee); the webhook path leaves it alone.
  */
+/** A referral commission paid from BridgePay's revenue account. */
+const COMMISSION_REFERENCE = /^BPT-COM-/;
+
 export function statementBooking(entry: StatementEntry): {
   bookingKey: string;
   giftReference: string | null;
   /** Money coming back from one of our transfers: never a payment. */
   returnedTransfer: string | null;
+  /** A referral commission BridgePay paid the organisation (BPT-COM-…). */
+  commissionReference: string | null;
 } {
   const candidates = [
     entry.paymentReference,
@@ -81,6 +86,8 @@ export function statementBooking(entry: StatementEntry): {
     giftReference: candidates.find((p) => GIFT_REFERENCE.test(p)) ?? null,
     returnedTransfer:
       candidates.find((p) => OWN_TRANSFER_REFERENCE.test(p)) ?? null,
+    commissionReference:
+      candidates.find((p) => COMMISSION_REFERENCE.test(p)) ?? null,
   };
 }
 

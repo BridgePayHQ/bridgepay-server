@@ -48,6 +48,10 @@ export class MerchantPendingCredit {
   @Prop({ required: true, validate: WHOLE_KOBO })
   claimed_amount_kobo: number;
 
+  /** SafeHaven's fee on the credit as the webhook reported it (kobo). */
+  @Prop({ type: Number, required: false, default: 0 })
+  claimed_fee_kobo: number;
+
   @Prop({ type: String, required: false, nullable: true, default: null })
   payer_name: string | null;
 

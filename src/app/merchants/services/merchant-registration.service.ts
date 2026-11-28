@@ -57,6 +57,7 @@ import {
 } from '../schemas/purpose.schema';
 import { CompleteMerchantRegistrationDto } from '../dtos/merchant-registration.dto';
 import { isSafeHavenMocked } from '../safehaven-mock';
+import { ReferralService } from '../../referral/services/referral.service';
 
 /** The record SafeHaven's sandbox returns, used when it is mocked in dev. */
 /**
@@ -191,6 +192,7 @@ export class MerchantRegistrationService {
   private readonly BCRYPT_ROUNDS = 10;
 
   constructor(
+    private readonly referrals: ReferralService,
     @InjectModel(RegistrationSession.name)
     private readonly sessionModel: Model<RegistrationSessionDocument>,
     @InjectModel(Merchant.name)
@@ -652,6 +654,12 @@ export class MerchantRegistrationService {
       throw err;
     }
 
+    // Its own referral code, and who referred it (if a code was given).
+    await this.referrals.setupMerchantReferral(
+      merchantId.toString(),
+      dto.referral_code,
+    );
+
     // SafeHaven corporate sub-account (best-effort; retried by
     // retryMissingCollectionAccounts if this fails).
     let accountNumber: string | null = null;
@@ -811,7 +819,8 @@ export class MerchantRegistrationService {
       return {
         at: h.created_at,
         // Older records logged SafeHaven's HTTP-200 refusals as successes.
-        outcome: refusal !== null && h.outcome === 'success' ? 'refused' : h.outcome,
+        outcome:
+          refusal !== null && h.outcome === 'success' ? 'refused' : h.outcome,
         error: h.error_message ?? refusal,
         environment: h.environment,
         account_number:
@@ -837,7 +846,9 @@ export class MerchantRegistrationService {
       state = 'needs_attention';
     } else {
       state = 'retrying';
-      const due = last ? last.getTime() + retryDelayMs(attempts) : now.getTime();
+      const due = last
+        ? last.getTime() + retryDelayMs(attempts)
+        : now.getTime();
       // The job runs every 10 minutes, so it picks the try up by then.
       nextRetryAt = new Date(Math.max(due, now.getTime()));
     }
@@ -872,7 +883,9 @@ export class MerchantRegistrationService {
       // error; SafeHaven's answer is still in the history.
       last_error:
         merchant.account_provision_error ??
-        (merchant.account_number ? null : (history.find((h) => h.error)?.error ?? null)),
+        (merchant.account_number
+          ? null
+          : (history.find((h) => h.error)?.error ?? null)),
       history,
     };
   }
@@ -935,7 +948,6 @@ export class MerchantRegistrationService {
       return this.readExistingAccount(merchant, existingId);
     }
 
-
     const owner = await this.merchantUserModel
       .findById(merchant.owner_id)
       .select('+identity_number');
@@ -976,7 +988,9 @@ export class MerchantRegistrationService {
           },
         },
       );
-      this.logger.log(`Collection account opened for merchant ${merchantId} on retry`);
+      this.logger.log(
+        `Collection account opened for merchant ${merchantId} on retry`,
+      );
       return {
         account_number: result.accountNumber,
         account_name: result.accountName,

@@ -83,6 +83,17 @@ export class GiveDto {
   share_email?: boolean;
 
   @ApiPropertyOptional({
+    description:
+      'The fee the donor was shown (GET /giving/fee). If prices changed since, the gift is refused with PRICE_CHANGED rather than charged differently.',
+    example: 5000,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  expected_fee_kobo?: number;
+
+  @ApiPropertyOptional({
     description: 'Short note for the organisation',
     example: 'For the building fund',
   })
@@ -95,4 +106,14 @@ export class GiveDto {
   @IsString()
   @Matches(/^\d{4}$/, { message: 'PIN must be 4 digits' })
   pin: string;
+}
+
+/** GET /giving/fee: what a gift of this amount costs the donor. */
+export class GiftFeeQueryDto {
+  @ApiProperty({ example: 500000, description: 'The gift, in kobo' })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100_000_000_000)
+  amount_kobo: number;
 }

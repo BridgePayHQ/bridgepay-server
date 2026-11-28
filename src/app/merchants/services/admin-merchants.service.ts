@@ -2,7 +2,7 @@ import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { Types } from 'mongoose';
-import type { PaginateModel } from 'mongoose';
+import type { Model, PaginateModel } from 'mongoose';
 import { ValidationException } from '@common/exceptions/validation.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
@@ -30,6 +30,11 @@ import { MerchantNotificationsService } from './merchant-notifications.service';
 import { MerchantActivityService } from './merchant-activity.service';
 import { MerchantNotificationType } from '../schemas/merchant-notification.schema';
 import { isSafeHavenMocked } from '../safehaven-mock';
+import { bridgepayShareOfFee } from '../fee-sweep';
+import {
+  MerchantFeeSweep,
+  MerchantFeeSweepDocument,
+} from '../schemas/merchant-fee-sweep.schema';
 
 /** The most of each kind listed for one month on the admin Transactions tab. */
 const TRANSACTIONS_PER_MONTH = 500;
@@ -60,6 +65,8 @@ export class AdminMerchantsService {
     private readonly safeHavenService: SafeHavenService,
     private readonly notifications: MerchantNotificationsService,
     private readonly activity: MerchantActivityService,
+    @InjectModel(MerchantFeeSweep.name)
+    private readonly sweepModel: Model<MerchantFeeSweepDocument>,
   ) {}
 
   /**
@@ -350,6 +357,25 @@ export class AdminMerchantsService {
         ...withdrawals.map((w) => w.purpose_id),
       ]),
     ]);
+    // Each transfer's fee sweep (BridgePay's part, to the revenue account).
+    const sweeps = await this.sweepModel
+      .find({
+        merchant_id: merchantId,
+        source_reference: { $in: withdrawals.map((w) => w.reference) },
+      })
+      .select('reference source_reference status amount_kobo completed_at')
+      .lean();
+    const sweepsBySource = new Map(
+      sweeps.map((x) => [
+        x.source_reference as string,
+        {
+          reference: x.reference,
+          status: String(x.status),
+          amount_kobo: x.amount_kobo,
+          completed_at: x.completed_at,
+        },
+      ]),
+    );
 
     const items = [
       ...donations.map((d) => ({
@@ -364,6 +390,8 @@ export class AdminMerchantsService {
         purpose: names.get(d.purpose_id) ?? 'Purpose',
         amount_kobo: d.amount_kobo,
         fee_kobo: d.fee_kobo,
+        ...inflowFeeParts(d),
+        fee_sweep: null,
         net_kobo: d.net_kobo,
         status: d.credited_at ? 'credited' : 'pending',
         reference: d.reference,
@@ -380,6 +408,9 @@ export class AdminMerchantsService {
         purpose: names.get(w.purpose_id) ?? 'Purpose',
         amount_kobo: w.amount_kobo,
         fee_kobo: w.fee_kobo,
+        bridgepay_fee_kobo: bridgepayShareOfFee(w),
+        bank_charge_kobo: Math.max(0, w.fee_kobo - bridgepayShareOfFee(w)),
+        fee_sweep: sweepsBySource.get(w.reference) ?? null,
         net_kobo: w.total_debit_kobo,
         status: String(w.status).toLowerCase(),
         reference: w.reference,
@@ -400,9 +431,22 @@ export class AdminMerchantsService {
         received_count: donations.length,
         sent_kobo: sum(paidOut),
         sent_count: paidOut.length,
+        // BridgePay's own fees only (its revenue); the bank partner's charge
+        // and VAT are SafeHaven's and shown apart.
         fees_kobo:
-          donations.reduce((t, d) => t + d.fee_kobo, 0) +
-          paidOut.reduce((t, w) => t + w.fee_kobo, 0),
+          donations.reduce(
+            (t, d) => t + inflowFeeParts(d).bridgepay_fee_kobo,
+            0,
+          ) + paidOut.reduce((t, w) => t + bridgepayShareOfFee(w), 0),
+        bank_charges_kobo:
+          donations.reduce(
+            (t, d) => t + inflowFeeParts(d).bank_charge_kobo,
+            0,
+          ) +
+          paidOut.reduce(
+            (t, w) => t + Math.max(0, w.fee_kobo - bridgepayShareOfFee(w)),
+            0,
+          ),
       },
       truncated:
         donations.length === TRANSACTIONS_PER_MONTH ||
@@ -422,4 +466,26 @@ export class AdminMerchantsService {
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * A payment received: BridgePay's part of its fee and the bank's. Under the
+ * pricing sheet BridgePay takes nothing from money received (the fee, if any,
+ * is the bank's own charge); gifts booked before it kept BridgePay's fee.
+ */
+function inflowFeeParts(d: {
+  fee_kobo: number;
+  fee_breakdown?: {
+    charged_by_bank?: boolean;
+    bridgepay_fee_kobo?: number;
+  } | null;
+}): { bridgepay_fee_kobo: number; bank_charge_kobo: number } {
+  if (d.fee_breakdown?.charged_by_bank) {
+    const bridgepay = d.fee_breakdown.bridgepay_fee_kobo ?? 0;
+    return {
+      bridgepay_fee_kobo: bridgepay,
+      bank_charge_kobo: d.fee_kobo - bridgepay,
+    };
+  }
+  return { bridgepay_fee_kobo: d.fee_kobo, bank_charge_kobo: 0 };
 }

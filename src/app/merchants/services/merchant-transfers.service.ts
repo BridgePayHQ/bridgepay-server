@@ -31,7 +31,8 @@ import {
   ResolveTransferRecipientDto,
 } from '../dtos/transfers.dto';
 import { MOCK_BANKS } from '../mock-banks';
-import { priceTransfer } from '../transfer-pricing';
+import { priceTransfer, pricingTierForLevel } from '../transfer-pricing';
+import { PricingService } from '../../pricing/pricing.service';
 import { logoFor } from '../bank-logos';
 import { assertRole, CAN_MOVE_MONEY } from '../merchant-roles';
 import { MerchantsService } from './merchants.service';
@@ -76,6 +77,7 @@ export class MerchantTransfersService {
   } | null = null;
 
   constructor(
+    private readonly pricing: PricingService,
     @InjectModel(WithdrawalQuote.name)
     private readonly quoteModel: Model<WithdrawalQuoteDocument>,
     @InjectModel(Purpose.name)
@@ -149,12 +151,16 @@ export class MerchantTransfersService {
     await this.limits.assertWithin(merchantId, dto.amount_kobo);
 
     // BridgePay's pricing sheet: book-to-book inside BridgePay, or interbank
-    // by this week's tier.
+    // by the organisation's account tier (its KYC level at SafeHaven).
     const internal = dto.bank_code === this.bridgepayBankCode();
-    const feeBreakdown = priceTransfer(dto.amount_kobo, {
-      internal,
-      sentThisWeek: internal ? 0 : await this.limits.sentThisWeek(merchantId),
-    });
+    const tier = pricingTierForLevel(
+      internal ? 1 : await this.limits.kycLevel(merchantId),
+    );
+    const { version, schedule } = this.pricing.current();
+    const feeBreakdown = {
+      ...priceTransfer(dto.amount_kobo, { internal, tier }, schedule),
+      pricing_version: version,
+    };
     const feeKobo = feeBreakdown.total_kobo;
     const totalKobo = dto.amount_kobo + feeKobo;
     if (totalKobo > purpose.balance_kobo) {

@@ -8,7 +8,6 @@ import { ProviderException } from '@common/exceptions/provider.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
 import { SafeHavenAuditLogService } from '../../audit/safehaven-audit-log.service';
-import { FeeService } from '../../transfers/services/fee.service';
 import { BadRequestException } from '@nestjs/common';
 import { WithdrawalsService } from './withdrawals.service';
 import { MerchantTransferLimitsService } from './merchant-transfer-limits.service';
@@ -22,6 +21,10 @@ import {
   WithdrawalQuote,
   WithdrawalStatus,
 } from '../schemas/withdrawal.schema';
+import { MerchantFeeSweepService } from './merchant-fee-sweep.service';
+import { pricingStubProvider } from '../../pricing/pricing.testing';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { ReferralService } from '../../referral/services/referral.service';
 
 const merchantId = new Types.ObjectId();
 const purposeId = new Types.ObjectId();
@@ -84,8 +87,11 @@ describe('WithdrawalsService', () => {
   };
   const configService = { get: jest.fn((key: string) => config[key]) };
   const merchantsService = { getContext: jest.fn(), verifyPasscode: jest.fn() };
-  const feeService = {
-    calculate: jest.fn().mockReturnValue({ total_bridgepay: 15 }),
+  const transferLimits = {
+    get: jest.fn(),
+    assertWithin: jest.fn(),
+    // The organisation's account tier (its KYC level at SafeHaven).
+    kycLevel: jest.fn().mockResolvedValue(1),
   };
   const transfers = { nameEnquiry: jest.fn(), transfer: jest.fn() };
   const safeHavenService = { transfers: () => transfers };
@@ -134,6 +140,12 @@ describe('WithdrawalsService', () => {
     const notifications = { notify: jest.fn() };
     const moduleRef = await Test.createTestingModule({
       providers: [
+        { provide: EventEmitter2, useValue: { emit: jest.fn() } },
+        {
+          provide: ReferralService,
+          useValue: { setupMerchantReferral: jest.fn().mockResolvedValue(undefined) },
+        },
+        pricingStubProvider,
         WithdrawalsService,
         { provide: getModelToken(Withdrawal.name), useValue: withdrawalModel },
         { provide: getModelToken(WithdrawalQuote.name), useValue: quoteModel },
@@ -141,13 +153,13 @@ describe('WithdrawalsService', () => {
         { provide: getModelToken(Merchant.name), useValue: merchantModel },
         { provide: ConfigService, useValue: configService },
         { provide: MerchantsService, useValue: merchantsService },
-        { provide: FeeService, useValue: feeService },
         { provide: SafeHavenService, useValue: safeHavenService },
         { provide: SafeHavenAuditLogService, useValue: audit },
         { provide: MerchantNotificationsService, useValue: notifications },
+        { provide: MerchantTransferLimitsService, useValue: transferLimits },
         {
-          provide: MerchantTransferLimitsService,
-          useValue: { get: jest.fn(), assertWithin: jest.fn() },
+          provide: MerchantFeeSweepService,
+          useValue: { sweepAfterTransfer: jest.fn().mockResolvedValue(undefined) },
         },
       ],
     }).compile();
@@ -190,15 +202,20 @@ describe('WithdrawalsService', () => {
       );
     });
 
-    it('prices the payout with the business transfer fee and masks the beneficiary', async () => {
+    it('prices the payout as an interbank transfer at the account tier and masks the beneficiary', async () => {
       const quote = await service.quote('staff', input);
-      expect(feeService.calculate).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.anything(),
-        1000,
-      );
-      expect(quote.fee_kobo).toBe(1500);
-      expect(quote.total_debit_kobo).toBe(101500);
+      // Tier 1, ₦1,000: ₦10 bank fee + ₦0.75 VAT + ₦5 BridgePay fee.
+      expect(quote.fee_kobo).toBe(1575);
+      expect(quote.total_debit_kobo).toBe(101575);
+      const [saved] = quoteModel.create.mock.calls[0] as [
+        { fee_breakdown: Record<string, unknown> },
+      ];
+      expect(saved.fee_breakdown).toMatchObject({
+        tier: 'tier_1',
+        bank_fee_kobo: 1000,
+        vat_kobo: 75,
+        bridgepay_fee_kobo: 500,
+      });
       expect(quote.beneficiary).toEqual({
         bank_name: 'Guaranty Trust Bank',
         account_name: 'GRACE CHAPEL LAGOS',
@@ -218,9 +235,9 @@ describe('WithdrawalsService', () => {
       });
     });
 
-    it('enforces the ₦100 minimum', async () => {
+    it('enforces the ₦50 minimum', async () => {
       await expect(
-        service.quote('staff', { ...input, amount_kobo: 5000 }),
+        service.quote('staff', { ...input, amount_kobo: 4_999 }),
       ).rejects.toBeInstanceOf(BaseException);
     });
   });

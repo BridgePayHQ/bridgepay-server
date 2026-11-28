@@ -1,5 +1,6 @@
 import { nairaToKobo } from '@common/utils/money.util';
-import { priceTransfer } from '../merchants/transfer-pricing';
+import { bankChargeEstimate } from '../merchants/transfer-pricing';
+import type { PricingSchedule } from '../pricing/pricing-schedule';
 import { TransactionType } from '../transactions/schemas/transaction.schema';
 
 /**
@@ -10,18 +11,19 @@ import { TransactionType } from '../transactions/schemas/transaction.schema';
  * charge actually booked always comes from SafeHaven's answer
  * (`fees` + `vat` + `stampDuty`), never from this table.
  *
- * Interbank (NIP): the bank partner's fee plus VAT on it, from the pricing
- * sheet in merchants/transfer-pricing.ts (the BridgePay part of that sheet
- * is not used here; consumer BridgePay fees come from FeeService).
+ * Interbank (NIP): the bank partner's fee plus VAT on it, from the live fee
+ * schedule's `bank_charge_estimate` (pricing/pricing-schedule.ts, edited on
+ * the admin Pricing page; FeeService.estimateBankChargeKobo passes it in).
  * Book (SafeHaven to SafeHaven): no bank fee and no VAT, so nothing is held.
  */
 export function estimateSafeHavenChargeKobo(
   type: TransactionType,
   amountKobo: number,
+  schedule?: PricingSchedule,
 ): number {
   if (type !== TransactionType.BANK_TRANSFER) return 0;
-  const price = priceTransfer(amountKobo, { internal: false, sentThisWeek: 0 });
-  return price.bank_fee_kobo + price.vat_kobo;
+  const charge = bankChargeEstimate(amountKobo, schedule);
+  return charge.fee_kobo + charge.vat_kobo;
 }
 
 export interface SafeHavenCharges {

@@ -30,6 +30,11 @@ import {
 import { classifyProviderFailure, statusFromQuery } from '../provider-outcome';
 import { isSafeHavenMocked } from '../safehaven-mock';
 import { statusQueryKey } from '../status-query-key';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import {
+  ReferralEvents,
+  type MerchantFeesCollectedPayload,
+} from '../../referral/events/referral.events';
 
 /** Sweeps that took, or may have taken, money: they count as swept. */
 const TAKEN = [
@@ -68,6 +73,7 @@ export class MerchantFeeSweepService {
   private readonly logger = new Logger(MerchantFeeSweepService.name);
 
   constructor(
+    private readonly eventEmitter: EventEmitter2,
     @InjectModel(Merchant.name)
     private readonly merchantModel: Model<MerchantDocument>,
     @InjectModel(Purpose.name)
@@ -157,6 +163,40 @@ export class MerchantFeeSweepService {
     }
   }
 
+  /**
+   * A transfer or payout just completed: move BridgePay's fees to the revenue
+   * account now, not at 02:00 once ₦1,000 has built up, so each fee can be
+   * traced on the revenue statement ("BridgePay fee for BPW-…"). Takes what
+   * BridgePay is owed by the organisation (this fee, and any earlier one not
+   * yet moved), never more than is spare; the daily run catches up anything
+   * this misses (sweeping switched off, a sweep still open, SafeHaven busy).
+   * Never throws: the transfer is done whatever happens here.
+   */
+  async sweepAfterTransfer(withdrawal: {
+    merchant_id: string;
+    reference: string;
+    fee_kobo: number;
+    fee_breakdown?: { bridgepay_fee_kobo?: number } | null;
+  }): Promise<void> {
+    if (bridgepayShareOfFee(withdrawal) <= 0) return;
+    try {
+      const outcome = await this.sweepOne(withdrawal.merchant_id, {
+        minimumKobo: 1,
+        sourceReference: withdrawal.reference,
+      });
+      if (!outcome.swept && outcome.reason !== 'sweeping is off') {
+        this.logger.log(
+          `Fee for ${withdrawal.reference} not swept yet (${outcome.reason}); the daily run will`,
+        );
+      }
+    } catch (err) {
+      this.logger.error(
+        `Fee sweep after ${withdrawal.reference} failed; the daily run will retry`,
+        err,
+      );
+    }
+  }
+
   // ─── One organisation ─────────────────────────────────────────────────────
 
   /**
@@ -165,7 +205,10 @@ export class MerchantFeeSweepService {
    * and a second click all race for the same lock, and only the holder
    * sizes and sends (two would size the same fees and take them twice).
    */
-  async sweepOne(merchantId: string): Promise<SweepOutcome> {
+  async sweepOne(
+    merchantId: string,
+    options: { minimumKobo?: number; sourceReference?: string | null } = {},
+  ): Promise<SweepOutcome> {
     const revenueAccount = this.revenueAccount();
     if (!revenueAccount) return { swept: false, reason: 'sweeping is off' };
 
@@ -186,7 +229,7 @@ export class MerchantFeeSweepService {
     );
     if (!locked) return { swept: false, reason: 'a sweep is already running' };
     try {
-      return await this.sweepLocked(merchantId, revenueAccount);
+      return await this.sweepLocked(merchantId, revenueAccount, options);
     } finally {
       await this.merchantModel.updateOne(
         { _id: merchantId },
@@ -198,6 +241,7 @@ export class MerchantFeeSweepService {
   private async sweepLocked(
     merchantId: string,
     revenueAccount: string,
+    options: { minimumKobo?: number; sourceReference?: string | null },
   ): Promise<SweepOutcome> {
     const merchant = await this.merchantModel.findById(merchantId);
     if (!merchant?.safehaven_id || !merchant.account_number) {
@@ -237,7 +281,10 @@ export class MerchantFeeSweepService {
       earnedKobo,
       sweptKobo,
     });
-    if (amountKobo < MIN_SWEEP_KOBO) {
+    if (
+      amountKobo <= 0 ||
+      amountKobo < (options.minimumKobo ?? MIN_SWEEP_KOBO)
+    ) {
       return {
         swept: false,
         reason: 'below the minimum',
@@ -252,6 +299,7 @@ export class MerchantFeeSweepService {
       amount_kobo: amountKobo,
       earned_kobo: earnedKobo,
       status: FeeSweepStatus.PENDING,
+      source_reference: options.sourceReference ?? null,
     });
 
     let requested = false;
@@ -270,7 +318,10 @@ export class MerchantFeeSweepService {
         beneficiaryAccountNumber: revenueAccount,
         beneficiaryAccountName: enquiry.accountName,
         amount: amountKobo / 100,
-        narration: `BridgePay fees ${sweep.reference}`,
+        // On the revenue account's statement: which transfer it came from.
+        narration: options.sourceReference
+          ? `BridgePay fee for ${options.sourceReference}`
+          : `BridgePay fees ${sweep.reference}`,
         paymentReference: sweep.reference,
         saveBeneficiary: false,
       });
@@ -365,7 +416,22 @@ export class MerchantFeeSweepService {
     const [gifts, payouts] = await Promise.all([
       this.donationModel.aggregate<{ total: number }>([
         { $match: { merchant_id: merchantId, credited_at: { $ne: null } } },
-        { $group: { _id: null, total: { $sum: '$fee_kobo' } } },
+        {
+          $group: {
+            _id: null,
+            // A fee the bank charged (BridgePay takes nothing from money
+            // received) is not BridgePay's; older gifts' fees all were.
+            total: {
+              $sum: {
+                $cond: [
+                  { $eq: ['$fee_breakdown.charged_by_bank', true] },
+                  { $ifNull: ['$fee_breakdown.bridgepay_fee_kobo', 0] },
+                  '$fee_kobo',
+                ],
+              },
+            },
+          },
+        },
       ]),
       this.withdrawalModel
         .find({ merchant_id: merchantId, status: WithdrawalStatus.COMPLETED })
@@ -411,7 +477,7 @@ export class MerchantFeeSweepService {
     status: FeeSweepStatus,
     reason: string | null,
   ): Promise<void> {
-    await this.sweepModel.updateOne(
+    const result = await this.sweepModel.updateOne(
       { _id: sweep._id, status: { $in: OPEN } },
       {
         $set: {
@@ -423,9 +489,35 @@ export class MerchantFeeSweepService {
         },
       },
     );
+    if (status === FeeSweepStatus.COMPLETED && result.modifiedCount === 1) {
+      void this.announceCollected(sweep);
+    }
     if (status === FeeSweepStatus.COMPLETED) {
       this.logger.log(
         `Swept ${sweep.amount_kobo} kobo of fees from merchant ${sweep.merchant_id} (${sweep.reference})`,
+      );
+    }
+  }
+
+  /**
+   * Fees are now in the revenue account. If the sweeps so far cover every fee
+   * the organisation had earned when this one was sized, its transfers up to
+   * then can earn its referrer a commission (ReferralListener).
+   */
+  private async announceCollected(
+    sweep: MerchantFeeSweepDocument,
+  ): Promise<void> {
+    try {
+      const swept = await this.swept(sweep.merchant_id);
+      if (swept < sweep.earned_kobo) return;
+      this.eventEmitter.emit(ReferralEvents.MERCHANT_FEES_COLLECTED, {
+        merchant_id: sweep.merchant_id,
+        covered_until: sweep.created_at,
+      } satisfies MerchantFeesCollectedPayload);
+    } catch (err) {
+      this.logger.error(
+        `Could not announce collected fees for ${sweep.reference}`,
+        err,
       );
     }
   }

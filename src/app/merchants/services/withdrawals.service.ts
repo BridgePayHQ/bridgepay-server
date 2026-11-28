@@ -13,9 +13,6 @@ import {
   SafeHavenAuditLogService,
   SafeHavenOperationType,
 } from '../../audit/safehaven-audit-log.service';
-import { FeeService } from '../../transfers/services/fee.service';
-import { TierLevel } from '../../master/kyc/schemas/tier.schema';
-import { TransactionType } from '../../transactions/schemas/transaction.schema';
 import {
   Merchant,
   MerchantDocument,
@@ -42,17 +39,33 @@ import { MerchantTransferLimitsService } from './merchant-transfer-limits.servic
 import { MerchantNotificationType } from '../schemas/merchant-notification.schema';
 import { assertRole, CAN_MOVE_MONEY } from '../merchant-roles';
 import { classifyProviderFailure, statusFromQuery } from '../provider-outcome';
-import type { TransferFeeBreakdown } from '../transfer-pricing';
+import {
+  priceTransfer,
+  pricingTierForLevel,
+  type TransferFeeBreakdown,
+} from '../transfer-pricing';
+import { PricingService } from '../../pricing/pricing.service';
+import { MerchantFeeSweepService } from './merchant-fee-sweep.service';
 import { isSafeHavenMocked } from '../safehaven-mock';
 import { creditPurpose } from '../purpose-credit';
 import { statusQueryKey } from '../status-query-key';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import {
+  ReferralEvents,
+  type ReferralTransactionCompletedPayload,
+} from '../../referral/events/referral.events';
+import { bridgepayShareOfFee } from '../fee-sweep';
 
 /** How long one payout may hold its organisation's payout lock. */
 const PAYOUT_LOCK_MS = 10 * 1_000;
 
 export const QUOTE_TTL_MS = 10 * 60 * 1_000;
-/** ₦100 — below this SafeHaven's fee would dominate the payout. */
-export const MIN_WITHDRAWAL_KOBO = 10_000;
+/**
+ * ₦50: the least a withdrawal or a transfer can be. Kept above zero so the
+ * fee (₦15.75 at Tier 1 for another bank) never outweighs the payout by far.
+ * Mirrored in bridgepay-business utils/payout.ts MIN_PAYOUT_KOBO.
+ */
+export const MIN_WITHDRAWAL_KOBO = 5_000;
 const RECENT_LIMIT = 10;
 
 /**
@@ -68,6 +81,9 @@ export class WithdrawalsService {
   private readonly logger = new Logger(WithdrawalsService.name);
 
   constructor(
+    private readonly eventEmitter: EventEmitter2,
+    private readonly feeSweep: MerchantFeeSweepService,
+    private readonly pricing: PricingService,
     @InjectModel(Withdrawal.name)
     private readonly withdrawalModel: Model<WithdrawalDocument>,
     @InjectModel(WithdrawalQuote.name)
@@ -78,7 +94,6 @@ export class WithdrawalsService {
     private readonly merchantModel: Model<MerchantDocument>,
     private readonly configService: ConfigService,
     private readonly merchantsService: MerchantsService,
-    private readonly feeService: FeeService,
     private readonly safeHavenService: SafeHavenService,
     private readonly safeHavenAuditLog: SafeHavenAuditLogService,
     private readonly notifications: MerchantNotificationsService,
@@ -163,7 +178,12 @@ export class WithdrawalsService {
         ErrorCodes.VALIDATION_ERROR,
       );
     }
-    const feeKobo = this.payoutFee(dto.amount_kobo);
+    const feeBreakdown = await this.payoutPrice(
+      merchantId,
+      settlement.bank_code,
+      dto.amount_kobo,
+    );
+    const feeKobo = feeBreakdown.total_kobo;
     const totalKobo = dto.amount_kobo + feeKobo;
     if (totalKobo > purpose.balance_kobo) {
       throw new CustomException(
@@ -198,6 +218,7 @@ export class WithdrawalsService {
       staff_id: staffId,
       amount_kobo: dto.amount_kobo,
       fee_kobo: feeKobo,
+      fee_breakdown: feeBreakdown,
       total_debit_kobo: totalKobo,
       beneficiary,
       name_enquiry_reference: enquiryRef,
@@ -549,7 +570,21 @@ export class WithdrawalsService {
       completed_at: new Date(),
       review_reason: null,
     });
-    if (won) this.notifyPayout(withdrawal, true);
+    if (won) {
+      this.notifyPayout(withdrawal, true);
+      // BridgePay's part of the fee goes to the revenue account now.
+      void this.feeSweep.sweepAfterTransfer(withdrawal);
+      // If someone referred this organisation, its first transfer to another
+      // bank starts the referral (commission is paid once the fee is swept).
+      if (!withdrawal.fee_breakdown?.internal) {
+        this.eventEmitter.emit(ReferralEvents.TRANSACTION_COMPLETED, {
+          user_id: withdrawal.merchant_id,
+          transaction_id: withdrawal._id.toString(),
+          bridgepay_fee_naira: bridgepayShareOfFee(withdrawal) / 100,
+          amount_kobo: withdrawal.amount_kobo,
+        } satisfies ReferralTransactionCompletedPayload);
+      }
+    }
     return won;
   }
 
@@ -894,14 +929,28 @@ export class WithdrawalsService {
     };
   }
 
-  /** Same schedule as business-tier bank transfers in the consumer app. */
-  payoutFee(amountKobo: number): number {
-    const fee = this.feeService.calculate(
-      TierLevel.BUSINESS_1,
-      TransactionType.BANK_TRANSFER,
-      amountKobo / 100,
+  /**
+   * A payout to the settlement account is priced like any transfer the
+   * organisation sends (transfer-pricing.ts): interbank by its account tier,
+   * or BridgePay to BridgePay when the settlement account is with BridgePay.
+   * The breakdown is kept so the fee sweep takes only BridgePay's part.
+   */
+  async payoutPrice(
+    merchantId: string,
+    bankCode: string,
+    amountKobo: number,
+  ): Promise<TransferFeeBreakdown> {
+    const internal =
+      bankCode ===
+      (this.configService.get<string>('SAFEHAVEN_BANK_CODE') ?? '');
+    const tier = pricingTierForLevel(
+      internal ? 1 : await this.transferLimits.kycLevel(merchantId),
     );
-    return Math.round(fee.total_bridgepay * 100);
+    const { version, schedule } = this.pricing.current();
+    return {
+      ...priceTransfer(amountKobo, { internal, tier }, schedule),
+      pricing_version: version,
+    };
   }
 
   private isSafeHavenMocked(): boolean {

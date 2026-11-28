@@ -376,6 +376,8 @@ export class SafeHavenWebhookService {
           narration: data.narration,
           // SafeHaven marks money coming back from a transfer.
           isReversal: Boolean(data.isReversed || data.reversalReference),
+          // The bank partner's charge on it, taken before the purpose is credited.
+          feesNaira: data.fees,
         },
       );
       if (isMerchantCredit) return;

@@ -116,6 +116,8 @@ import {
   Transaction,
   TransactionSchema,
 } from '../transactions/schemas/transaction.schema';
+import { ReferralModule } from '../referral/referral.module';
+import { MerchantReferralsController } from './controllers/merchant-referrals.controller';
 /**
  * Organisations (churches, mosques, NGOs…) that receive giving through
  * BridgePay: registration, staff sign-in, settings, purposes, donations and
@@ -160,11 +162,14 @@ import {
     AuditModule,
     // TierService: the Business Level 1–3 caps that bound transfers, by SafeHaven KYC level.
     KYCModule,
+    // Referral codes and commissions (shared with the personal app).
+    ReferralModule,
   ],
   controllers: [
     MerchantRegistrationController,
     MerchantAuthController,
     MerchantsController,
+    MerchantReferralsController,
     MerchantStaffController,
     MerchantBiometricController,
     MerchantDocumentsController,

@@ -8,6 +8,15 @@ export enum ReferralStatus {
   EXPIRED = 'expired',
 }
 
+/**
+ * Who is on each side of a referral: a person (personal app, `users`) or a
+ * business (business app, `merchants`). Either can refer either.
+ */
+export enum ReferralPartyType {
+  USER = 'user',
+  MERCHANT = 'merchant',
+}
+
 export enum ReferrerTier {
   INDIVIDUAL = 'individual',
   INSTITUTION = 'institution',
@@ -20,13 +29,27 @@ export type ReferralDocument = HydratedDocument<Referral>;
   collection: 'referrals',
 })
 export class Referral {
-  /** User who shared the referral code. */
+  /** Who shared the referral code (a user or a merchant id). */
   @Prop({ required: true, index: true })
   referrer_id: string;
 
-  /** User who signed up using the referral code. */
+  @Prop({
+    type: String,
+    enum: Object.values(ReferralPartyType),
+    default: ReferralPartyType.USER,
+  })
+  referrer_type: ReferralPartyType;
+
+  /** Who signed up using the code (a user or a merchant id). */
   @Prop({ required: true, unique: true, index: true })
   referee_id: string;
+
+  @Prop({
+    type: String,
+    enum: Object.values(ReferralPartyType),
+    default: ReferralPartyType.USER,
+  })
+  referee_type: ReferralPartyType;
 
   /** The code that was used (denormalised for audit trail). */
   @Prop({ required: true })
@@ -50,11 +73,11 @@ export class Referral {
   @Prop({ type: Date, required: false, nullable: true, default: null })
   activated_at: Date | null;
 
-  /** activated_at + 12 months — rate steps down after this. */
+  /** activated_at + 6 months — rate steps down after this (referral-terms.ts). */
   @Prop({ type: Date, required: false, nullable: true, default: null })
   step_down_at: Date | null;
 
-  /** activated_at + 24 months — commissions stop after this. */
+  /** activated_at + 12 months — commissions stop after this. */
   @Prop({ type: Date, required: false, nullable: true, default: null })
   expires_at: Date | null;
 

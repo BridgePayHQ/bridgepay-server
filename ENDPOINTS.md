@@ -1502,7 +1502,7 @@ Cursor-paged, newest first; `total_kobo`/`count` cover the whole filter.
 - **Method**: `GET`
 - **Success Response**: `data` is CSV text (Date, Reference, Purpose, Donor, Donor email, Amount, Fee, Net). Donor emails only where consent was given (MER-31).
 
-How gifts get in: a completed SafeHaven credit to an organisation's account is recorded by the webhook (`handleCreditWebhook`) into General, or into the purpose named by a `BPP:<purposeId>` tag in the transfer narration. Fee = the transfer pricing sheet (`transfer-pricing.ts`), paid by the organisation: a gift from the BridgePay app is BridgePay-to-BridgePay (free up to ₦1,000, then ₦5); a bank transfer is interbank by the organisation's tier that week, counting its bank-transfer gifts since Monday (Tier 1: ₦10 bank fee + ₦0.75 VAT + ₦5 = ₦15.75). Never more than the gift. Each gift keeps `fee_breakdown`; the purpose is credited the net amount.
+How gifts get in: a completed SafeHaven credit to an organisation's account is recorded by the webhook (`handleCreditWebhook`) into General, or into the purpose named by a `BPP:<purposeId>` tag in the transfer narration. Fee (pricing sheet, INFLOW): BridgePay takes nothing from money received. A bank transfer loses only the bank partner's own charge, as SafeHaven reports it (`fees` on the statement line, else on the webhook), never more than the payment; a gift from the BridgePay app arrives whole (its 1% fee was the donor's). Each record keeps `fee_breakdown` with `charged_by_bank: true` and `bridgepay_fee_kobo: 0`, so the fee sweep takes none of it; the purpose is credited the net amount. Gifts booked before this pricing keep their old fee, which was BridgePay's.
 
 ### Merchant Transactions: List
 
@@ -1529,7 +1529,7 @@ The business app's Transactions tab: a month of payments received and transfers 
 
 ### Merchant Withdrawals: Quote
 
-Prices a payout (business-tier transfer fee) and re-confirms the settlement account by SafeHaven name enquiry (MER-18/19). Needs the organisation `ACTIVE` with a verified settlement account. Minimum ₦100.
+Prices a payout like any transfer the organisation sends (interbank by its account tier, or BridgePay to BridgePay when the settlement account is with BridgePay; see Merchant Transfers) and re-confirms the settlement account by SafeHaven name enquiry (MER-18/19). Needs the organisation `ACTIVE` with a verified settlement account. Minimum ₦50.
 
 - **Roles**: quote and create require the staff member to be an `owner`, `admin` or `treasurer`; an `approver` gets `403` / `1004`. Purpose create/rename/delete require `owner` or `admin`.
 - **URL**: `/merchant/withdrawals/quote`
@@ -1560,7 +1560,7 @@ Every organisation type (business and non-profit) can send money from a purpose 
 - **Resolve** — `POST /merchant/transfers/resolve` (30 a minute)
   Body `{ "bank_code": "000013", "account_number": "0123456789" }`. Runs a name enquiry and returns `{ "bank_code", "bank_name", "account_number", "account_name" }`. `400` / `2001` when the bank is not in the list, the account cannot be confirmed, or it is the organisation's own collection account.
 - **Quote** — `POST /merchant/transfers/quote` (20 a minute)
-  Body `{ "purpose_id": "...", "amount_kobo": 5000000, "bank_code": "000013", "account_number": "0123456789", "narration": "Invoice 204" }`. `narration` is optional, 60 characters at most. The name enquiry runs again here; an account name sent by the client is ignored. Minimum ₦100. Response as the withdrawal quote plus `"kind": "transfer"`, `"narration"` and `"fee_breakdown": { "tier": "tier_1" | "tier_2" | "tier_3" | null, "internal", "bank_fee_kobo", "vat_kobo", "bridgepay_fee_kobo", "total_kobo" }`. Valid 10 minutes.
+  Body `{ "purpose_id": "...", "amount_kobo": 5000000, "bank_code": "000013", "account_number": "0123456789", "narration": "Invoice 204" }`. `narration` is optional, 60 characters at most. The name enquiry runs again here; an account name sent by the client is ignored. Minimum ₦50. Priced by the pricing sheet (`transfer-pricing.ts`), the same table as personal transfers: BridgePay to BridgePay is free up to ₦1,000, then ₦5; interbank is the bank partner's fee + 7.5% VAT (₦10 + ₦0.75 up to ₦1M, ₦25 + ₦1.88 to ₦2.5M, ₦50 + ₦3.75 above) plus BridgePay's fee by the organisation's **account tier** (its KYC level at SafeHaven): Tier 1 ₦5 to ₦50,000, ₦10 to ₦200,000; Tier 2 ₦5 to ₦10,000, ₦10 to ₦50,000, ₦15 to ₦1M; Tier 3 as Tier 2 then ₦25 to ₦2.5M and ₦30 above. A tier above its own rows uses Tier 3's. Response as the withdrawal quote plus `"kind": "transfer"`, `"narration"` and `"fee_breakdown": { "tier": "tier_1" | "tier_2" | "tier_3" | null, "internal", "bank_fee_kobo", "vat_kobo", "bridgepay_fee_kobo", "total_kobo" }`. Valid 10 minutes.
   Fees follow the pricing sheet (`src/app/merchants/transfer-pricing.ts`). To the BridgePay entry: free up to ₦1,000, then ₦5. To any other bank: bank partner fee + 7.5% VAT on it + BridgePay fee, by the organisation's tier (transfers sent since Monday, Lagos time, counting this one: Tier 1 up to 100,000, Tier 2 up to 500,000, Tier 3 above). Tier 1 up to ₦1M is ₦10 + ₦0.75 + ₦5 = ₦15.75. Transfer list items carry the same `fee_breakdown` (`null` on older transfers).
 - **Create** — `POST /merchant/transfers` (10 a minute)
   Header `X-Idempotency-Key`; body `{ "quote_id": "...", "pin": "1234" }`. Same response as creating a withdrawal, with `"kind": "transfer"`. A quote made by `/merchant/withdrawals/quote` is refused with `404`. The recipient's statement reads `<organisation name>: <narration>`, or `Transfer from <organisation name>` without a note.
@@ -1582,7 +1582,7 @@ Every organisation type (business and non-profit) can send money from a purpose 
 
 ### Admin Merchants: Fee Sweep
 
-BridgePay's fees stay in each organisation's SafeHaven sub-account until swept to `SAFEHAVEN_REVENUE_ACCOUNT`, daily at 02:00 Lagos time, only when `MERCHANT_FEE_SWEEP_ENABLED="true"`. A sweep takes the smaller of (a) fees earned (gift fees on credited gifts + BridgePay's part of completed transfer fees, `fee_breakdown.bridgepay_fee_kobo`) less earlier sweeps, and (b) SafeHaven's balance less purpose balances less transfers still in flight; nothing under ₦1,000; skipped while a sweep is open or money is moving between pockets. Recorded (`BPS-…`) before the transfer; a definite refusal fails it, no answer holds it for review (counted as swept).
+BridgePay's fees stay in each organisation's SafeHaven sub-account until swept to `SAFEHAVEN_REVENUE_ACCOUNT`, only when `MERCHANT_FEE_SWEEP_ENABLED="true"`: **as soon as each transfer or payout completes** (no minimum; narration `BridgePay fee for BPW-…`, the sweep's `source_reference` is that transfer), and daily at 02:00 Lagos time for anything that missed it (₦1,000 minimum). A sweep takes the smaller of (a) fees earned (gift fees on credited gifts + BridgePay's part of completed transfer fees, `fee_breakdown.bridgepay_fee_kobo`) less earlier sweeps, and (b) SafeHaven's balance less purpose balances less transfers still in flight; skipped while a sweep is open or money is moving between pockets. Recorded (`BPS-…`) before the transfer; a definite refusal fails it, no answer holds it for review (counted as swept).
 
 - **URL**: `/admin/merchants/:id/collection-account` (`GET`, SUPER_ADMIN / ADMIN / COMPLIANCE_LEAD / CUSTOMER_SERVICE) — why there is no account number yet: `{ state: ready|retrying|needs_attention, account_number, account_name, bank, attempts, max_automatic_attempts, last_attempt_at, next_retry_at, last_error, history: [{ at, outcome, error, environment }] }`. `history` is every request sent to SafeHaven for the account (from `safehaven_audit_logs`, without the request payload), newest first.
 - **URL**: `/admin/merchants/:id/registration-number` (`PATCH`, SUPER_ADMIN / ADMIN) — body `{ "registration_number": "RC123456", "reason" }`: correct a mistyped CAC number before the collection account exists (SafeHaven refuses a wrong one with "No director match provided details"). Kept in `registration_number_changes`; the retry job then asks SafeHaven again within 10 minutes.
@@ -1632,12 +1632,55 @@ The bell on Home. Organisation-wide notices (gift received, withdrawal completed
   ```
   `GET /merchant/dashboard` → `unread_notifications` is the unread count of the same set.
 
+## 💲 Pricing
+
+BridgePay's fee schedule lives in the database (`pricing_versions`), edited on the admin dashboard (Settings → Pricing) and read by every fee calculation (`src/app/pricing`, `merchants/transfer-pricing.ts`). Version 1 is seeded from the pricing sheet (`DEFAULT_SCHEDULE`); later versions are never overwritten by the code.
+
+The schedule (kobo; the gift rate in basis points, 100 = 1%):
+
+```json
+{
+  "interbank_bridgepay_fee": { "tier_1": [ { "up_to_kobo": 5000000, "fee_kobo": 500 }, { "up_to_kobo": 20000000, "fee_kobo": 1000 } ], "tier_2": [ … ], "tier_3": [ …, { "up_to_kobo": null, "fee_kobo": 3000 } ] },
+  "bank_charge_estimate": [ { "up_to_kobo": 100000000, "fee_kobo": 1000, "vat_kobo": 75 }, …, { "up_to_kobo": null, "fee_kobo": 5000, "vat_kobo": 375 } ],
+  "book_transfer": { "free_up_to_kobo": 100000, "fee_kobo": 500 },
+  "gift": { "rate_bps": 100, "cap_kobo": 20000 }
+}
+```
+
+- **BridgePay's fees** (`interbank_bridgepay_fee` by the sender's tier, `book_transfer`, `gift`) are BridgePay's price: what is set is what is charged. A tier whose bands stop short uses Tier 3's above its top.
+- **`bank_charge_estimate`** is SafeHaven's charge as an estimate: held before a personal transfer is sent (the real charge from SafeHaven's answer is what is booked), and taken from the purpose on business transfers and payouts. Keep it in line with SafeHaven's published fees.
+- **Checks**: bands increasing, whole kobo, Tier 3 and the bank estimate open-ended, VAT at most 7.5% of the fee, and hard ceilings no version may pass, the pricing sheet's highest figures (`HARD_LIMITS`: BridgePay interbank fee ₦30, bank fee ₦50, BridgePay-to-BridgePay ₦5, gift 1% capped at ₦200). Admins can lower fees or move bands but not charge above these; raising one is a code change. They are never charged: unreadable prices fall back to the sheet (`DEFAULT_SCHEDULE`).
+- **Two people**: a change is proposed (Admin, Super Admin) and approved by a *different* Super Admin; it takes effect at its start time or on approval. Approved versions are never edited; a change is a new version. Every fee breakdown records `pricing_version`.
+- **Quotes keep their price**: a business transfer/payout quote (10 minutes) and a personal transfer started in the last 15 minutes are charged the fee they were shown; a gift sent with `expected_fee_kobo` that no longer matches is refused with `PRICE_CHANGED` (5011).
+- Each server keeps the approved versions in memory, refreshed every 30 s and on approval; a scheduled version applies at its start time exactly. If the database can't be read the last good copy is kept (the code defaults before any), never zero.
+
+### Pricing — Current (public)
+
+- **URL**: `/pricing` (`GET`, no auth) → `{ "version", ...schedule }`. For the apps' fee information screens only; a customer always confirms a server quote.
+
+### Admin Pricing
+
+- `GET /admin/pricing` (SUPER_ADMIN, ADMIN, FINANCE_ANALYST) → `{ current: { version, schedule, effective_from }, scheduled: [version], pending: version | null, history: [version], defaults: schedule }`. A version: `{ id, version, status: "pending" | "approved" | "rejected" | "cancelled", schedule, effective_from, note, proposed_by: { id, email }, decided_by, decided_at, decision_reason, created_at }`.
+- `POST /admin/pricing` (SUPER_ADMIN, ADMIN) — `{ "schedule": {…}, "effective_from"?: ISO date, "note": "why" }`. Invalid → `400` with `details.validationErrors.schedule: [messages]`. One change in review at a time (`409`).
+- `POST /admin/pricing/:id/approve` (SUPER_ADMIN, not the proposer → `403`).
+- `POST /admin/pricing/:id/reject` (SUPER_ADMIN) — `{ "reason" }`.
+- `POST /admin/pricing/:id/cancel` — a pending change (its proposer or a Super Admin) or an approved one not yet in force (Super Admin).
+
 ## 💝 Giving (consumers → organisations)
 
 Consumer-app endpoints for giving to a merchant organisation. A gift is a SafeHaven
 book transfer from the donor's sub-account to the organisation's, recorded as a
 `BOOK_TRANSFER` DEBIT transaction for the donor and a donation for the organisation.
-The donor pays no fee (the platform fee is organisation-paid, SRD §11). Amounts are kobo.
+The donor pays BridgePay's fee on top of the gift (1%, capped at ₦200, pricing sheet "InApp payments to NGOs & Religious Org"); the organisation gets the whole gift. The fee stays in the donor's sub-account as owed to BridgePay until the consumer fee sweep moves it to `SAFEHAVEN_REVENUE_ACCOUNT`. Amounts are kobo.
+
+### Giving: Fee
+
+What a gift costs the donor, for the confirm step. The apps show this; they never work the fee out themselves.
+
+- **URL**: `/giving/fee?amount_kobo=`
+- **Method**: `GET`
+- **Auth Required**: Yes (user access token)
+- **Success Response**: `{ "data": { "amount_kobo": 500000, "fee_kobo": 5000, "total_kobo": 505000, "pricing_version": 1 } }`
 
 ### Organisation Types
 
@@ -1669,6 +1712,8 @@ The kinds of organisation BridgePay accepts, with display labels. One source for
 - A business answers `404` here and on `POST /giving`, the same as an organisation that does not exist.
 
 ### Giving: Give
+
+The wallet is debited the gift plus its fee (`GET /giving/fee`); the response adds `fee_kobo` and `total_kobo`. Send `expected_fee_kobo` (the fee the donor was shown): if prices changed since, the gift is refused with `409` `PRICE_CHANGED` (5011) and `details: { fee_kobo, total_kobo }` instead of charging a different fee.
 
 Confirmed with the donor's transaction PIN and subject to their KYC-tier single/daily limits. Minimum ₦10.
 
@@ -1820,6 +1865,26 @@ Savings goals ("Save"; each plan is a **Goal**, either **Flexible** or **Locked*
 - No early-break fee, and no penalty sweep: the daily sweep and `SAVINGS_PENALTY_SWEEP_ENABLED` were removed (no goal was broken while a penalty applied). The sweep records and `BPT-SVP-…` webhook skip remain only so historical data reads correctly.
 
 ## 🟡 Referral & Commission
+
+Terms (pricing sheet, `referral-terms.ts`): the referrer earns a share of BridgePay's fee on the referred account's **interbank** transfers, while that user is **Tier 2 or 3**: 10% for the first 6 months after the referral starts (the referee's first transfer), then 5% until 12 months, then nothing. One rate for every referrer. Running referrals were moved onto these dates at server start (`ReferralTermsMigration`).
+
+**Businesses** (business app) take part both ways, with the same codes and terms:
+- Every organisation gets its own `referral_code` at sign-up (`POST /merchant/register` accepts an optional `referral_code`: a person's code or another business's). Codes are unique across people and businesses; any code works at either sign-up.
+- A referral records `referrer_type` and `referee_type` (`user` | `merchant`). A referred **business** earns its referrer commission on its completed **interbank** transfers and settlement payouts (not BridgePay to BridgePay) while its account is **Level 2 or 3** at SafeHaven. Its first such transfer starts the referral. Commission is paid once the transfer's fee reached the revenue account (the merchant fee sweep, which now runs per transfer, emits `referral.merchant.fees.collected` when its sweeps cover every fee earned), at most once per transfer.
+- A **business referrer** is paid into its own SafeHaven account (`BPT-COM-…`); the credit is booked into its General pocket as a `COMMISSION` (shown as "BridgePay referral commission"). A person is paid into their wallet as before.
+- Earnings carry `referee_name` (a person's first name and initial, or the business's name), also returned by `GET /referral/earnings`.
+
+### Merchant Referrals (business app)
+
+- `GET /merchant/referrals` (merchant JWT) → `{ "referral_code", "total_referrals", "active_transactors", "total_commissions_earned_kobo" }`.
+- `GET /merchant/referrals/earnings?page=&limit=` → as `GET /referral/earnings`.
+
+### Admin — Referral codes
+
+People from before the referral engine and businesses from before business referrals have no code. SUPER_ADMIN / ADMIN; an existing code is never changed.
+- `POST /admin/referral-codes/users/:id` → `{ "referral_code" }`
+- `POST /admin/referral-codes/merchants/:id` → `{ "referral_code" }`
+- `POST /admin/referral-codes/missing` → `{ "users": <created>, "merchants": <created> }` (one click for everyone without one).
 
 ### Referral — Get Dashboard
 

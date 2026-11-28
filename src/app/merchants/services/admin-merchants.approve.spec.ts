@@ -27,6 +27,7 @@ describe('AdminMerchantsService.approve', () => {
       { transfers: () => ({ nameEnquiry }) } as never,
       { notify } as never,
       {} as never,
+      {} as never, // fee sweep records
     );
   });
 
