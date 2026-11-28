@@ -10,9 +10,11 @@ import { Model, mongo } from 'mongoose';
 import {
   PaymentRequest,
   PaymentRequestDocument,
+  PaymentRequestStatus,
 } from '../schemas/payment-request.schema';
 import { NotificationService } from '../../notifications/notification.service';
 import { ASSISTANTS_ROOM } from '../../notifications/notification.gateway';
+import { PaymentRequestQueueAlertsService } from './payment-request-queue-alerts.service';
 
 /** The socket event the apps listen for to refresh a payment request. */
 export const PAYMENT_REQUEST_UPDATED = 'payment_request_updated';
@@ -71,6 +73,7 @@ export class PaymentRequestEventsService
     private readonly paymentRequestModel: Model<PaymentRequestDocument>,
     private readonly notificationService: NotificationService,
     private readonly configService: ConfigService,
+    private readonly queueAlerts: PaymentRequestQueueAlertsService,
   ) {}
 
   onApplicationBootstrap() {
@@ -186,5 +189,13 @@ export class PaymentRequestEventsService
       id: payload.id,
       status: payload.status,
     });
+
+    // A request just entered the queue: alert the assistants (an alert, not
+    // just a queue refresh). announce() alerts once per entry into the queue.
+    if (payload.status === String(PaymentRequestStatus.FUNDED) && !payload.assigned_assistant_id) {
+      this.queueAlerts.announce(payload.id).catch((err: unknown) =>
+        this.logger.warn(`Could not alert assistants about PR ${payload.id}: ${String(err)}`),
+      );
+    }
   }
 }

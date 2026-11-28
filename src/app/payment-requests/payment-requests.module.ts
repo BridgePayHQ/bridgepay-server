@@ -10,6 +10,7 @@ import {
   PaymentRequestSchema,
 } from './schemas/payment-request.schema';
 import { Account, AccountSchema } from '../auth/schemas/account.schema';
+import { User, UserSchema } from '../users/schemas/user.schema';
 import {
   Transaction,
   TransactionSchema,
@@ -23,12 +24,14 @@ import { SettingsModule } from '../master/settings/settings.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { AuditModule } from '../audit/audit.module';
 import { PaymentRequestEventsService } from './services/payment-request-events.service';
+import { PaymentRequestQueueAlertsService } from './services/payment-request-queue-alerts.service';
 
 @Module({
   imports: [
     MongooseModule.forFeature([
       { name: PaymentRequest.name, schema: PaymentRequestSchema },
       { name: Account.name, schema: AccountSchema },
+      { name: User.name, schema: UserSchema },
       { name: Transaction.name, schema: TransactionSchema },
       { name: Assistant.name, schema: AssistantSchema },
       { name: AssistantInvite.name, schema: AssistantInviteSchema },
@@ -49,6 +52,7 @@ import { PaymentRequestEventsService } from './services/payment-request-events.s
     PaymentRequestsService,
     PaymentRequestAutoCloseService,
     PaymentRequestEventsService,
+    PaymentRequestQueueAlertsService,
   ],
   exports: [PaymentRequestsService],
 })

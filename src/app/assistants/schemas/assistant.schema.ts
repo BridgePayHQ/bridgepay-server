@@ -242,6 +242,10 @@ export class Assistant {
   @Prop({ type: Object, required: false, default: null })
   profilePicture?: Record<string, any>;
 
+  /** Last "requests are waiting in the queue" email; throttles them to one per 30 minutes. */
+  @Prop({ required: false, type: Date, default: null })
+  queue_email_sent_at?: Date | null;
+
   /** Whether the assistant is currently accepting payment requests. */
   @Prop({ default: false })
   is_online: boolean;

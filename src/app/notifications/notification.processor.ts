@@ -57,6 +57,7 @@ export class NotificationProcessor extends WorkerHost {
   ): string {
     if (receiverType === 'assistant') {
       if (referenceType === 'payment_request') return '/my-work';
+      if (referenceType === 'payment_request_queue') return '/queue';
       return '/dashboard';
     }
     if (referenceType === 'payment_request' && referenceId) {

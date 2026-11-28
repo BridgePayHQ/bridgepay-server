@@ -19,7 +19,9 @@ export class AdminWalletController {
     description:
       'Reads the SafeHaven sub-account balance now (master) and returns master, saved, held, owed and available, plus the active holds.',
   })
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)
+  // Customer Support too: it only reads SafeHaven and refreshes our copy of
+  // the balance (no money moves), the usual fix for "my balance is wrong".
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)
   @ResponseMessage('Wallet synced with SafeHaven')
   @HateoasLinks<{ user_id: string }>((data, req) => ({
     savings: {

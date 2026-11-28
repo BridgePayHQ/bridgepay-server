@@ -178,6 +178,14 @@ export class PaymentRequest {
   @Prop({ required: false, type: Date })
   assigned_at?: Date;
 
+  /**
+   * When the assistants were alerted that this request is in the queue. Set
+   * once per time it enters the queue (cleared when dropped back), and the
+   * claim that keeps several server instances from alerting twice.
+   */
+  @Prop({ required: false, type: Date })
+  queue_alerted_at?: Date;
+
   /** Assistant's internal note about processing this request (max 200 chars). */
   @Prop({ required: false, type: String, maxlength: 200 })
   assistant_note?: string;
