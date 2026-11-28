@@ -100,6 +100,7 @@ import { MerchantsController } from './controllers/merchants.controller';
 import { PurposesController } from './controllers/purposes.controller';
 import {
   DonationsController,
+  TransactionsController,
   WithdrawalsController,
 } from './controllers/ledger.controller';
 import { AdminMerchantsController } from './controllers/admin-merchants.controller';
@@ -171,6 +172,7 @@ import {
     MerchantAccountController,
     PurposesController,
     DonationsController,
+    TransactionsController,
     WithdrawalsController,
     MerchantTransfersController,
     AdminMerchantsController,
