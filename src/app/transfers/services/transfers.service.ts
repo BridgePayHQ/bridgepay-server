@@ -43,10 +43,15 @@ import { TierLevel } from '../../master/kyc/schemas/tier.schema';
 import { FeeService, FeeBreakdown } from './fee.service';
 import { logoFor } from '../../merchants/bank-logos';
 import { classifyProviderFailure } from '../../merchants/provider-outcome';
-import { estimateSafeHavenChargeKobo } from '../safehaven-charges';
 import { TransferSettlementService } from './transfer-settlement.service';
 import { StorageService } from '@common/storage/storage.service';
 import { BeneficiariesService } from '../../beneficiaries/services/beneficiaries.service';
+
+/**
+ * How long the BridgePay fee quoted when a transfer is started (and shown by
+ * the app) is honoured at confirmation, even if prices change in between.
+ */
+const QUOTED_FEE_TTL_MS = 15 * 60 * 1_000;
 
 @Injectable()
 export class TransfersService {
@@ -126,7 +131,8 @@ export class TransfersService {
     // Stored picture URLs are pre-signed and expire, so sign a fresh one
     // from the key. No picture (or a failure) is fine: the apps show the
     // BridgePay logo instead.
-    const pictureKey = (user.profilePicture as { key?: string } | undefined)?.key;
+    const pictureKey = (user.profilePicture as { key?: string } | undefined)
+      ?.key;
     const avatarUrl = pictureKey
       ? await this.storageService.getFileUrl(pictureKey).catch(() => null)
       : null;
@@ -149,7 +155,10 @@ export class TransfersService {
    * A book transfer, or a bank transfer to BridgePay's own bank code: both
    * are priced as BridgePay to BridgePay.
    */
-  private staysInBridgePay(type: TransactionType, bankCode?: string | null): boolean {
+  private staysInBridgePay(
+    type: TransactionType,
+    bankCode?: string | null,
+  ): boolean {
     if (type === TransactionType.BOOK_TRANSFER) return true;
     const own = this.configService.get<string>('SAFEHAVEN_BANK_CODE');
     return Boolean(own && bankCode && bankCode === own);
@@ -298,7 +307,9 @@ export class TransfersService {
     // estimated SafeHaven charge (P0.3). Savings are never counted: the
     // error tells the apps how much is short and how much is in Flexible.
     const neededKobo =
-      amountInKobo + feeKobo + estimateSafeHavenChargeKobo(type, amountInKobo);
+      amountInKobo +
+      feeKobo +
+      this.feeService.estimateBankChargeKobo(type, amountInKobo);
 
     // A recent SafeHaven read (throttled): confirm does a live one.
     const senderWallet = (
@@ -320,11 +331,15 @@ export class TransfersService {
       ? createHash('sha256').update(idempotencyKey).digest('hex')
       : undefined;
 
-    const senderAccount = await this.accountModel.findOne({ user_id: senderId });
+    const senderAccount = await this.accountModel.findOne({
+      user_id: senderId,
+    });
 
     meta = {
       ...meta,
-      sender_name: `${sender.firstname ?? ''} ${sender.lastname ?? ''}`.trim() || 'BridgePay User',
+      sender_name:
+        `${sender.firstname ?? ''} ${sender.lastname ?? ''}`.trim() ||
+        'BridgePay User',
       sender_account_number: senderAccount?.account_number ?? null,
       sender_bank_name: senderAccount ? 'BridgePay' : null,
     };
@@ -465,20 +480,34 @@ export class TransfersService {
 
     const amount = pendingTx.amount;
 
-    // 4. Calculate BridgePay fee
-    const fees = this.feeService.calculate(
-      sender.tier as TierLevel,
-      pendingTx.type,
-      koboToNaira(amount),
-      this.staysInBridgePay(
-        pendingTx.type,
-        (pendingTx.meta as { bank_code?: string } | undefined)?.bank_code,
-      ),
-    );
+    // 4. BridgePay's fee: the one quoted when the transfer was started (what
+    // the app showed), if that was recently; otherwise priced again now.
+    const quoted = pendingTx.fee as FeeBreakdown | undefined;
+    // Only a fee FeeService priced (it carries the pricing version): the
+    // schema's default fee is all zeros and must never pass as a quote.
+    const quoteIsFresh =
+      typeof quoted?.pricing_version === 'number' &&
+      typeof quoted?.total_bridgepay === 'number' &&
+      pendingTx.created_at instanceof Date &&
+      Date.now() - pendingTx.created_at.getTime() <= QUOTED_FEE_TTL_MS;
+    const fees: FeeBreakdown = quoteIsFresh && quoted
+      ? quoted
+      : this.feeService.calculate(
+          sender.tier as TierLevel,
+          pendingTx.type,
+          koboToNaira(amount),
+          this.staysInBridgePay(
+            pendingTx.type,
+            (pendingTx.meta as { bank_code?: string } | undefined)?.bank_code,
+          ),
+        );
     const feeKobo = nairaToKobo(fees.total_bridgepay);
     // SafeHaven's own charge is held up front from an estimate (P0.3), so
     // the real charge read afterwards can never take the wallet below zero.
-    const holdKobo = estimateSafeHavenChargeKobo(pendingTx.type, amount);
+    const holdKobo = this.feeService.estimateBankChargeKobo(
+      pendingTx.type,
+      amount,
+    );
     const totalDebit = amount + feeKobo + holdKobo;
 
     // 5. Balance sufficiency check — fail fast before any external calls.
@@ -658,7 +687,10 @@ export class TransfersService {
         },
       },
     );
-    this.notificationService.emitBalanceUpdate(senderId, held.wallet?.balance ?? 0);
+    this.notificationService.emitBalanceUpdate(
+      senderId,
+      held.wallet?.balance ?? 0,
+    );
 
     // Step B: Name enquiry. Nothing has been sent yet, so any failure here
     // is definite and the hold is released. (The SafeHaven pre-check is
@@ -775,7 +807,11 @@ export class TransfersService {
         },
       );
       if (response.status === 'Completed') {
-        await this.settlement.complete(txId, response as unknown as Record<string, unknown>, 'transfer response');
+        await this.settlement.complete(
+          txId,
+          response as unknown as Record<string, unknown>,
+          'transfer response',
+        );
       } else {
         this.logger.log(
           `Transfer ${pendingTx.reference} accepted by SafeHaven as ${response.status}; held until confirmed`,

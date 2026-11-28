@@ -19,6 +19,8 @@ export interface StatementEntry {
   sessionId?: string;
   narration?: string;
   transactionDate?: string;
+  /** SafeHaven's charge on the line (naira), when it reports one. */
+  fees?: number;
 }
 
 // ─── Request shapes ───────────────────────────────────────────────────────────

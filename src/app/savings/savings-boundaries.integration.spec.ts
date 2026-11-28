@@ -109,6 +109,7 @@ import { SavingsMovesService } from './services/savings-moves.service';
 import { SavingsPlansService } from './services/savings-plans.service';
 import { SavingsNotifier } from './services/savings-notifier.service';
 import { LedgerReconciliationService } from './services/ledger-reconciliation.service';
+import { pricingStubProvider } from '../pricing/pricing.testing';
 
 jest.setTimeout(120_000);
 
@@ -192,6 +193,7 @@ describe('Savings boundaries (integration)', () => {
         ]),
       ],
       providers: [
+        pricingStubProvider,
         SavingsAccessService,
         SavingsLedgerService,
         SavingsMovesService,
@@ -483,7 +485,8 @@ describe('Savings boundaries (integration)', () => {
           key(),
         ),
       );
-      expectShort(err, naira(2_000));
+      // The gift and its 1% donor fee (₦20).
+      expectShort(err, naira(2_000) + naira(20));
       expect(sh.transfer).not.toHaveBeenCalled();
       expect(await balance(sender.userId)).toBe(naira(1_000));
     });

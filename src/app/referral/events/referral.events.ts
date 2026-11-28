@@ -4,7 +4,18 @@ export const ReferralEvents = {
   TRANSACTION_COMPLETED: 'referral.transaction.completed',
   /** That transfer's fee reached the revenue account: the commission is paid. */
   FEE_COLLECTED: 'referral.fee.collected',
+  /**
+   * A business's fees reached the revenue account: a fee sweep completed and
+   * covered every fee it had earned before `covered_until`. Pays commission
+   * on its transfers up to then, if someone referred it.
+   */
+  MERCHANT_FEES_COLLECTED: 'referral.merchant.fees.collected',
 } as const;
+
+export interface MerchantFeesCollectedPayload {
+  merchant_id: string;
+  covered_until: Date;
+}
 
 export interface ReferralCodeAppliedPayload {
   new_user_id: string;

@@ -23,6 +23,7 @@ import { SecurityModule } from './app/security/security.module';
 import { StorageModule } from './common/storage/storage.module';
 import { ReferralModule } from './app/referral/referral.module';
 import { SettingsModule } from './app/master/settings/settings.module';
+import { PricingModule } from './app/pricing/pricing.module';
 import { PaymentRequestsModule } from './app/payment-requests/payment-requests.module';
 import { AssistantsModule } from './app/assistants/assistants.module';
 import { MerchantsModule } from './app/merchants/merchants.module';
@@ -157,6 +158,7 @@ import { AppController } from './app.controller';
     SecurityModule,
     StorageModule,
     SettingsModule,
+    PricingModule,
 
     // ── Phase 5 ──────────────────────────────────────────────────────────────
     ReferralModule,

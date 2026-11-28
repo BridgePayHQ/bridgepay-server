@@ -49,6 +49,8 @@ export enum ErrorCodes {
   TRANSFER_ALREADY_CONFIRMED = 5008,
   TRANSFER_EXPIRED = 5009,
   PIN_LOCKED = 5010,
+  /** The fee changed since it was shown; show the new one and confirm again. */
+  PRICE_CHANGED = 5011,
 
   // Savings (51xx)
   SAVINGS_LOCKED = 5101,

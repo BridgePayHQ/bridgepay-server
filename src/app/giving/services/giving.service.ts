@@ -1,5 +1,5 @@
 import { verifyTransactionPin } from '@common/utils/transaction-pin-attempts';
-import { formatKobo, koboToNaira } from '@common/utils/money.util';
+import { feeToKobo, formatKobo, koboToNaira } from '@common/utils/money.util';
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
@@ -54,19 +54,24 @@ import { isSafeHavenMocked } from '../../merchants/safehaven-mock';
 import { SavingsLedgerService } from '../../savings/services/savings-ledger.service';
 import { GiveDto, OrganisationsQueryDto } from '../dtos/giving.dto';
 import { givingCategoryFilter } from '../giving-category';
+import { giftFeeKobo } from '../../merchants/transfer-pricing';
+import { PricingService } from '../../pricing/pricing.service';
 
 /**
  * Giving from the consumer app: find an organisation, pick a purpose, give.
  * A gift is a SafeHaven book transfer from the donor's sub-account to the
  * organisation's, recorded on both sides — a DEBIT transaction for the donor
- * and a donation for the organisation. The donor pays no fee; the platform
- * fee is organisation-paid (SRD §11).
+ * and a donation for the organisation. The donor pays BridgePay's fee on top
+ * of the gift (1%, capped at ₦200: transfer-pricing.ts giftFeeKobo); the
+ * organisation gets the whole gift. The fee stays in the donor's sub-account
+ * as owed to BridgePay until the consumer fee sweep moves it to revenue.
  */
 @Injectable()
 export class GivingService {
   private readonly logger = new Logger(GivingService.name);
 
   constructor(
+    private readonly pricing: PricingService,
     @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
     @InjectModel(Account.name)
     private readonly accountModel: Model<AccountDocument>,
@@ -205,6 +210,22 @@ export class GivingService {
       );
     }
 
+    const { version: pricingVersion, schedule } = this.pricing.current();
+    const feeKobo = giftFeeKobo(dto.amount_kobo, schedule);
+    // Never charge a fee the donor didn't see: a price change in between
+    // sends them back to the confirm step with the new one.
+    if (
+      dto.expected_fee_kobo !== undefined &&
+      dto.expected_fee_kobo !== feeKobo
+    ) {
+      throw new CustomException(
+        `The fee for this gift is now ₦${formatKobo(feeKobo)}. Please check it and confirm again.`,
+        409,
+        ErrorCodes.PRICE_CHANGED,
+        { fee_kobo: feeKobo, total_kobo: dto.amount_kobo + feeKobo },
+      );
+    }
+    const fee = giftFeeView(feeKobo);
     const reference = `BPD-${ulid()}`;
     const description = `Gift to ${merchant.name} — ${purpose.name}`;
     const tx = await this.transactionModel.create({
@@ -218,7 +239,13 @@ export class GivingService {
       status: TransactionStatus.PROCESSING,
       idempotency_key: idempotencyKey,
       recipient_id: merchant._id.toString(),
+      fee,
+      fee_kobo: feeToKobo(fee),
       meta: {
+        // The consumer fee sweep moves the donor's fee to revenue once the
+        // gift is completed (it looks for tracked, completed debits).
+        fee_sweep_tracked: true,
+        pricing_version: pricingVersion,
         donation: true,
         organisation_id: merchant._id.toString(),
         organisation_name: merchant.name,
@@ -231,14 +258,17 @@ export class GivingService {
       },
     });
 
-    // Live SafeHaven sync, then a guarded hold; the donor pays no fee.
+    // Live SafeHaven sync, then a guarded hold of the gift and the donor's
+    // fee: the gift leaves the sub-account, the fee stays there owed to
+    // BridgePay until it is swept.
     let held: HoldResult;
     try {
       held = await this.ledger.reserve(
         userId,
         reference,
-        dto.amount_kobo,
+        dto.amount_kobo + feeKobo,
         HoldKind.GIFT,
+        { takenKobo: dto.amount_kobo, owedKobo: feeKobo },
       );
     } catch (err) {
       await this.transactionModel.updateOne(
@@ -260,8 +290,8 @@ export class GivingService {
       // The wallet is the available balance: savings are never spent.
       throw await this.savingsLedger.insufficientFunds(
         userId,
-        dto.amount_kobo,
-        'Insufficient balance for this gift.',
+        dto.amount_kobo + feeKobo,
+        'Insufficient balance for this gift and its fee.',
       );
     }
 
@@ -368,6 +398,7 @@ export class GivingService {
       takenKobo:
         dto.amount_kobo +
         (chargesFromAnswer(transfer as unknown as Record<string, unknown>)?.total_kobo ?? 0),
+      owedKobo: feeKobo,
     });
     const balanceAfter = captured.wallet?.balance ?? null;
 
@@ -389,7 +420,7 @@ export class GivingService {
     tx.status = TransactionStatus.COMPLETED;
     if (balanceAfter !== null) {
       tx.balance = balanceAfter;
-      tx.previous_balance = balanceAfter + dto.amount_kobo;
+      tx.previous_balance = balanceAfter + dto.amount_kobo + feeKobo;
     }
     tx.meta = { ...tx.meta, donation_reference: donation.reference };
     await tx.save();
@@ -408,6 +439,18 @@ export class GivingService {
       `Gift ${reference}: user ${userId} → ${merchant.name}/${purpose.name} ${dto.amount_kobo} kobo`,
     );
     return this.toGiftView(tx.toObject());
+  }
+
+  /** What a gift of `amountKobo` costs the donor: the gift plus BridgePay's fee. */
+  giftFee(amountKobo: number) {
+    const { version, schedule } = this.pricing.current();
+    const feeKobo = giftFeeKobo(amountKobo, schedule);
+    return {
+      amount_kobo: amountKobo,
+      fee_kobo: feeKobo,
+      total_kobo: amountKobo + feeKobo,
+      pricing_version: version,
+    };
   }
 
   // ─── Helpers ──────────────────────────────────────────────────────────────
@@ -520,8 +563,9 @@ export class GivingService {
     tx: Pick<
       Transaction,
       'reference' | 'amount' | 'status' | 'meta' | 'created_at'
-    > & { _id: unknown },
+    > & { _id: unknown; fee_kobo?: { total_bridgepay?: number } | null },
   ) {
+    const feeKobo = tx.fee_kobo?.total_bridgepay ?? 0;
     return {
       id: String(tx._id),
       reference: tx.reference,
@@ -536,6 +580,9 @@ export class GivingService {
         name: tx.meta?.purpose_name as string,
       },
       amount_kobo: tx.amount,
+      /** BridgePay's fee, paid by the donor on top of the gift. */
+      fee_kobo: feeKobo,
+      total_kobo: tx.amount + feeKobo,
       anonymous: Boolean(tx.meta?.anonymous),
       status: String(tx.status).toLowerCase(),
       created_at: tx.created_at,
@@ -545,4 +592,17 @@ export class GivingService {
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** The donor's gift fee as a transaction fee record (naira, all BridgePay's). */
+function giftFeeView(feeKobo: number) {
+  const naira = koboToNaira(feeKobo);
+  return {
+    bridgepay_fee: naira,
+    vat: 0,
+    total_bridgepay: naira,
+    safehaven_fee: 0,
+    safehaven_vat: 0,
+    safehaven_stamp_duty: 0,
+  };
 }

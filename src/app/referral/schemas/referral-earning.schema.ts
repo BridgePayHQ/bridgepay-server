@@ -30,6 +30,17 @@ export class ReferralEarning {
   @Prop({ required: true })
   referee_id: string;
 
+  /** 'user' or 'merchant' (absent on earnings from before businesses could be referred = user). */
+  @Prop({ type: String, required: false })
+  referrer_type?: string;
+
+  @Prop({ type: String, required: false })
+  referee_type?: string;
+
+  /** Who was referred, as shown to the referrer (a person's name or a business's). */
+  @Prop({ type: String, required: false })
+  referee_name?: string;
+
   /** Unique — prevents double-processing the same transaction. */
   @Prop({ required: true, unique: true, index: true })
   transaction_id: string;
@@ -40,7 +51,7 @@ export class ReferralEarning {
   @Prop({ required: true })
   bridgepay_fee_kobo: number;
 
-  /** Decimal rate applied: 0.10, 0.05, 0.15, or 0.07. */
+  /** Decimal rate applied: 0.10 or 0.05 (0.15 / 0.07 on old institution earnings). */
   @Prop({ required: true })
   rate: number;
 
@@ -57,6 +68,7 @@ export class ReferralEarning {
 }
 
 export type ReferralEarningDocument = ReferralEarning & Document;
-export const ReferralEarningSchema = SchemaFactory.createForClass(ReferralEarning);
+export const ReferralEarningSchema =
+  SchemaFactory.createForClass(ReferralEarning);
 
 ReferralEarningSchema.plugin(mongoosePaginate);

@@ -1,8 +1,9 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
   IsEmail,
   IsEnum,
+  IsOptional,
   IsString,
   Length,
   Matches,
@@ -180,4 +181,14 @@ export class CompleteMerchantRegistrationDto {
   @ValidateNested()
   @Type(() => MerchantOrganisationDto)
   organisation: MerchantOrganisationDto;
+
+  @ApiPropertyOptional({
+    description:
+      "Someone's referral code (a BridgePay user's or another business's), if they referred this organisation",
+    example: 'bpz2ju',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  referral_code?: string;
 }

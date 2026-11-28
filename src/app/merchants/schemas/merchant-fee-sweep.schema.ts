@@ -48,6 +48,20 @@ export class MerchantFeeSweep {
   @Prop({ required: true, validate: WHOLE_KOBO })
   earned_kobo: number;
 
+  /**
+   * The transfer whose completion prompted this sweep (BPW-…), so the fee can
+   * be traced from the transfer to the revenue account. Null for the daily
+   * catch-up run and an operator's "sweep now".
+   */
+  @Prop({
+    type: String,
+    required: false,
+    nullable: true,
+    default: null,
+    index: true,
+  })
+  source_reference: string | null;
+
   @Prop({ type: String, required: false, nullable: true, default: null })
   provider_session_id: string | null;
 

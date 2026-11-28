@@ -22,7 +22,11 @@ import { CustomException } from '@common/exceptions/custom.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { GivingService } from '../services/giving.service';
-import { GiveDto, OrganisationsQueryDto } from '../dtos/giving.dto';
+import {
+  GiftFeeQueryDto,
+  GiveDto,
+  OrganisationsQueryDto,
+} from '../dtos/giving.dto';
 
 /** Consumer app: find an organisation and give to one of its purposes. */
 @ApiTags('Giving')
@@ -46,6 +50,17 @@ export class GivingController {
     return this.givingService.getOrganisation(id);
   }
 
+  @Get('fee')
+  @ApiOperation({
+    summary: 'What a gift costs you',
+    description:
+      'The gift plus BridgePay’s fee (1%, capped at ₦200), so the app can show it before you confirm.',
+  })
+  @ResponseMessage('Gift fee')
+  giftFee(@Query() query: GiftFeeQueryDto) {
+    return this.givingService.giftFee(query.amount_kobo);
+  }
+
   @Post()
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @HttpCode(HttpStatus.CREATED)
@@ -58,7 +73,7 @@ export class GivingController {
     summary: 'Give to a purpose',
     description:
       'Debits your wallet, moves the money to the organisation and records the gift. ' +
-      'Confirmed with your transaction PIN; no fee is charged to you.',
+      'Confirmed with your transaction PIN. You pay BridgePay’s fee on top (1%, capped at ₦200, see GET /giving/fee); the organisation gets the whole gift.',
   })
   @ResponseMessage('Gift sent')
   async give(

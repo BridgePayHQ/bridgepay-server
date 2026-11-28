@@ -232,6 +232,25 @@ export class Merchant {
   @Prop({ type: Number, required: false, nullable: true, default: null })
   safehaven_kyc_level: number | null;
 
+  /**
+   * This organisation's own referral code, shared to refer people or other
+   * businesses (same codes as the personal app's). Set at sign-up, or by an
+   * admin for organisations from before referrals.
+   */
+  @Prop({ type: String, required: false, default: undefined })
+  referral_code?: string;
+
+  /** Who referred this organisation at sign-up, if anyone. */
+  @Prop({ type: String, required: false, default: null })
+  referred_by_id?: string | null;
+
+  /** 'user' or 'merchant'. */
+  @Prop({ type: String, required: false, default: null })
+  referred_by_type?: string | null;
+
+  @Prop({ type: String, required: false, default: null })
+  referred_by_code?: string | null;
+
   @Prop({ type: Date, required: false, nullable: true, default: null })
   kyc_level_checked_at: Date | null;
 
@@ -272,4 +291,6 @@ export class Merchant {
 }
 
 export const MerchantSchema = SchemaFactory.createForClass(Merchant);
+// One code, one owner: unique across organisations (users are checked too).
+MerchantSchema.index({ referral_code: 1 }, { unique: true, sparse: true });
 MerchantSchema.plugin(mongoosePaginate);

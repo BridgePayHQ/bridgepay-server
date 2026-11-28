@@ -45,6 +45,8 @@ import {
   MerchantRegistrationService,
   retryDelayMs,
 } from './services/merchant-registration.service';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { ReferralService } from '../referral/services/referral.service';
 
 jest.setTimeout(60_000);
 
@@ -78,6 +80,11 @@ describe('MerchantRegistrationService collection account retries (integration)',
         ]),
       ],
       providers: [
+        { provide: EventEmitter2, useValue: { emit: jest.fn() } },
+        {
+          provide: ReferralService,
+          useValue: { setupMerchantReferral: jest.fn().mockResolvedValue(undefined) },
+        },
         MerchantRegistrationService,
         MerchantCollectionAccountService,
         { provide: getModelToken(RegistrationSession.name), useValue: {} },

@@ -527,7 +527,8 @@ describe('Consumer transfers (integration)', () => {
 
     const t = await pendingTransfer(userId, 70_000, { type: 'bank' });
     mockUserTransfer(() => Promise.resolve({ status: 'Completed', fees: 10, vat: 0.75 }));
-    const needed = naira(70_000) + BP_FEE + SH_HOLD;
+    // Tier 1, ₦50,001 – ₦200,000: BridgePay's fee is ₦10 (pricing sheet).
+    const needed = naira(70_000) + naira(10) + SH_HOLD;
     const err = await confirm(userId, t).catch((e: BaseException) => e);
     expect((err as BaseException).errorCode).toBe(ErrorCodes.INSUFFICIENT_FUNDS);
     expect((err as BaseException).details).toEqual({
@@ -538,7 +539,7 @@ describe('Consumer transfers (integration)', () => {
     expect(sh.transfer).not.toHaveBeenCalled();
     expect((await tx(t._id)).status).toBe(TransactionStatus.PENDING);
 
-    // "Move ₦3,015.75 from Flexible and send" (ledger only), then the transfer.
+    // "Move ₦3,020.75 from Flexible and send" (ledger only), then the transfer.
     const move = needed - naira(67_000);
     await planModel.collection.updateOne(
       { user_id: userId, type: SavingsPlanType.FLEXIBLE },

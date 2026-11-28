@@ -10,11 +10,13 @@ import {
 } from '../schemas/referral.schema';
 import { CommissionService } from '../services/commission.service';
 import type {
+  MerchantFeesCollectedPayload,
   ReferralCodeAppliedPayload,
   ReferralTransactionCompletedPayload,
 } from '../events/referral.events';
 import { ReferralEvents } from '../events/referral.events';
 import { ReferralService } from '../services/referral.service';
+import { referralDates } from '../referral-terms';
 
 @Injectable()
 export class ReferralListener {
@@ -60,6 +62,23 @@ export class ReferralListener {
     await this.advance(payload, true);
   }
 
+  /** A referred business's fees were swept to revenue: pay on its transfers. */
+  @OnEvent(ReferralEvents.MERCHANT_FEES_COLLECTED, { async: true })
+  async handleMerchantFeesCollected(
+    payload: MerchantFeesCollectedPayload,
+  ): Promise<void> {
+    try {
+      await this.commissionService.payForMerchantTransfers(
+        payload.merchant_id,
+        payload.covered_until,
+      );
+    } catch (err) {
+      this.logger.error(
+        `Error paying referral commission for merchant ${payload.merchant_id}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
   private async advance(
     payload: ReferralTransactionCompletedPayload,
     pay: boolean,
@@ -76,16 +95,12 @@ export class ReferralListener {
 
       // Activate on first transaction
       if (referral.status === ReferralStatus.PENDING) {
-        const stepDownAt = new Date(now);
-        stepDownAt.setMonth(stepDownAt.getMonth() + 12);
-
-        const expiresAt = new Date(now);
-        expiresAt.setMonth(expiresAt.getMonth() + 24);
-
+        // 10% for 6 months, then 5% until 12 (referral-terms.ts).
+        const dates = referralDates(now);
         referral.status = ReferralStatus.ACTIVE;
         referral.activated_at = now;
-        referral.step_down_at = stepDownAt;
-        referral.expires_at = expiresAt;
+        referral.step_down_at = dates.step_down_at;
+        referral.expires_at = dates.expires_at;
         await referral.save();
 
         this.logger.log(

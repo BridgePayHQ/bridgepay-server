@@ -23,6 +23,7 @@ import { Purpose } from '../../merchants/schemas/purpose.schema';
 import { TransactionStatus } from '@common/schemas/status.schema';
 import { GivingService } from './giving.service';
 import { SavingsLedgerService } from '../../savings/services/savings-ledger.service';
+import { pricingStubProvider } from '../../pricing/pricing.testing';
 
 const organisationId = new Types.ObjectId();
 
@@ -80,6 +81,7 @@ describe('GivingService: who donors can find and give to', () => {
     });
     const moduleRef = await Test.createTestingModule({
       providers: [
+        pricingStubProvider,
         GivingService,
         { provide: getModelToken(User.name), useValue: userModel },
         { provide: getModelToken(Account.name), useValue: accountModel },
@@ -297,6 +299,58 @@ describe('GivingService: who donors can find and give to', () => {
 
       expect(bank.transfer).not.toHaveBeenCalled();
       expect(ledger.release).toHaveBeenCalledWith(expect.stringMatching(/^BPD-/), expect.any(String));
+    });
+
+    it('charges the donor 1% on top, and books the whole gift for the organisation', async () => {
+      bank.transfer.mockResolvedValue({
+        status: 'Completed',
+        sessionId: 'sess-ok',
+        reference: 'SH-OK',
+      });
+      transactionModel.create.mockResolvedValue({
+        _id: txId,
+        meta: {},
+        save: jest.fn().mockResolvedValue(undefined),
+        toObject: () => ({ _id: txId, meta: {}, amount: 500_000 }),
+      });
+      donationsService.record.mockResolvedValue({ reference: 'BPD-GIFT' });
+
+      await give();
+
+      // ₦5,000 gift: ₦50 fee (1%), held with it; the fee stays owed to BridgePay.
+      expect(ledger.reserve).toHaveBeenCalledWith(
+        userId,
+        expect.stringMatching(/^BPD-/),
+        505_000,
+        expect.anything(),
+        { takenKobo: 500_000, owedKobo: 5_000 },
+      );
+      const [created] = transactionModel.create.mock.calls[0] as [
+        {
+          amount: number;
+          fee: { bridgepay_fee: number; total_bridgepay: number };
+          meta: { fee_sweep_tracked?: boolean };
+        },
+      ];
+      expect(created.amount).toBe(500_000);
+      expect(created.fee).toMatchObject({ bridgepay_fee: 50, total_bridgepay: 50 });
+      expect(created.meta.fee_sweep_tracked).toBe(true);
+      expect(ledger.capture).toHaveBeenCalledWith(
+        expect.stringMatching(/^BPD-/),
+        expect.objectContaining({ takenKobo: 500_000, owedKobo: 5_000 }),
+      );
+      expect(donationsService.record).toHaveBeenCalledWith(
+        expect.objectContaining({ amountKobo: 500_000 }),
+      );
+    });
+
+    it('caps the donor’s fee at ₦200', () => {
+      expect(service.giftFee(10_000_000)).toEqual({
+        amount_kobo: 10_000_000,
+        fee_kobo: 20_000,
+        total_kobo: 10_020_000,
+        pricing_version: 1,
+      });
     });
 
     it('refuses with the shortfall when the hold is refused (nothing sent)', async () => {

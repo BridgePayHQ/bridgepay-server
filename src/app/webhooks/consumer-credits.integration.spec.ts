@@ -60,6 +60,7 @@ import {
   ConsumerPendingCreditDocument,
   ConsumerPendingCreditSchema,
 } from './schemas/consumer-pending-credit.schema';
+import { pricingStubProvider } from '../pricing/pricing.testing';
 
 jest.setTimeout(120_000);
 
@@ -165,6 +166,7 @@ describe('Consumer credit verification and outside debits (integration)', () => 
         ]),
       ],
       providers: [
+        pricingStubProvider,
         SafeHavenWebhookService,
         ConsumerCreditsService,
         TransferSettlementService,

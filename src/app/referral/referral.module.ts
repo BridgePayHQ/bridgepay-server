@@ -15,8 +15,15 @@ import { WalletsModule } from '../wallets/wallets.module';
 import { SafeHavenModule } from '@common/http/safehaven/safehaven.module';
 import { ReferralService } from './services/referral.service';
 import { CommissionService } from './services/commission.service';
+import { ReferralTermsMigration } from './services/referral-terms.migration';
 import { ReferralListener } from './listeners/referral.listener';
 import { ReferralController } from './controllers/referral.controller';
+import { Merchant, MerchantSchema } from '../merchants/schemas/merchant.schema';
+import {
+  Withdrawal,
+  WithdrawalSchema,
+} from '../merchants/schemas/withdrawal.schema';
+import { AdminReferralCodesController } from './controllers/admin-referral-codes.controller';
 
 @Module({
   imports: [
@@ -26,12 +33,20 @@ import { ReferralController } from './controllers/referral.controller';
       { name: User.name, schema: UserSchema },
       { name: Transaction.name, schema: TransactionSchema },
       { name: Account.name, schema: AccountSchema },
+      // A business on either side of a referral (business app).
+      { name: Merchant.name, schema: MerchantSchema },
+      { name: Withdrawal.name, schema: WithdrawalSchema },
     ]),
     WalletsModule,
     SafeHavenModule,
   ],
-  controllers: [ReferralController],
-  providers: [ReferralService, CommissionService, ReferralListener],
-  exports: [ReferralService],
+  controllers: [ReferralController, AdminReferralCodesController],
+  providers: [
+    ReferralService,
+    CommissionService,
+    ReferralListener,
+    ReferralTermsMigration,
+  ],
+  exports: [ReferralService, CommissionService],
 })
 export class ReferralModule {}

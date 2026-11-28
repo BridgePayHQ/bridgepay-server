@@ -1,14 +1,27 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { TierLevel } from '../../master/kyc/schemas/tier.schema';
 import { TransactionType } from '../../transactions/schemas/transaction.schema';
+import {
+  TransferPricingTier,
+  bankChargeEstimate,
+  bookTransferFeeKobo,
+  bridgepayInterbankFeeKobo,
+} from '../../merchants/transfer-pricing';
+import { PricingService } from '../../pricing/pricing.service';
+import {
+  DEFAULT_SCHEDULE,
+  type PricingSchedule,
+} from '../../pricing/pricing-schedule';
 
 export interface FeeBreakdown {
-  bridgepay_fee: number;       // naira — what we collect on top of transfer amount
-  vat: number;                 // naira — VAT on bridgepay_fee (always 0; SafeHaven handles VAT on their side)
-  total_bridgepay: number;     // naira — bridgepay_fee + vat; convert to kobo for atomicDebit
-  safehaven_fee: number;       // naira — recorded from SafeHaven response, not collected by us
-  safehaven_vat: number;       // naira — recorded from SafeHaven response
-  safehaven_stamp_duty: number;// naira — recorded from SafeHaven response
+  bridgepay_fee: number; // naira — what we collect on top of transfer amount
+  vat: number; // naira — VAT on bridgepay_fee (always 0; SafeHaven handles VAT on their side)
+  total_bridgepay: number; // naira — bridgepay_fee + vat; convert to kobo for atomicDebit
+  safehaven_fee: number; // naira — recorded from SafeHaven response, not collected by us
+  safehaven_vat: number; // naira — recorded from SafeHaven response
+  safehaven_stamp_duty: number; // naira — recorded from SafeHaven response
+  /** The pricing version the BridgePay fee came from (absent before versions). */
+  pricing_version?: number;
 }
 
 const ZERO_FEE: FeeBreakdown = {
@@ -20,12 +33,51 @@ const ZERO_FEE: FeeBreakdown = {
   safehaven_stamp_duty: 0,
 };
 
-/** BridgePay to BridgePay: free from ₦1 to ₦1,000, a flat ₦5 above it. */
-const BOOK_FREE_UP_TO_NAIRA = 1_000;
-const BOOK_FEE_NAIRA = 5;
+/**
+ * The pricing sheet's "User Tier" for a personal-banking tier. Business
+ * levels price as their level; Tier 0 (and anything unknown) as Tier 1.
+ */
+export function pricingTierForUser(tier: TierLevel): TransferPricingTier {
+  switch (tier) {
+    case TierLevel.TIER_3:
+    case TierLevel.BUSINESS_3:
+      return TransferPricingTier.TIER_3;
+    case TierLevel.TIER_2:
+    case TierLevel.BUSINESS_2:
+      return TransferPricingTier.TIER_2;
+    default:
+      return TransferPricingTier.TIER_1;
+  }
+}
 
+/**
+ * BridgePay's own fee on a personal transfer, from the pricing sheet
+ * (merchants/transfer-pricing.ts). Only BridgePay's part is collected here:
+ * the bank partner's fee and its VAT are charged by SafeHaven and read from
+ * its answer (transfers/safehaven-charges.ts), never computed.
+ */
 @Injectable()
 export class FeeService {
+  /** Optional so plain unit tests can build it: they get the code defaults. */
+  constructor(@Optional() private readonly pricing?: PricingService) {}
+
+  private live(): { version: number; schedule: PricingSchedule } {
+    return (
+      this.pricing?.current() ?? { version: 0, schedule: DEFAULT_SCHEDULE }
+    );
+  }
+
+  /**
+   * SafeHaven's charge on a personal transfer, estimated from the live
+   * schedule: held up front so the real charge read afterwards can never
+   * take the wallet below zero (transfers/safehaven-charges.ts).
+   */
+  estimateBankChargeKobo(type: TransactionType, amountKobo: number): number {
+    if (type !== TransactionType.BANK_TRANSFER) return 0;
+    const charge = bankChargeEstimate(amountKobo, this.live().schedule);
+    return charge.fee_kobo + charge.vat_kobo;
+  }
+
   /**
    * `toBridgePay`: the money stays inside BridgePay (a book transfer, or a
    * bank transfer addressed to a BridgePay account number), so the
@@ -37,50 +89,38 @@ export class FeeService {
     amountNaira: number,
     toBridgePay = type === TransactionType.BOOK_TRANSFER,
   ): FeeBreakdown {
+    const { version, schedule } = this.live();
     const bridgepay_fee = toBridgePay
-      ? this.bookFee(amountNaira)
-      : this.resolveBridgePayFee(tier, type, amountNaira);
+      ? bookTransferFeeKobo(Math.round(amountNaira * 100), schedule) / 100
+      : this.resolveBridgePayFee(tier, type, amountNaira, schedule);
     return {
       ...ZERO_FEE,
       bridgepay_fee,
       vat: 0,
       total_bridgepay: bridgepay_fee,
+      pricing_version: version,
     };
-  }
-
-  private bookFee(amountNaira: number): number {
-    return amountNaira > BOOK_FREE_UP_TO_NAIRA ? BOOK_FEE_NAIRA : 0;
   }
 
   private resolveBridgePayFee(
     tier: TierLevel,
     type: TransactionType,
     amountNaira: number,
+    schedule: PricingSchedule,
   ): number {
-    if (type === TransactionType.BOOK_TRANSFER) return this.bookFee(amountNaira);
-
-    if (type === TransactionType.BANK_TRANSFER) {
-      switch (tier) {
-        case TierLevel.TIER_1:
-          if (amountNaira <= 1_000_000) return 5;
-          if (amountNaira <= 2_500_000) return 10;
-          return 15;
-
-        case TierLevel.TIER_2:
-          if (amountNaira <= 1_000_000) return 10;
-          return 10;
-
-        case TierLevel.TIER_3:
-        case TierLevel.BUSINESS_1:
-        case TierLevel.BUSINESS_2:
-        case TierLevel.BUSINESS_3:
-          return 15;
-
-        default:
-          return 0;
-      }
+    const amountKobo = Math.round(amountNaira * 100);
+    if (type === TransactionType.BOOK_TRANSFER) {
+      return bookTransferFeeKobo(amountKobo, schedule) / 100;
     }
-
+    if (type === TransactionType.BANK_TRANSFER) {
+      return (
+        bridgepayInterbankFeeKobo(
+          pricingTierForUser(tier),
+          amountKobo,
+          schedule,
+        ) / 100
+      );
+    }
     return 0;
   }
 }
