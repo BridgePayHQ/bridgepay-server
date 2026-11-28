@@ -1648,6 +1648,7 @@ The schedule (kobo; the gift rate in basis points, 100 = 1%):
 ```
 
 - **BridgePay's fees** (`interbank_bridgepay_fee` by the sender's tier, `book_transfer`, `gift`) are BridgePay's price: what is set is what is charged. A tier whose bands stop short uses Tier 3's above its top.
+- **`transfer_limits`** are the transfer limits of each tier, in kobo: `tier_0`–`tier_3` (personal KYC tiers) and `business_1`–`business_3` (business levels), each `{ single_kobo, daily_kobo, max_balance_kobo | null }` (null = no balance limit). They are what every limit check, the apps' tier screens and the business limits read; the tier records' own limits only seed them. Same proposal and second-person approval as the fees. Checks: whole kobo, at least 1 (0 is never "no limit"), one transfer no more than the daily limit, and ceilings: personal ₦2,500,000 a transfer and ₦10,000,000 a day (the PRD's platform limit), business ₦5,000,000 and ₦100,000,000. A proposal without `transfer_limits` keeps the limits in force; versions approved before limits existed read the code's limits.
 - **`bank_charge_estimate`** is SafeHaven's charge as an estimate: held before a personal transfer is sent (the real charge from SafeHaven's answer is what is booked), and taken from the purpose on business transfers and payouts. Keep it in line with SafeHaven's published fees.
 - **Checks**: bands increasing, whole kobo, Tier 3 and the bank estimate open-ended, VAT at most 7.5% of the fee, and hard ceilings no version may pass, the pricing sheet's highest figures (`HARD_LIMITS`: BridgePay interbank fee ₦30, bank fee ₦50, BridgePay-to-BridgePay ₦5, gift 1% capped at ₦200). Admins can lower fees or move bands but not charge above these; raising one is a code change. They are never charged: unreadable prices fall back to the sheet (`DEFAULT_SCHEDULE`).
 - **Two people**: a change is proposed (Admin, Super Admin) and approved by a *different* Super Admin; it takes effect at its start time or on approval. Approved versions are never edited; a change is a new version. Every fee breakdown records `pricing_version`.
@@ -2445,13 +2446,10 @@ Update an existing KYC tier by its level number.
 - **Method**: `PATCH`
 - **Auth Required**: Yes (Admin JWT)
 - **URL Params**: `:level` — integer tier level (e.g. `1`, `2`, `3`, `4`)
-- **Request Body** (any subset of tier fields):
+- **Limits are not changed here**: a body with `limits` is refused (`400`). Transfer limits are part of the pricing schedule (`POST /admin/pricing`, approved by a second Super Admin). Note the tier records are also rewritten from `tier.defaults.ts` (names, descriptions, requirements) on every server start.
+- **Request Body** (any subset of the other tier fields):
   ```json
   {
-    "limits": {
-      "daily_limit": 15000000,
-      "single_limit": 15000000
-    },
     "requirements": [
       { "label": "BVN or NIN verification" },
       { "label": "Government-issued ID" }

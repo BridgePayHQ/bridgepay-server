@@ -1,11 +1,24 @@
 import * as moment from 'moment';
 import { formatKobo, koboToNaira } from '@common/utils/money.util';
-import { Injectable, OnModuleInit, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, OnModuleInit, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { CacheService } from '../../../../common/redis/cache.service';
 import { Tier, TierAccountType, TierLevel } from '../schemas/tier.schema';
-import { DEFAULT_TIERS } from './tier.defaults';
+import { DEFAULT_TIERS, NO_BALANCE_CAP_KOBO } from './tier.defaults';
+import { PricingService } from '@app/pricing/pricing.service';
+import type { LimitTier } from '@app/pricing/pricing-schedule';
+
+/** Which entry of the schedule's transfer_limits each tier level reads. */
+const LIMIT_KEY: Record<number, LimitTier> = {
+  [TierLevel.TIER_0]: 'tier_0',
+  [TierLevel.TIER_1]: 'tier_1',
+  [TierLevel.TIER_2]: 'tier_2',
+  [TierLevel.TIER_3]: 'tier_3',
+  [TierLevel.BUSINESS_1]: 'business_1',
+  [TierLevel.BUSINESS_2]: 'business_2',
+  [TierLevel.BUSINESS_3]: 'business_3',
+};
 import { Transaction, TransactionDocument, TransactionMode, SAVINGS_TRANSACTION_TYPES } from '@app/transactions/schemas/transaction.schema';
 import { TransactionStatus } from '@common/schemas/status.schema';
 import { AccountType } from '../../../users/schemas/user.schema';
@@ -90,13 +103,32 @@ interface IStaticTier {
 @Injectable()
 export class TierService implements OnModuleInit {
   private readonly logger = new Logger(TierService.name);
-  private readonly CACHE_KEY = 'kyc:tiers:user:v3';
+  private readonly CACHE_KEY = 'kyc:tiers:user:v4';
 
   constructor(
     @InjectModel(Tier.name) private readonly tierModel: Model<Tier>,
     @InjectModel(Transaction.name) private readonly transactionModel: Model<TransactionDocument>,
     private readonly cacheService: CacheService,
+    private readonly pricingService: PricingService,
   ) {}
+
+  /**
+   * The tier with the transfer limits in force: those of the approved
+   * pricing schedule (the tier record's own limits only seed it). Card
+   * limits stay on the tier record.
+   */
+  private withLiveLimits<T extends { level: number; limits: ITierLimits }>(tier: T): T {
+    const key = LIMIT_KEY[tier.level];
+    if (!key) return tier;
+    const live = this.pricingService.current().schedule.transfer_limits[key];
+    tier.limits = {
+      ...tier.limits,
+      single_limit: live.single_kobo,
+      daily_limit: live.daily_kobo,
+      max_balance: live.max_balance_kobo ?? NO_BALANCE_CAP_KOBO,
+    };
+    return tier;
+  }
 
   async onModuleInit() {
     await this.syncTiers();
@@ -150,6 +182,13 @@ export class TierService implements OnModuleInit {
     data: Partial<Tier>,
     adminId?: string,
   ): Promise<Tier | null> {
+    // Transfer limits are part of the pricing schedule, changed only by a
+    // proposal and a second Super Admin's approval (Pricing page).
+    if (data.limits) {
+      throw new BadRequestException(
+        'Transfer limits are changed on the Pricing page, where a second Super Admin approves them.',
+      );
+    }
     const update: Record<string, unknown> = { ...data };
     
     // Safely handle nested limits
@@ -167,7 +206,7 @@ export class TierService implements OnModuleInit {
       };
     }
 
-    const tier = await this.tierModel.findOneAndUpdate({ level }, { $set: update as Record<string, any> }, {
+    const tier = await this.tierModel.findOneAndUpdate({ level }, { $set: update }, {
       new: true,
     });
     await this.cacheService.del(this.CACHE_KEY);
@@ -175,11 +214,18 @@ export class TierService implements OnModuleInit {
   }
 
   async getTier(level: TierLevel): Promise<Tier | null> {
-    return this.tierModel.findOne({ level, is_active: true });
+    const tier = await this.tierModel
+      .findOne({ level, is_active: true })
+      .lean<LeanTier>();
+    return tier ? (this.withLiveLimits(tier) as unknown as Tier) : null;
   }
 
   async getAllTiers(): Promise<Tier[]> {
-    return this.tierModel.find({ is_active: true }).sort({ level: 1 });
+    const tiers = await this.tierModel
+      .find({ is_active: true })
+      .sort({ level: 1 })
+      .lean<LeanTier[]>();
+    return tiers.map((t) => this.withLiveLimits(t)) as unknown as Tier[];
   }
 
   async getAllTiersForUser(
@@ -189,50 +235,52 @@ export class TierService implements OnModuleInit {
     const u = user as IUserKYCFields;
     const docs = documents as IKYCDocumentLean[];
 
-    const staticTiers = await this.cacheService.wrap<IStaticTier[]>(
+    // The records change rarely (cached); the limits come from the pricing
+    // schedule in force, applied on every call so an approval shows at once.
+    const records = await this.cacheService.wrap<LeanTier[]>(
       this.CACHE_KEY,
-      async () => {
-        const tiers = (await this.tierModel
+      async () =>
+        await this.tierModel
           .find({ is_active: true })
           .sort({ level: 1 })
           .select('-meta -required_documents -__v -createdAt -updatedAt')
           .lean()
-          .exec()) as unknown as LeanTier[];
-
-        const formatter = new Intl.NumberFormat('en-NG');
-        const usdFormatter = new Intl.NumberFormat('en-US', {
-          style: 'currency',
-          currency: 'USD',
-          minimumFractionDigits: 0,
-        });
-
-        return tiers.map((tier) => ({
-          level: tier.level,
-          name: tier.name,
-          description: tier.description,
-          account_type: tier.account_type,
-          is_active: tier.is_active,
-          limits: {
-            maximum_account_limit:
-              tier.limits.max_balance > 100000000000
-                ? 'Unlimited'
-                : `₦${formatter.format(tier.limits.max_balance / 100)}`,
-            maximum_transaction_limit: `₦${formatter.format(tier.limits.single_limit / 100)}`,
-            maximum_daily_transaction_limit:
-              tier.limits.daily_limit > 100000000000
-                ? 'Unlimited'
-                : `₦${formatter.format(tier.limits.daily_limit / 100)}`,
-            card_limit_per_day: tier.level === 0 ? '-' : (tier.limits.card_limit_per_day_usd === 0 ? '$-' : usdFormatter.format(tier.limits.card_limit_per_day_usd)),
-            card_limit_per_month: tier.level === 0 ? '-' : (tier.limits.card_limit_per_month_usd === 0 ? '$-' : usdFormatter.format(tier.limits.card_limit_per_month_usd)),
-            card_balance_limit: tier.level === 0 ? '-' : (tier.limits.card_balance_limit_usd === 0 ? '$-' : usdFormatter.format(tier.limits.card_balance_limit_usd)),
-          },
-          requirements: tier.requirements.map((req) => ({
-            label: req.label,
-          })),
-        }));
-      },
+          .exec(),
       3600,
     );
+
+    const formatter = new Intl.NumberFormat('en-NG');
+    const usdFormatter = new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: 'USD',
+      minimumFractionDigits: 0,
+    });
+    const staticTiers: IStaticTier[] = records
+      .map((record) => this.withLiveLimits({ ...record }))
+      .map((tier) => ({
+        level: tier.level,
+        name: tier.name,
+        description: tier.description,
+        account_type: tier.account_type,
+        is_active: tier.is_active,
+        limits: {
+          maximum_account_limit:
+            tier.limits.max_balance >= NO_BALANCE_CAP_KOBO
+              ? 'Unlimited'
+              : `₦${formatter.format(tier.limits.max_balance / 100)}`,
+          maximum_transaction_limit: `₦${formatter.format(tier.limits.single_limit / 100)}`,
+          maximum_daily_transaction_limit:
+            tier.limits.daily_limit >= NO_BALANCE_CAP_KOBO
+              ? 'Unlimited'
+              : `₦${formatter.format(tier.limits.daily_limit / 100)}`,
+          card_limit_per_day: tier.level === 0 ? '-' : (tier.limits.card_limit_per_day_usd === 0 ? '$-' : usdFormatter.format(tier.limits.card_limit_per_day_usd)),
+          card_limit_per_month: tier.level === 0 ? '-' : (tier.limits.card_limit_per_month_usd === 0 ? '$-' : usdFormatter.format(tier.limits.card_limit_per_month_usd)),
+          card_balance_limit: tier.level === 0 ? '-' : (tier.limits.card_balance_limit_usd === 0 ? '$-' : usdFormatter.format(tier.limits.card_balance_limit_usd)),
+        },
+        requirements: tier.requirements.map((req) => ({
+          label: req.label,
+        })),
+      }));
 
     const userAccountType =
       u.account_type === AccountType.BUSINESS
@@ -301,6 +349,10 @@ export class TierService implements OnModuleInit {
     
     // Tier 2 - Social media
     if (l.includes('social media')) return approved('SOCIAL_MEDIA_PROFILE');
+
+    // Tier 3 — each approved by an admin
+    if (l.includes('enhanced due diligence')) return approved('ENHANCED_DUE_DILIGENCE');
+    if (l.includes('proof of funds')) return approved('PROOF_OF_FUNDS');
 
     // Business — Level 1
     if (l.includes('business information')) return true; // Could require a specific doc if needed

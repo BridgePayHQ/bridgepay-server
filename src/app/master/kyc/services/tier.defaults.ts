@@ -1,5 +1,26 @@
 import { TierLevel, TierAccountType } from '../schemas/tier.schema';
+import { DEFAULT_SCHEDULE, type LimitTier } from '@app/pricing/pricing-schedule';
 
+/** Above this, a balance cap reads as "Unlimited" (no cap is stored as this). */
+export const NO_BALANCE_CAP_KOBO = 99999999999;
+
+/** The code's starting limits for a tier, in the tier document's shape. */
+function limitsOf(key: LimitTier) {
+  const t = DEFAULT_SCHEDULE.transfer_limits[key];
+  return {
+    daily_limit: t.daily_kobo,
+    max_balance: t.max_balance_kobo ?? NO_BALANCE_CAP_KOBO,
+    single_limit: t.single_kobo,
+    card_limit_per_day_usd: 0,
+    card_limit_per_month_usd: 0,
+    card_balance_limit_usd: 0,
+  };
+}
+
+// Names, descriptions and requirements of each tier. The limits in force are
+// not set here: they are part of the approved pricing schedule (admin
+// dashboard, Pricing page: proposed, then approved by a second Super Admin).
+// The limits below only seed new tier records.
 export const DEFAULT_TIERS = [
   // ─── Individual Tiers ────────────────────────────────────────────────────────
 
@@ -8,14 +29,7 @@ export const DEFAULT_TIERS = [
     name: 'Tier 0 - Starter',
     description: 'Basic unverified access',
     account_type: TierAccountType.INDIVIDUAL,
-    limits: {
-      daily_limit: 2000000,         // ₦20,000
-      max_balance: 10000000,        // ₦100,000
-      single_limit: 1000000,        // ₦10,000
-      card_limit_per_day_usd: 0,
-      card_limit_per_month_usd: 0,
-      card_balance_limit_usd: 0,
-    },
+    limits: limitsOf('tier_0'),
     requirements: [
       { label: 'BVN/NIN' },
       { label: 'Date of Birth' }
@@ -26,14 +40,7 @@ export const DEFAULT_TIERS = [
     name: 'Tier 1 - Essential',
     description: 'Basic access (Identity Verified)',
     account_type: TierAccountType.INDIVIDUAL,
-    limits: {
-      daily_limit: 20000000,        // ₦200,000
-      max_balance: 30000000,        // ₦300,000
-      single_limit: 5000000,        // ₦50,000
-      card_limit_per_day_usd: 0,
-      card_limit_per_month_usd: 0,
-      card_balance_limit_usd: 0,
-    },
+    limits: limitsOf('tier_1'),
     requirements: [
       { label: 'BVN/NIN' },
       { label: 'Phone Number' },
@@ -46,14 +53,7 @@ export const DEFAULT_TIERS = [
     name: 'Tier 2 - Active',
     description: 'Verified access (ID + Utility Bill + Facial Photo)',
     account_type: TierAccountType.INDIVIDUAL,
-    limits: {
-      daily_limit: 100000000,       // ₦1,000,000
-      max_balance: 500000000,       // ₦5,000,000
-      single_limit: 50000000,       // ₦500,000
-      card_limit_per_day_usd: 0,
-      card_limit_per_month_usd: 0,
-      card_balance_limit_usd: 0,
-    },
+    limits: limitsOf('tier_2'),
     requirements: [
       { label: "Valid Govt ID (International Passport, Voter's Card, or Driver's License)" },
       { label: 'Proof of address (utility bill, PHCN bill, etc.)' },
@@ -66,14 +66,7 @@ export const DEFAULT_TIERS = [
     name: 'Tier 3 - Global Trader',
     description: 'Global Trader — high-value individual access',
     account_type: TierAccountType.INDIVIDUAL,
-    limits: {
-      daily_limit: 2500000000,      // ₦25,000,000
-      max_balance: 99999999999,     // Unlimited
-      single_limit: 500000000,      // ₦5,000,000
-      card_limit_per_day_usd: 0,
-      card_limit_per_month_usd: 0,
-      card_balance_limit_usd: 0,
-    },
+    limits: limitsOf('tier_3'),
     requirements: [
       { label: 'Enhanced Due Diligence' },
       { label: 'Proof of Funds' },
@@ -87,14 +80,7 @@ export const DEFAULT_TIERS = [
     name: 'Business — Level 1 (Starter)',
     description: 'Entry-level business account',
     account_type: TierAccountType.BUSINESS,
-    limits: {
-      daily_limit: 50000000,        // ₦500,000
-      max_balance: 99999999999,
-      single_limit: 50000000,       // ₦500,000
-      card_limit_per_day_usd: 0,
-      card_limit_per_month_usd: 0,
-      card_balance_limit_usd: 0,
-    },
+    limits: limitsOf('business_1'),
     requirements: [
       { label: 'Business Information' },
       { label: 'Valid ID (Passport, National ID, Drivers License etc.)' },
@@ -107,14 +93,7 @@ export const DEFAULT_TIERS = [
     name: 'Business — Level 2 (Professional)',
     description: 'Professional business account',
     account_type: TierAccountType.BUSINESS,
-    limits: {
-      daily_limit: 1000000000,      // ₦10,000,000
-      max_balance: 99999999999,
-      single_limit: 200000000,      // ₦2,000,000
-      card_limit_per_day_usd: 0,
-      card_limit_per_month_usd: 0,
-      card_balance_limit_usd: 0,
-    },
+    limits: limitsOf('business_2'),
     requirements: [
       { label: 'All Level 1 requirements' },
       { label: 'Business Registration Document' },
@@ -127,14 +106,7 @@ export const DEFAULT_TIERS = [
     name: 'Business — Level 3 (Enterprise)',
     description: 'Enterprise business account with highest limits',
     account_type: TierAccountType.BUSINESS,
-    limits: {
-      daily_limit: 10000000000,     // ₦100,000,000
-      max_balance: 99999999999,
-      single_limit: 500000000,      // ₦5,000,000
-      card_limit_per_day_usd: 0,
-      card_limit_per_month_usd: 0,
-      card_balance_limit_usd: 0,
-    },
+    limits: limitsOf('business_3'),
     requirements: [
       { label: 'All Level 1 & 2 requirements' },
       { label: 'CAC Certificate' },
