@@ -1537,6 +1537,19 @@ The business app's Transactions tab: a month of payments received and transfers 
   ```
   Items are the same shape as the dashboard's `recent_activity`. `status` is set on transfers only, lowercased as in the withdrawals list (`processing`, `completed`, `failed`, …). `money_in_kobo` and `money_out_kobo` cover the whole month whatever `direction` is; money out leaves out `FAILED` and `REVERSED` transfers.
 
+### Merchant Transactions: List
+
+The business app's Transactions tab: a month of payments received and transfers sent, merged newest first, cursor-paged (20 a page). Moves between the organisation's own pockets are left out, as in the dashboard feed.
+
+- **URL**: `/merchant/transactions?month=YYYY-MM&direction=all|in|out&cursor=`
+- **Method**: `GET`
+- **Query**: `direction` defaults to `all`; `in` lists payments only, `out` transfers only.
+- **Success Response**:
+  ```json
+  { "data": { "month": "2026-09", "money_in_kobo": 350000, "money_out_kobo": 40000, "transactions": [ { "id", "type": "donation" | "withdrawal", "counterparty_name", "purpose_name", "amount_kobo", "created_at", "bank": { "name", "code", "logo_url", "is_bridgepay"? } | null, "status"? } ], "next_cursor": null } }
+  ```
+  Items are the same shape as the dashboard's `recent_activity`. `status` is set on transfers only, lowercased as in the withdrawals list (`processing`, `completed`, `failed`, …). `money_in_kobo` and `money_out_kobo` cover the whole month whatever `direction` is; money out leaves out `FAILED` and `REVERSED` transfers.
+
 ### Merchant Withdrawals: Overview
 
 - **URL**: `/merchant/withdrawals/overview`
@@ -1861,12 +1874,12 @@ Savings goals ("Save"; each plan is a **Goal**, either **Flexible** or **Locked*
 
 ### Admin: User Savings
 - **URL**: `/admin/users/:id/savings` (`GET`, SUPER_ADMIN / ADMIN / CUSTOMER_SERVICE) → `{ "available_kobo", "master_kobo", "master_synced_at", "saved_kobo", "held_kobo", "owed_kobo", "ledger_initialised", "flexible_kobo", "fixed_kobo", "total_saved_kobo", "active_plans", "unswept_penalties_kobo", "unswept_fees_kobo", "plans": [<goal>], "recent_moves": [<move>] }`. `available = master − saved − held − owed` (may be negative: SafeHaven holds less than savings + holds + owed). The `bank_info` section of `/admin/users/:id` returns, in naira, `balance` (available), `master_balance`, `master_synced_at`, `saved_balance`, `saved_flexible`, `saved_locked`, `held_balance`, `owed_balance`, `total_balance` (= master) and `ledger_initialised`.
-- **URL**: `/admin/users/:id/wallet/sync` (`POST`, SUPER_ADMIN / ADMIN) — reads the user's SafeHaven balance now and returns the wallet components: `{ "wallet_id", "user_id", "master_kobo", "saved_kobo", "held_kobo", "owed_kobo", "available_kobo", "master_synced_at", "master_version", "initialised", "synced", "fetched_from_safehaven", "mocked", "error", "active_holds": [{ "reference", "amount_kobo", "kind", "status", "created_at" }] }`. `synced: false` with `error` means SafeHaven couldn't be read and the stored master was kept. A wallet not yet on the ledger model is filled in by this call. 404 if the user has no wallet.
+- **URL**: `/admin/users/:id/wallet/sync` (`POST`, SUPER_ADMIN / ADMIN / CUSTOMER_SERVICE) — reads the user's SafeHaven balance now and returns the wallet components: `{ "wallet_id", "user_id", "master_kobo", "saved_kobo", "held_kobo", "owed_kobo", "available_kobo", "master_synced_at", "master_version", "initialised", "synced", "fetched_from_safehaven", "mocked", "error", "active_holds": [{ "reference", "amount_kobo", "kind", "status", "created_at" }] }`. `synced: false` with `error` means SafeHaven couldn't be read and the stored master was kept. A wallet not yet on the ledger model is filled in by this call. 404 if the user has no wallet.
 
 ### Admin: Ledger Reconciliation
 - Daily at 03:00 Lagos (always on; skipped only when SafeHaven is mocked): per user, SafeHaven balance vs wallet + savings + unswept penalties + unswept transfer fees + transfers in flight; any difference is logged as an error.
 - **URL**: `/admin/savings/reconciliation?status=match|mismatch|skipped|error&page=&limit=` (`GET`, SUPER_ADMIN / ADMIN) → paginated `{ "user_id", "run_date", "status", "safehaven_kobo", "master_kobo", "wallet_kobo", "saved_kobo", "plans_kobo", "held_kobo", "holds_kobo", "owed_kobo", "expected_owed_kobo", "unswept_penalties_kobo", "unswept_fees_kobo", "in_flight_kobo", "pending_credits_kobo", "difference_kobo", "master_corrected", "note" }`. A `mismatch` is any of: `difference_kobo` (= SafeHaven − master) ≠ 0 (a missed webhook; the check then syncs master, `master_corrected: true`), `saved_kobo ≠ plans_kobo` (Σ goals), `held_kobo ≠ holds_kobo` (Σ open balance holds), `owed_kobo ≠ expected_owed_kobo` (unswept fees + penalties from the sweep records), or an available balance below zero; `note` lists them. `wallet_kobo` is the available balance. `pending_credits_kobo` (credits whose row waits for the statement) is informational.
-- **URL**: `/admin/savings/reconciliation/users/:id` (`POST`) — reconcile one user now.
+- **URL**: `/admin/savings/reconciliation/users/:id` (`POST`, SUPER_ADMIN / ADMIN / CUSTOMER_SERVICE) — reconcile one user now (records the result; moves no money).
 
 ### Admin: Held Transfers (consumer)
 - Bank and book transfers holding the sender's money while SafeHaven's answer is awaited (status `processing`). `meta.needs_review = true` once there's been no final status for 24 hours, or a request was interrupted around the wallet debit.

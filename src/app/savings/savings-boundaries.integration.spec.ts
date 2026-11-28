@@ -443,7 +443,8 @@ describe('Savings boundaries (integration)', () => {
         status: PaymentRequestStatus.PENDING,
       });
       const err = await refusal(
-        paymentRequests.fund(sender.userId, prId.toString(), { funding_method: FundingMethod.WALLET }),
+        // Paying from the wallet needs the PIN, as a transfer does.
+        paymentRequests.fund(sender.userId, prId.toString(), { funding_method: FundingMethod.WALLET, pin: PIN }),
       );
       expectShort(err, naira(1_607.5));
       expect(sh.transfer).not.toHaveBeenCalled();

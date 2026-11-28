@@ -86,6 +86,8 @@ import {
 } from '../../assistants/schemas/assistant-card.schema';
 import { UserStatus } from '@common/enums/status.enum';
 import { MailService } from '../../modules/mail/mail.service';
+import { User, UserDocument } from '../../users/schemas/user.schema';
+import { verifyTransactionPin } from '@common/utils/transaction-pin-attempts';
 import { AssistantRegistrationService } from '../../assistants/services/assistant-registration.service';
 import { SavingsLedgerService } from '../../savings/services/savings-ledger.service';
 
@@ -127,6 +129,8 @@ export class PaymentRequestsService {
     private readonly paymentRequestModel: PaginateModel<PaymentRequestDocument>,
     @InjectModel(Account.name)
     private readonly accountModel: Model<AccountDocument>,
+    @InjectModel(User.name)
+    private readonly userModel: Model<UserDocument>,
     @InjectModel(Transaction.name)
     private readonly transactionModel: Model<TransactionDocument>,
     @InjectModel(Assistant.name)
@@ -293,10 +297,33 @@ export class PaymentRequestsService {
     }
 
     if (dto.funding_method === FundingMethod.WALLET) {
+      // Paying from the wallet moves the user's money: the same PIN check
+      // (attempt counter and lockout) as a bank transfer.
+      await this.checkTransactionPin(userId, dto.pin);
       return this.fundViaWallet(userId, pr);
     }
 
     return this.initiateBankTransfer(userId, pr);
+  }
+
+  private async checkTransactionPin(userId: string, pin: string | undefined) {
+    if (!pin) {
+      throw new CustomException(
+        'Enter your transaction PIN to pay from your wallet.',
+        400,
+        ErrorCodes.PIN_REQUIRED,
+      );
+    }
+    const user = await this.userModel.findById(userId).select('+transaction_pin');
+    if (!user) throw new NotFoundException('User not found');
+    if (!user.transaction_pin) {
+      throw new CustomException(
+        'Transaction PIN is not set. Please create a PIN first.',
+        400,
+        ErrorCodes.PIN_REQUIRED,
+      );
+    }
+    await verifyTransactionPin(this.userModel, userId, user.transaction_pin, pin);
   }
 
   // ── Wallet funding path ────────────────────────────────────────────────────
@@ -893,7 +920,8 @@ export class PaymentRequestsService {
       },
       {
         status: PaymentRequestStatus.FUNDED,
-        $unset: { assigned_assistant_id: 1 },
+        // Back in the queue: clearing queue_alerted_at announces it again.
+        $unset: { assigned_assistant_id: 1, queue_alerted_at: 1 },
       },
       { new: true },
     );
