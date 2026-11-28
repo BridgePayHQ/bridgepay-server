@@ -31,7 +31,7 @@ function execChain(result: unknown[]) {
 
 describe('MerchantActivityService', () => {
   const donationModel = { find: findChain([]), aggregate: jest.fn() };
-  const withdrawalModel = { find: findChain([]) };
+  const withdrawalModel = { find: findChain([]), aggregate: jest.fn() };
   const purposeModel = { find: findChain([]) };
   const moveModel = { find: execChain([]) };
   let service: MerchantActivityService;
@@ -108,6 +108,7 @@ describe('MerchantActivityService', () => {
             bank_code: '000015',
           },
           amount_kobo: 100000,
+          status: 'PROCESSING',
           created_at: new Date('2026-09-28T11:00:00Z'),
         },
       ]);
@@ -116,6 +117,7 @@ describe('MerchantActivityService', () => {
       const items = await service.recentActivity('m1', { limit: 5 });
       expect(items.map((i) => i.type)).toEqual(['withdrawal', 'donation']);
       expect(items[0].counterparty_name).toBe('GRACE CHAPEL');
+      expect(items[0].status).toBe('processing');
       // The bank paid, with BridgePay's hosted logo, for the row's avatar.
       expect(items[0].bank).toEqual({
         name: 'ZENITH BANK',
@@ -167,6 +169,124 @@ describe('MerchantActivityService', () => {
         ['move_in', 'Tax', 20_000],
       ]);
       expect(items.every((i) => i.purpose_name === 'General')).toBe(true);
+    });
+  });
+
+  describe('transactions', () => {
+    const purposeId = new Types.ObjectId();
+    const range = () => service.monthRange('2026-09');
+    const donation = (iso: string, amount = 100_000) => ({
+      _id: new Types.ObjectId(),
+      purpose_id: purposeId.toString(),
+      donor_name: 'Ada O.',
+      is_anonymous: false,
+      amount_kobo: amount,
+      created_at: new Date(iso),
+    });
+    const transfer = (iso: string, status = 'COMPLETED') => ({
+      _id: new Types.ObjectId(),
+      purpose_id: purposeId.toString(),
+      beneficiary: {
+        account_name: 'TOLU A.',
+        bank_name: 'ZENITH BANK',
+        bank_code: '000015',
+      },
+      amount_kobo: 40_000,
+      status,
+      created_at: new Date(iso),
+    });
+
+    beforeEach(() => {
+      purposeModel.find = findChain([{ _id: purposeId, name: 'General' }]);
+      donationModel.aggregate.mockResolvedValue([{ total: 300_000 }]);
+      withdrawalModel.aggregate.mockResolvedValue([{ total: 40_000 }]);
+    });
+
+    it('merges payments and transfers newest first, with the month totals', async () => {
+      donationModel.find = findChain([donation('2026-09-10T10:00:00Z')]);
+      withdrawalModel.find = findChain([
+        transfer('2026-09-12T10:00:00Z', 'FAILED'),
+      ]);
+
+      const page = await service.transactions('m1', {
+        range: range(),
+        direction: 'all',
+        limit: 20,
+      });
+
+      expect(page.month).toBe('2026-09');
+      expect(page.money_in_kobo).toBe(300_000);
+      expect(page.money_out_kobo).toBe(40_000);
+      expect(page.transactions.map((t) => [t.type, t.status])).toEqual([
+        ['withdrawal', 'failed'],
+        ['donation', undefined],
+      ]);
+      expect(page.next_cursor).toBeNull();
+      // Failed and reversed transfers took no money, so are not money out.
+      const [pipeline] = withdrawalModel.aggregate.mock.calls[0] as [
+        { $match: { status: unknown } }[],
+      ];
+      expect(pipeline[0].$match.status).toEqual({
+        $nin: ['FAILED', 'REVERSED'],
+      });
+    });
+
+    it('pages by time and gives a cursor that resumes after the last row', async () => {
+      donationModel.find = findChain([
+        donation('2026-09-20T10:00:00Z'),
+        donation('2026-09-05T10:00:00Z'),
+      ]);
+      withdrawalModel.find = findChain([
+        transfer('2026-09-15T10:00:00Z'),
+        transfer('2026-09-01T10:00:00Z'),
+      ]);
+
+      const first = await service.transactions('m1', {
+        range: range(),
+        direction: 'all',
+        limit: 2,
+      });
+      expect(first.transactions.map((t) => t.created_at)).toEqual([
+        '2026-09-20T10:00:00.000Z',
+        '2026-09-15T10:00:00.000Z',
+      ]);
+      expect(first.next_cursor).toEqual(expect.any(String));
+
+      await service.transactions('m1', {
+        range: range(),
+        direction: 'all',
+        cursor: first.next_cursor!,
+        limit: 2,
+      });
+      const calls = donationModel.find.mock.calls as unknown as [
+        { $or: { created_at: { $lt: Date } }[] },
+      ][];
+      const [filter] = calls[calls.length - 1];
+      expect(filter.$or[0].created_at.$lt.toISOString()).toBe(
+        '2026-09-15T10:00:00.000Z',
+      );
+    });
+
+    it('reads only payments for money in, and only transfers for money out', async () => {
+      donationModel.find = findChain([donation('2026-09-10T10:00:00Z')]);
+      withdrawalModel.find = findChain([transfer('2026-09-12T10:00:00Z')]);
+
+      const moneyIn = await service.transactions('m1', {
+        range: range(),
+        direction: 'in',
+        limit: 20,
+      });
+      expect(moneyIn.transactions.map((t) => t.type)).toEqual(['donation']);
+      expect(withdrawalModel.find).not.toHaveBeenCalled();
+
+      const moneyOut = await service.transactions('m1', {
+        range: range(),
+        direction: 'out',
+        limit: 20,
+      });
+      expect(moneyOut.transactions.map((t) => t.type)).toEqual(['withdrawal']);
+      // Totals cover the whole month whichever way the list is filtered.
+      expect(moneyOut.money_in_kobo).toBe(300_000);
     });
   });
 });

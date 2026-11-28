@@ -23,12 +23,18 @@ import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { DonationsService } from '../services/donations.service';
 import { WithdrawalsService } from '../services/withdrawals.service';
+import { MerchantsService } from '../services/merchants.service';
+import { MerchantActivityService } from '../services/merchant-activity.service';
 import {
   CreateWithdrawalDto,
   DonationsExportQueryDto,
   DonationsQueryDto,
   QuoteWithdrawalDto,
+  TransactionsQueryDto,
 } from '../dtos/ledger.dto';
+
+/** Rows per page of the transaction history; same as the donations list. */
+const TRANSACTIONS_PAGE_SIZE = 20;
 
 @ApiTags('Merchant Donations')
 @Controller('merchant/donations')
@@ -62,6 +68,36 @@ export class DonationsController {
   @ResponseMessage('Donation retrieved')
   async get(@CurrentUser('id') staffId: string, @Param('id') id: string) {
     return this.donationsService.get(staffId, id);
+  }
+}
+
+@ApiTags('Merchant Transactions')
+@Controller('merchant/transactions')
+@UseGuards(JwtAuthGuard)
+@ApiBearerAuth()
+export class TransactionsController {
+  constructor(
+    private readonly merchantsService: MerchantsService,
+    private readonly activity: MerchantActivityService,
+  ) {}
+
+  @Get()
+  @ApiOperation({
+    summary:
+      "A month's payments received and transfers sent, newest first, cursor-paged",
+  })
+  @ResponseMessage('Transactions retrieved')
+  async list(
+    @CurrentUser('id') staffId: string,
+    @Query() query: TransactionsQueryDto,
+  ) {
+    const { merchant } = await this.merchantsService.getContext(staffId);
+    return this.activity.transactions(merchant._id.toString(), {
+      range: this.activity.monthRange(query.month),
+      direction: query.direction ?? 'all',
+      cursor: query.cursor,
+      limit: TRANSACTIONS_PAGE_SIZE,
+    });
   }
 }
 

@@ -47,6 +47,30 @@ export class DonationsExportQueryDto {
   purpose_id?: string;
 }
 
+// ─── Transactions ─────────────────────────────────────────────────────────────
+
+export class TransactionsQueryDto {
+  @ApiProperty({ example: '2026-09' })
+  @IsString()
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, { message: 'month must be YYYY-MM' })
+  month: string;
+
+  @ApiPropertyOptional({
+    enum: ['all', 'in', 'out'],
+    default: 'all',
+    description: 'in: payments received; out: transfers sent',
+  })
+  @IsOptional()
+  @IsIn(['all', 'in', 'out'])
+  direction?: 'all' | 'in' | 'out';
+
+  @ApiPropertyOptional({ description: 'Opaque cursor from the previous page' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  cursor?: string;
+}
+
 // ─── Withdrawals ──────────────────────────────────────────────────────────────
 
 export class QuoteWithdrawalDto {

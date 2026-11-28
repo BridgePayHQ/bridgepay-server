@@ -6,7 +6,11 @@ import {
   DonationDocument,
   DonationSource,
 } from '../schemas/donation.schema';
-import { Withdrawal, WithdrawalDocument } from '../schemas/withdrawal.schema';
+import {
+  Withdrawal,
+  WithdrawalDocument,
+  WithdrawalStatus,
+} from '../schemas/withdrawal.schema';
 import { Purpose, PurposeDocument } from '../schemas/purpose.schema';
 import {
   PURPOSE_MOVE_SETTLED,
@@ -55,9 +59,37 @@ export interface ActivityItem {
     logo_url: string | null;
     is_bridgepay?: boolean;
   } | null;
+  /**
+   * Withdrawals and transfers only: where the payout stands, lowercased as
+   * in the withdrawals list ("processing", "completed", "failed", …).
+   */
+  status?: string;
 }
 
+/** Which way the money went: everything, money in (payments), money out (transfers). */
+export type TransactionDirection = 'all' | 'in' | 'out';
+
+/** One page of a month's transaction history. */
+export interface TransactionsPage {
+  /** "YYYY-MM" */
+  month: string;
+  /** The whole month, whatever the direction filter. */
+  money_in_kobo: number;
+  /** Transfers sent in the month, less those that failed or were reversed. */
+  money_out_kobo: number;
+  transactions: ActivityItem[];
+  next_cursor: string | null;
+}
+
+/** Transfers that took no money in the end, so not counted as money out. */
+const UNPAID_WITHDRAWAL_STATUSES = [
+  WithdrawalStatus.FAILED,
+  WithdrawalStatus.REVERSED,
+];
+
 type MoveRow = PurposeMove & { _id: Types.ObjectId };
+type DonationRow = Donation & { _id: Types.ObjectId };
+type WithdrawalRow = Withdrawal & { _id: Types.ObjectId };
 
 /**
  * Read-only ledger queries shared by the dashboard, purposes and
@@ -181,12 +213,12 @@ export class MerchantActivityService {
         .find({ merchant_id: merchantId, ...purposeFilter, ...timeFilter })
         .sort({ created_at: -1 })
         .limit(options.limit)
-        .lean(),
+        .lean<DonationRow[]>(),
       this.withdrawalModel
         .find({ merchant_id: merchantId, ...purposeFilter, ...timeFilter })
         .sort({ created_at: -1 })
         .limit(options.limit)
-        .lean(),
+        .lean<WithdrawalRow[]>(),
       movesPromise,
     ]);
 
@@ -200,43 +232,8 @@ export class MerchantActivityService {
     const names = await this.purposeNames([...purposeIds]);
 
     const items: ActivityItem[] = [
-      ...donations.map((d) => ({
-        id: String(d._id),
-        type: 'donation' as const,
-        counterparty_name: d.is_anonymous ? null : d.donor_name,
-        // Where the money came from: the BridgePay app, or the sending bank
-        // (the app finds its name and logo in the bank list by code).
-        bank:
-          d.source === DonationSource.APP
-            ? {
-                name: 'BridgePay',
-                code: '',
-                logo_url: null,
-                is_bridgepay: true,
-              }
-            : d.payer_bank_code
-              ? { name: '', code: d.payer_bank_code, logo_url: null }
-              : null,
-        purpose_name: names.get(d.purpose_id) ?? 'Purpose',
-        amount_kobo: d.amount_kobo,
-        created_at: d.created_at.toISOString(),
-      })),
-      ...withdrawals.map((w) => ({
-        id: String(w._id),
-        type: 'withdrawal' as const,
-        counterparty_name: w.beneficiary.account_name,
-        bank: {
-          name: w.beneficiary.bank_name,
-          code: w.beneficiary.bank_code,
-          logo_url: logoFor({
-            code: w.beneficiary.bank_code,
-            name: w.beneficiary.bank_name,
-          }),
-        },
-        purpose_name: names.get(w.purpose_id) ?? 'Purpose',
-        amount_kobo: w.amount_kobo,
-        created_at: w.created_at.toISOString(),
-      })),
+      ...donations.map((d) => this.donationItem(d, names)),
+      ...withdrawals.map((w) => this.withdrawalItem(w, names)),
       ...moves.map((m) => {
         const isOut = m.from_purpose_id === purposeId;
         const other = isOut ? m.to_purpose_id : m.from_purpose_id;
@@ -255,6 +252,146 @@ export class MerchantActivityService {
     return items.slice(0, options.limit);
   }
 
+  /**
+   * A month of money in (payments) and money out (transfers), newest first,
+   * cursor-paged. Moves between the organisation's own pockets are left out,
+   * as in the dashboard feed: the two sides would cancel out.
+   *
+   * Each page reads `limit + 1` rows from both collections past the cursor
+   * and merges them: anything that belongs on this page is among those, and
+   * the extra row says whether another page follows.
+   */
+  async transactions(
+    merchantId: string,
+    options: {
+      range: MonthRange;
+      direction: TransactionDirection;
+      cursor?: string;
+      limit: number;
+    },
+  ): Promise<TransactionsPage> {
+    const { range, direction, limit } = options;
+    const monthFilter = {
+      merchant_id: merchantId,
+      created_at: { $gte: range.start, $lt: range.end },
+    };
+    const cursor = options.cursor ? decodeCursor(options.cursor) : null;
+    const pageFilter = cursor
+      ? {
+          ...monthFilter,
+          $or: [
+            { created_at: { $lt: cursor.createdAt } },
+            { created_at: cursor.createdAt, _id: { $lt: cursor.id } },
+          ],
+        }
+      : monthFilter;
+
+    const [donations, withdrawals, moneyIn, moneyOut] = await Promise.all([
+      direction === 'out'
+        ? Promise.resolve([] as DonationRow[])
+        : this.donationModel
+            .find(pageFilter)
+            .sort({ created_at: -1, _id: -1 })
+            .limit(limit + 1)
+            .lean<DonationRow[]>(),
+      direction === 'in'
+        ? Promise.resolve([] as WithdrawalRow[])
+        : this.withdrawalModel
+            .find(pageFilter)
+            .sort({ created_at: -1, _id: -1 })
+            .limit(limit + 1)
+            .lean<WithdrawalRow[]>(),
+      this.sumKobo(this.donationModel, monthFilter),
+      this.sumKobo(this.withdrawalModel, {
+        ...monthFilter,
+        status: { $nin: UNPAID_WITHDRAWAL_STATUSES },
+      }),
+    ]);
+
+    const merged = [
+      ...donations.map((row) => ({ row, kind: 'donation' as const })),
+      ...withdrawals.map((row) => ({ row, kind: 'withdrawal' as const })),
+    ].sort((a, b) => newestFirst(a.row, b.row));
+    const hasMore = merged.length > limit;
+    const page = merged.slice(0, limit);
+
+    const names = await this.purposeNames([
+      ...new Set(page.map((p) => p.row.purpose_id)),
+    ]);
+    const last = page[page.length - 1]?.row;
+
+    return {
+      month: range.month,
+      money_in_kobo: moneyIn,
+      money_out_kobo: moneyOut,
+      transactions: page.map((p) =>
+        p.kind === 'donation'
+          ? this.donationItem(p.row, names)
+          : this.withdrawalItem(p.row, names),
+      ),
+      next_cursor:
+        hasMore && last ? encodeCursor(last.created_at, String(last._id)) : null,
+    };
+  }
+
+  private async sumKobo(
+    model: Model<DonationDocument> | Model<WithdrawalDocument>,
+    match: Record<string, unknown>,
+  ): Promise<number> {
+    const rows = await (model as Model<DonationDocument>).aggregate<{
+      total: number;
+    }>([
+      { $match: match },
+      { $group: { _id: null, total: { $sum: '$amount_kobo' } } },
+    ]);
+    return rows[0]?.total ?? 0;
+  }
+
+  private donationItem(
+    d: DonationRow,
+    names: Map<string, string>,
+  ): ActivityItem {
+    return {
+      id: String(d._id),
+      type: 'donation',
+      counterparty_name: d.is_anonymous ? null : d.donor_name,
+      // Where the money came from: the BridgePay app, or the sending bank
+      // (the app finds its name and logo in the bank list by code).
+      bank:
+        d.source === DonationSource.APP
+          ? { name: 'BridgePay', code: '', logo_url: null, is_bridgepay: true }
+          : d.payer_bank_code
+            ? { name: '', code: d.payer_bank_code, logo_url: null }
+            : null,
+      purpose_name: names.get(d.purpose_id) ?? 'Purpose',
+      amount_kobo: d.amount_kobo,
+      created_at: d.created_at.toISOString(),
+    };
+  }
+
+  private withdrawalItem(
+    w: WithdrawalRow,
+    names: Map<string, string>,
+  ): ActivityItem {
+    return {
+      id: String(w._id),
+      type: 'withdrawal',
+      counterparty_name: w.beneficiary.account_name,
+      bank: {
+        name: w.beneficiary.bank_name,
+        code: w.beneficiary.bank_code,
+        logo_url: logoFor({
+          code: w.beneficiary.bank_code,
+          name: w.beneficiary.bank_name,
+        }),
+      },
+      purpose_name: names.get(w.purpose_id) ?? 'Purpose',
+      amount_kobo: w.amount_kobo,
+      created_at: w.created_at.toISOString(),
+      status: w.status.toLowerCase(),
+    };
+  }
+
   async purposeNames(ids: string[]): Promise<Map<string, string>> {
     if (ids.length === 0) return new Map();
     const purposes = await this.purposeModel
@@ -262,5 +399,36 @@ export class MerchantActivityService {
       .select('name')
       .lean();
     return new Map(purposes.map((p) => [String(p._id), p.name]));
+  }
+}
+
+/** Newest first; the id breaks a tie, as in the page filter. */
+function newestFirst(
+  a: { created_at: Date; _id: Types.ObjectId },
+  b: { created_at: Date; _id: Types.ObjectId },
+): number {
+  const byTime = b.created_at.getTime() - a.created_at.getTime();
+  if (byTime !== 0) return byTime;
+  return String(b._id).localeCompare(String(a._id));
+}
+
+/** Same opaque format as the donations list: base64url of "ISO|id". */
+function encodeCursor(createdAt: Date, id: string): string {
+  return Buffer.from(`${createdAt.toISOString()}|${id}`).toString('base64url');
+}
+
+function decodeCursor(
+  cursor: string,
+): { createdAt: Date; id: Types.ObjectId } | null {
+  try {
+    const [iso, id] = Buffer.from(cursor, 'base64url')
+      .toString('utf8')
+      .split('|');
+    const createdAt = new Date(iso);
+    if (Number.isNaN(createdAt.getTime()) || !Types.ObjectId.isValid(id))
+      return null;
+    return { createdAt, id: new Types.ObjectId(id) };
+  } catch {
+    return null;
   }
 }
