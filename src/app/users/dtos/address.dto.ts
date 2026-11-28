@@ -1,53 +1,70 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsString, MinLength } from 'class-validator';
+import { ApiPropertyOptional } from '@nestjs/swagger';
+import { IsOptional, IsString, MaxLength } from 'class-validator';
 
+/**
+ * An address as the forms send it: codes from GET /locations (preferred), or
+ * names (older apps). Every part is checked on the server against the
+ * place lists (src/app/locations/address-places.ts); a part with no list
+ * (a city outside Lagos, a district outside Nigeria) is typed.
+ */
 export class UpdateAddressDto {
-  @ApiProperty({
-    description: 'Street address (e.g. 9, Gafaru Banire street)',
-    example: '9, Gafaru Banire street',
-  })
-  @IsString()
-  @MinLength(3)
-  street: string;
-
-  @ApiProperty({
-    description: 'City (e.g. Egbeda)',
-    example: 'Egbeda',
-  })
-  @IsString()
-  @MinLength(2)
-  city: string;
-
-  @ApiProperty({
-    description: 'Local Government Area (e.g. Alimosho)',
-    example: 'Alimosho',
-  })
-  @IsString()
-  @MinLength(2)
-  lga: string;
-
-  @ApiProperty({
-    description: 'State (e.g. Lagos)',
-    example: 'Lagos',
-  })
-  @IsString()
-  @MinLength(2)
-  state: string;
-
-  @ApiProperty({
-    description: 'Country (e.g. Nigeria)',
-    example: 'Nigeria',
-    default: 'Nigeria',
-  })
-  @IsString()
+  @ApiPropertyOptional({ example: '9, Gafaru Banire street' })
   @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  street?: string;
+
+  @ApiPropertyOptional({ description: 'Typed city / area (when not chosen from a list)', example: 'Egbeda' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  city?: string;
+
+  @ApiPropertyOptional({ description: 'Chosen city / LCDA', example: 'NG-LA-ALIMOSHO-EGBE-IDIMU' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  city_code?: string;
+
+  @ApiPropertyOptional({ description: 'LGA / district name (older apps, or typed where there is no list)', example: 'Alimosho' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  lga?: string;
+
+  @ApiPropertyOptional({ example: 'NG-LA-ALIMOSHO' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  lga_code?: string;
+
+  @ApiPropertyOptional({ description: 'State name (older apps)', example: 'Lagos' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  state?: string;
+
+  @ApiPropertyOptional({ example: 'NG-LA' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  state_code?: string;
+
+  @ApiPropertyOptional({ example: 'Nigeria', default: 'Nigeria' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
   country?: string;
 
-  @ApiPropertyOptional({
-    description: 'Postal or Zip Code',
-    example: '100001',
-  })
-  @IsString()
+  @ApiPropertyOptional({ example: 'NG', default: 'NG' })
   @IsOptional()
+  @IsString()
+  @MaxLength(3)
+  country_code?: string;
+
+  @ApiPropertyOptional({ example: '100001' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
   postal_code?: string;
 }

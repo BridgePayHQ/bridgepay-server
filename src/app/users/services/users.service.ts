@@ -35,6 +35,8 @@ import { UpdateProfileDto } from '../dtos/users.dto';
 import { UpdateNotificationPreferencesDto } from '../dtos/update-notification-preferences.dto';
 import { NotificationPreferences } from '../schemas/user.schema';
 import { Address, AddressDocument } from '@common/schemas/address.schema';
+import { resolveAddress, withFormatted } from '@app/locations/address-places';
+import { ValidationException } from '@common/exceptions/validation.exception';
 import { SettingsService } from '../../master/settings/services/settings.service';
 import { RefreshTokenService } from '../../auth/services/refresh-token.service';
 import { SessionService } from '../../security/services/session.service';
@@ -612,21 +614,32 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
 
+    // Every part checked against the place lists; names and codes stored.
+    const { address: structured, errors } = resolveAddress(addressDto, {
+      strict: true,
+    });
+    if (Object.keys(errors).length > 0) {
+      throw new ValidationException(
+        Object.values(errors)[0],
+        Object.fromEntries(
+          Object.entries(errors).map(([field, message]) => [field, [message]]),
+        ),
+        ErrorCodes.VALIDATION_ERROR,
+      );
+    }
+
     let address: AddressDocument | null = null;
 
     if (user.address_id) {
       address = await this.addressModel.findByIdAndUpdate(
         user.address_id,
-        { $set: { ...addressDto, country: addressDto.country ?? 'Nigeria' } },
+        { $set: structured },
         { new: true },
       );
     }
 
     if (!address) {
-      address = await this.addressModel.create({
-        ...addressDto,
-        country: addressDto.country ?? 'Nigeria',
-      });
+      address = await this.addressModel.create(structured);
       await this.userModel.updateOne(
         { _id: userId },
         { address_id: address._id.toString() },
@@ -644,7 +657,7 @@ export class UsersService {
 
     this.eventEmitter.emit('user.address.updated', { userId });
 
-    return address.toObject();
+    return withFormatted(address.toObject());
   }
 
   /**
@@ -671,7 +684,7 @@ export class UsersService {
       lastname: user.lastname,
       fullname: `${user.firstname} ${user.middlename ? user.middlename + ' ' : ''}${user.lastname}`.trim().toUpperCase(),
       phone: user.phone ? `${user.phone.phone_country_code}${user.phone.phone_number}` : null,
-      address: address ? address.toObject() : null,
+      address: withFormatted(address ? address.toObject() : null),
       gender: user.gender || null,
       dob: user.dob || null,
       employment_status: user.employment_status || null,
