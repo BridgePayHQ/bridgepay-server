@@ -1504,6 +1504,19 @@ Cursor-paged, newest first; `total_kobo`/`count` cover the whole filter.
 
 How gifts get in: a completed SafeHaven credit to an organisation's account is recorded by the webhook (`handleCreditWebhook`) into General, or into the purpose named by a `BPP:<purposeId>` tag in the transfer narration. Fee = the transfer pricing sheet (`transfer-pricing.ts`), paid by the organisation: a gift from the BridgePay app is BridgePay-to-BridgePay (free up to ₦1,000, then ₦5); a bank transfer is interbank by the organisation's tier that week, counting its bank-transfer gifts since Monday (Tier 1: ₦10 bank fee + ₦0.75 VAT + ₦5 = ₦15.75). Never more than the gift. Each gift keeps `fee_breakdown`; the purpose is credited the net amount.
 
+### Merchant Transactions: List
+
+The business app's Transactions tab: a month of payments received and transfers sent, merged newest first, cursor-paged (20 a page). Moves between the organisation's own pockets are left out, as in the dashboard feed.
+
+- **URL**: `/merchant/transactions?month=YYYY-MM&direction=all|in|out&cursor=`
+- **Method**: `GET`
+- **Query**: `direction` defaults to `all`; `in` lists payments only, `out` transfers only.
+- **Success Response**:
+  ```json
+  { "data": { "month": "2026-09", "money_in_kobo": 350000, "money_out_kobo": 40000, "transactions": [ { "id", "type": "donation" | "withdrawal", "counterparty_name", "purpose_name", "amount_kobo", "created_at", "bank": { "name", "code", "logo_url", "is_bridgepay"? } | null, "status"? } ], "next_cursor": null } }
+  ```
+  Items are the same shape as the dashboard's `recent_activity`. `status` is set on transfers only, lowercased as in the withdrawals list (`processing`, `completed`, `failed`, …). `money_in_kobo` and `money_out_kobo` cover the whole month whatever `direction` is; money out leaves out `FAILED` and `REVERSED` transfers.
+
 ### Merchant Withdrawals: Overview
 
 - **URL**: `/merchant/withdrawals/overview`
