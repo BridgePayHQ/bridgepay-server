@@ -4,7 +4,7 @@ import { BadRequestException, Injectable, Logger, UnauthorizedException } from '
 import { Parser } from 'json2csv';
 import moment from 'moment';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, UpdateQuery, FilterQuery } from 'mongoose';
+import { Model, UpdateQuery, FilterQuery, Types } from 'mongoose';
 import type { PaginateModel } from 'mongoose';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
@@ -14,7 +14,13 @@ import { Transaction, TransactionDocument } from '../../transactions/schemas/tra
 import { TransactionStatus } from '@common/schemas/status.schema';
 import { UserStatus } from '@common/enums/status.enum';
 import { ColdInviteAdminDto, InviteAdminDto, UpdateAdminProfileDto } from '../dtos/admin.dto';
-import { GetUsersDto, GetUserByIdQueryDto, UserDetailsSection } from '../dtos/get-users.dto';
+import {
+  GetUsersDto,
+  GetUserByIdQueryDto,
+  UserDetailsSection,
+  UserLocationsQueryDto,
+  type LocationLevel,
+} from '../dtos/get-users.dto';
 import { GetAdminsDto } from '../dtos/get-admins.dto';
 import { PlatformTransactionFiltersDto, PlatformTransactionSection, TransferTypeFilter } from '../dtos/platform-transactions.dto';
 import {
@@ -35,6 +41,7 @@ import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { SessionService } from '../../security/services/session.service';
 import { RefreshTokenService } from '../../auth/services/refresh-token.service';
 import { maskIdentityNumber, withMaskedIdentity } from '@common/utils/mask-identity.util';
+import { formatAddress, tidyName } from '@app/locations/address-places';
 
 /**
  * A book transfer is recorded twice: the sender's DEBIT and the recipient's
@@ -269,13 +276,26 @@ export class AdminService {
     return admin;
   }
 
-  async getUsers(queryDto: GetUsersDto) {
+  async getUsers(queryDto: GetUsersDto): Promise<{
+    users: Record<string, unknown>[];
+    meta: Record<string, unknown>;
+  }> {
     const { page, limit, sort, search, status } = queryDto;
 
     const query: FilterQuery<UserDocument> = {};
 
     if (status) {
       query.status = status;
+    }
+
+    // Where they live: the matching addresses, then their owners.
+    const addressFilter = this.addressFilter(queryDto);
+    if (addressFilter) {
+      const ids = await this.addressModel
+        .find(addressFilter)
+        .select('_id')
+        .lean();
+      query.address_id = { $in: ids.map((a) => String(a._id)) };
     }
 
     if (search) {
@@ -295,8 +315,38 @@ export class AdminService {
 
     const result = await this.userModel.paginate(query, options);
 
+    // Each row's location, for the table.
+    const addressIds = result.docs
+      .map((u) => u.address_id)
+      .filter((id): id is string => Boolean(id) && Types.ObjectId.isValid(String(id)));
+    const addresses = addressIds.length
+      ? await this.addressModel
+          .find({ _id: { $in: addressIds } })
+          .select('city lga state country city_code lga_code state_code country_code needs_confirmation')
+          .lean()
+      : [];
+    const locationById = new Map(addresses.map((a) => [String(a._id), a]));
+
     return {
-      users: result.docs.map(withMaskedIdentity),
+      users: result.docs.map((u) => {
+        const a = u.address_id ? locationById.get(String(u.address_id)) : undefined;
+        return {
+          ...(withMaskedIdentity(u) as unknown as Record<string, unknown>),
+          location: a
+            ? {
+                city: a.city || null,
+                lga: a.lga || null,
+                state: a.state || null,
+                country: a.country || null,
+                country_code: a.country_code ?? null,
+                state_code: a.state_code ?? null,
+                lga_code: a.lga_code ?? null,
+                city_code: a.city_code ?? null,
+                needs_confirmation: Boolean(a.needs_confirmation),
+              }
+            : null,
+        };
+      }),
       meta: {
         totalDocs: result.totalDocs,
         limit: result.limit,
@@ -308,6 +358,104 @@ export class AdminService {
         prevPage: result.prevPage,
         nextPage: result.nextPage,
       },
+    };
+  }
+
+  /** The address query for a users-list location filter; null when none. */
+  private addressFilter(q: {
+    country_code?: string;
+    state_code?: string;
+    lga_code?: string;
+    city?: string;
+  }): FilterQuery<AddressDocument> | null {
+    const filter: FilterQuery<AddressDocument> = {};
+    if (q.country_code) filter.country_code = q.country_code.toUpperCase();
+    if (q.state_code) filter.state_code = q.state_code.toUpperCase();
+    if (q.lga_code) filter.lga_code = q.lga_code.toUpperCase();
+    if (q.city) {
+      const city = q.city.trim();
+      // A code from the lists, or a typed city (whole name, any case).
+      filter.$or = [
+        { city_code: city.toUpperCase() },
+        { city: new RegExp(`^${city.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+      ];
+    }
+    return Object.keys(filter).length ? filter : null;
+  }
+
+  /**
+   * Customers counted by where they live, at one level (country, state, LGA
+   * or city), optionally within a country / state / LGA. Places from the
+   * lists are grouped by code; typed places (no list, or "Other") by their
+   * name, marked `typed`. Customers with no address are counted apart.
+   */
+  async getUserLocations(q: UserLocationsQueryDto) {
+    const level: LocationLevel = q.level ?? 'state';
+    const match: Record<string, unknown> = {};
+    if (q.country_code) match['a.country_code'] = q.country_code.toUpperCase();
+    if (q.state_code) match['a.state_code'] = q.state_code.toUpperCase();
+    if (q.lga_code) match['a.lga_code'] = q.lga_code.toUpperCase();
+
+    const codeField = `$a.${level}_code`;
+    const nameField = `$a.${level}`;
+    const rows = await this.userModel.aggregate<{
+      _id: { code: string | null; name: string };
+      count: number;
+    }>([
+      {
+        $addFields: {
+          address_oid: {
+            $convert: { input: '$address_id', to: 'objectId', onError: null, onNull: null },
+          },
+        },
+      },
+      {
+        $lookup: {
+          from: this.addressModel.collection.name,
+          localField: 'address_oid',
+          foreignField: '_id',
+          as: 'a',
+        },
+      },
+      { $unwind: { path: '$a', preserveNullAndEmptyArrays: true } },
+      { $match: match },
+      {
+        $group: {
+          _id: {
+            code: { $ifNull: [codeField, null] },
+            // Typed places: grouped however they were cased.
+            name: {
+              $cond: [
+                { $ifNull: [codeField, false] },
+                nameField,
+                { $toLower: { $ifNull: [nameField, ''] } },
+              ],
+            },
+          },
+          count: { $sum: 1 },
+        },
+      },
+      { $sort: { count: -1 } },
+    ]);
+
+    // Typed and coded rows for the same place can differ only in case; the
+    // coded name wins for display.
+    const places = rows
+      .filter((r) => r._id.code || r._id.name)
+      .map((r) => ({
+        code: r._id.code,
+        name: r._id.code ? r._id.name : tidyName(r._id.name),
+        count: r.count,
+        typed: !r._id.code,
+      }));
+    const unknown = rows
+      .filter((r) => !r._id.code && !r._id.name)
+      .reduce((n, r) => n + r.count, 0);
+    return {
+      level,
+      total: rows.reduce((n, r) => n + r.count, 0),
+      unknown,
+      places,
     };
   }
 
@@ -593,8 +741,11 @@ export class AdminService {
         address_information: {
           country: address?.country || user.nationality || 'N/A',
           state: address?.state || 'N/A',
+          lga: address?.lga || 'N/A',
           city: address?.city || 'N/A',
           street: address?.street || 'N/A',
+          formatted: formatAddress(address),
+          needs_confirmation: Boolean(address?.needs_confirmation),
         },
         security_settings: {
           hasTransactionPin: !!user.transaction_pin,

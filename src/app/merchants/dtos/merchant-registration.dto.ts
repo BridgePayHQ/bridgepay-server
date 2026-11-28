@@ -105,6 +105,32 @@ export class MerchantAddressDto {
   @MinLength(2)
   @MaxLength(160)
   street: string;
+
+  // Codes chosen from GET /locations (newer business app). The names above
+  // are still sent and, without codes, matched to the lists by name.
+  @ApiPropertyOptional({ example: 'NG' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(3)
+  country_code?: string;
+
+  @ApiPropertyOptional({ example: 'NG-LA' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  state_code?: string;
+
+  @ApiPropertyOptional({ example: 'NG-LA-IKEJA' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  lga_code?: string;
+
+  @ApiPropertyOptional({ example: 'NG-LA-IKEJA-OJODU' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  city_code?: string;
 }
 
 export class MerchantOrganisationDto {

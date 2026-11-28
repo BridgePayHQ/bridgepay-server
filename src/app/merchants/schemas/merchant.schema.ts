@@ -74,6 +74,12 @@ export interface MerchantAddress {
   lga: string;
   city: string;
   street: string;
+  /** Codes from the place lists (src/app/locations); absent on older records. */
+  country?: string;
+  country_code?: string | null;
+  state_code?: string | null;
+  lga_code?: string | null;
+  city_code?: string | null;
 }
 
 export interface MerchantPhone {

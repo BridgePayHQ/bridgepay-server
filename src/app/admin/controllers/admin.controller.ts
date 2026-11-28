@@ -22,7 +22,7 @@ import { AdminService } from '../services/admin.service';
 import { IdentityOwner, IdentityRevealService } from '../services/identity-reveal.service';
 import { AdminReferralsService } from '../services/admin-referrals.service';
 import { ColdInviteAdminDto, InviteAdminDto, DashboardAnalyticsQueryDto, AdminLoginVerifyDto, SetLoginCodeDto, UpdateLoginCodeDto, UpdateAdminProfileDto } from '../dtos/admin.dto';
-import { GetUsersDto, GetUserByIdQueryDto } from '../dtos/get-users.dto';
+import { GetUsersDto, GetUserByIdQueryDto, UserLocationsQueryDto } from '../dtos/get-users.dto';
 import { GetAdminsDto } from '../dtos/get-admins.dto';
 import { PlatformTransactionFiltersDto } from '../dtos/platform-transactions.dto';
 import {
@@ -205,6 +205,24 @@ export class AdminController {
   @ResponseMessage('User metrics retrieved successfully')
   async getUsersMetrics() {
     return this.adminService.getUsersMetrics();
+  }
+
+  @Get('users/locations')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(
+    UserRole.SUPER_ADMIN,
+    UserRole.ADMIN,
+    UserRole.COMPLIANCE_LEAD,
+    UserRole.FINANCE_ANALYST,
+    UserRole.MARKETING_LEAD,
+  )
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Customers counted by country, state, LGA or city',
+  })
+  @ResponseMessage('Customer locations retrieved')
+  async getUserLocations(@Query() query: UserLocationsQueryDto) {
+    return this.adminService.getUserLocations(query);
   }
 
   @Get('users')

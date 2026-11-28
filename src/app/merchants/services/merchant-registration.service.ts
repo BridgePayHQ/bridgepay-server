@@ -58,6 +58,7 @@ import {
 import { CompleteMerchantRegistrationDto } from '../dtos/merchant-registration.dto';
 import { isSafeHavenMocked } from '../safehaven-mock';
 import { ReferralService } from '../../referral/services/referral.service';
+import { resolveAddress } from '@app/locations/address-places';
 
 /** The record SafeHaven's sandbox returns, used when it is mocked in dev. */
 /**
@@ -629,7 +630,7 @@ export class MerchantRegistrationService {
         type: dto.organisation.type,
         type_detail: dto.organisation.type_detail,
         registration_number: registrationNumber,
-        address: dto.organisation.address,
+        address: this.organisationAddress(dto.organisation.address),
         email,
         phone: this.parsePhone(dto.phone),
         owner_id: ownerId,
@@ -1203,6 +1204,46 @@ export class MerchantRegistrationService {
         city: identity.address?.city ?? '',
         street: identity.address?.street ?? '',
       },
+    };
+  }
+
+  /**
+   * The organisation's address checked against the place lists: a state and
+   * (in Nigeria) an LGA from the lists, names and codes stored.
+   */
+  private organisationAddress(input: {
+    state: string;
+    lga: string;
+    city: string;
+    street: string;
+    country_code?: string;
+    state_code?: string;
+    lga_code?: string;
+    city_code?: string;
+  }) {
+    const { address, errors } = resolveAddress(input, { strict: true });
+    if (Object.keys(errors).length > 0) {
+      throw new ValidationException(
+        Object.values(errors)[0],
+        Object.fromEntries(
+          Object.entries(errors).map(([field, message]) => [
+            `organisation.address.${field}`,
+            [message],
+          ]),
+        ),
+        ErrorCodes.VALIDATION_ERROR,
+      );
+    }
+    return {
+      street: address.street,
+      city: address.city,
+      lga: address.lga,
+      state: address.state,
+      country: address.country,
+      country_code: address.country_code,
+      state_code: address.state_code,
+      lga_code: address.lga_code,
+      city_code: address.city_code,
     };
   }
 

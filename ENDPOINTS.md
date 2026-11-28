@@ -466,20 +466,40 @@ Set residential address for KYC Tier 2.
 - **URL**: `/users/address`
 - **Method**: `PATCH`
 - **Auth Required**: Yes (JWT)
-- **Request Body**:
+- **Request Body** — codes from the place lists (`GET /locations`), or names (older apps); every part is checked against the lists:
   ```json
   {
-    "street": "9, Gafaru Banire street",
-    "city": "Egbeda",
-    "lga": "Alimosho",
-    "state": "Lagos",
-    "country": "Nigeria"
+    "country_code": "NG",
+    "state_code": "NG-LA",
+    "lga_code": "NG-LA-ALIMOSHO",
+    "city_code": "NG-LA-ALIMOSHO-EGBE-IDIMU",
+    "street": "9, Gafaru Banire street"
   }
   ```
-- **Success Response**:
+  - Where a level has no list (a city outside Lagos, a district outside Nigeria, or "Other"), send the typed name instead: `"city": "Bodija"`, `"lga": "Accra Metropolitan"`.
+  - Names are matched however they are typed ("LAGOS STATE", "alimosho lga", "Abuja" for the FCT). A state, and in Nigeria an LGA, must be from the lists.
+- **Errors**: `400` with `data.details.validationErrors` keyed by field (`country`, `state`, `lga`, `city`, `street`), each a list of messages in the country's own words ("Choose your LGA from the list.").
+- **Success Response**: the stored address, with `formatted`:
   ```json
-  { "status": "success", "message": "Address updated successfully" }
+  {
+    "status": "success",
+    "data": {
+      "street": "9, Gafaru Banire street", "city": "Egbe/Idimu", "lga": "Alimosho", "state": "Lagos", "country": "Nigeria",
+      "country_code": "NG", "state_code": "NG-LA", "lga_code": "NG-LA-ALIMOSHO", "city_code": "NG-LA-ALIMOSHO-EGBE-IDIMU",
+      "needs_confirmation": false,
+      "formatted": "9, Gafaru Banire street, Egbe/Idimu, Alimosho, Lagos, Nigeria"
+    }
+  }
   ```
+- `GET /users/profile` returns the same `address` object. `needs_confirmation: true` marks an address saved before the lists (or from BVN records) that could not be fully matched: the apps ask the customer to confirm it.
+
+### 2.16a Locations (public)
+
+The places behind every address form. No auth; cached for a day.
+
+- `GET /locations/countries` → `[{ code, name, labels: { state, lga, city }, is_default }]`. Nigeria (default; State / LGA / City / LCDA), Ghana (Region / District), Kenya (County / Sub-county), Egypt (Governorate / City / Markaz).
+- `GET /locations/countries/:code` → `{ code, name, labels, states: [{ code, name, lgas: [{ code, name, cities: [{ code, name }] | null }] | null }] }`. Nigeria: 37 states (ISO 3166-2 codes), the 774 LGAs, and for Lagos each LGA's LCDAs (plus the LGA itself) as cities. `null` = no list for that level: the form shows a text box.
+- Data: `src/app/locations/places.data.ts` (generated from country-state-city and nigerian-states-and-lgas, checked against the official counts). Rules: `address-places.ts`. Addresses saved before the lists are matched on start-up (`address-normalisation.migration.ts`); what can't be matched is flagged `needs_confirmation`.
 
 ### 2.17 Transactions: Recent
 
@@ -1660,6 +1680,10 @@ The schedule (kobo; the gift rate in basis points, 100 = 1%):
 - **URL**: `/pricing` (`GET`, no auth) → `{ "version", ...schedule }`. For the apps' fee information screens only; a customer always confirms a server quote.
 
 ### Admin Pricing
+
+- `GET /admin/users` also filters by where customers live: `country_code`, `state_code`, `lga_code`, `city` (a city code, or a typed city name, any case). Each row carries `location: { city, lga, state, country, country_code, state_code, lga_code, city_code, needs_confirmation } | null`.
+- `GET /admin/users/locations` (SUPER_ADMIN, ADMIN, COMPLIANCE_LEAD, FINANCE_ANALYST, MARKETING_LEAD) — `?level=country|state|lga|city` (default `state`) and optional `country_code`, `state_code`, `lga_code` → `{ level, total, unknown, places: [{ code | null, name, count, typed }] }`, most customers first. Places from the lists are grouped by code; typed ones (`typed: true`) by name; `unknown` = customers with no place at that level.
+- `GET /admin/users/:id?section=account_info` → `address_information` also has `lga`, `formatted` and `needs_confirmation`.
 
 - `GET /admin/pricing` (SUPER_ADMIN, ADMIN, FINANCE_ANALYST) → `{ current: { version, schedule, effective_from }, scheduled: [version], pending: version | null, history: [version], defaults: schedule }`. A version: `{ id, version, status: "pending" | "approved" | "rejected" | "cancelled", schedule, effective_from, note, proposed_by: { id, email }, decided_by, decided_at, decision_reason, created_at }`.
 - `POST /admin/pricing` (SUPER_ADMIN, ADMIN) — `{ "schedule": {…}, "effective_from"?: ISO date, "note": "why" }`. Invalid → `400` with `details.validationErrors.schedule: [messages]`. One change in review at a time (`409`).

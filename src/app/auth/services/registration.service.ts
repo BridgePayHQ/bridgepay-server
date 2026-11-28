@@ -39,6 +39,7 @@ import { SafeHavenAuditLogService, SafeHavenOperationType } from '../../audit/sa
 import { SessionService } from '../../security/services/session.service';
 import { RefreshTokenService } from './refresh-token.service';
 import { KYCService } from '../../master/kyc/services/kyc.service';
+import { resolveAddress } from '@app/locations/address-places';
 
 @Injectable()
 export class RegistrationService {
@@ -485,14 +486,20 @@ export class RegistrationService {
     // ── User ──────────────────────────────────────────────────────────────
     const hashedPassword = await bcrypt.hash(password, this.BCRYPT_ROUNDS);
 
-    const address = await this.addressModel.create({
-      street: identity.address?.street ?? '',
-      city: identity.address?.city ?? '',
-      lga: identity.address?.lga ?? '',
-      state: identity.address?.state ?? '',
-      country: 'Nigeria',
-      postal_code: '',
-    });
+    // Whatever the BVN record holds, matched to the place lists where it can
+    // be; the customer is asked to confirm the rest (needs_confirmation).
+    const address = await this.addressModel.create(
+      resolveAddress(
+        {
+          street: identity.address?.street,
+          city: identity.address?.city,
+          lga: identity.address?.lga,
+          state: identity.address?.state,
+          country_code: 'NG',
+        },
+        { strict: false },
+      ).address,
+    );
 
     const user = (await this.userModel.create({
       email,
