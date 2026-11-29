@@ -165,7 +165,7 @@ export class MerchantFeeSweepService {
 
   /**
    * A transfer or payout just completed: move BridgePay's fees to the revenue
-   * account now, not at 02:00 once ₦1,000 has built up, so each fee can be
+   * account now, not at the 02:00 run, so each fee can be
    * traced on the revenue statement ("BridgePay fee for BPW-…"). Takes what
    * BridgePay is owed by the organisation (this fee, and any earlier one not
    * yet moved), never more than is spare; the daily run catches up anything
@@ -181,7 +181,6 @@ export class MerchantFeeSweepService {
     if (bridgepayShareOfFee(withdrawal) <= 0) return;
     try {
       const outcome = await this.sweepOne(withdrawal.merchant_id, {
-        minimumKobo: 1,
         sourceReference: withdrawal.reference,
       });
       if (!outcome.swept && outcome.reason !== 'sweeping is off') {
@@ -287,7 +286,7 @@ export class MerchantFeeSweepService {
     ) {
       return {
         swept: false,
-        reason: 'below the minimum',
+        reason: 'nothing to sweep',
         amount_kobo: amountKobo,
       };
     }

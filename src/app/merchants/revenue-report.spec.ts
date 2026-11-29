@@ -168,7 +168,7 @@ describe('revenue report', () => {
       },
     ]);
     expect(report.waiting.business_kobo).toBe(6_725 + 5_150);
-    expect(report.waiting.business_minimum_kobo).toBe(100_000);
+    expect(report.waiting.business_minimum_kobo).toBe(1);
     expect(report.waiting.needs_review_count).toBe(1);
   });
 

@@ -31,8 +31,12 @@ export function sweepableKobo(inputs: SweepInputs): number {
   return Math.max(0, Math.min(owed, spare));
 }
 
-/** Not worth a transfer below this; it waits for the next run. */
-export const MIN_SWEEP_KOBO = 100_000;
+/**
+ * The least a sweep moves: anything owed. There was a ₦1,000 minimum; it
+ * left small organisations' fees in their accounts for months, where
+ * nobody could trace them.
+ */
+export const MIN_SWEEP_KOBO = 1;
 
 /**
  * The BridgePay part of one transfer's fee. Since the pricing sheet, the
