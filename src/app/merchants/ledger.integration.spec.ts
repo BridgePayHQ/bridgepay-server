@@ -1571,8 +1571,8 @@ describe('Merchant ledger (integration)', () => {
       accounts.getAccount.mockResolvedValue({ accountBalance: naira });
     /**
      * 70 bank-transfer gifts of ₦1,000 booked under the earlier pricing, when
-     * BridgePay kept ₦15.75 of each: ₦1,102.50 earned, enough for one sweep
-     * (the minimum is ₦1,000). Fees from then are still BridgePay's.
+     * BridgePay kept ₦15.75 of each: ₦1,102.50 earned. Fees from then are
+     * still BridgePay's.
      */
     const GIFTS = 70;
     const OLD_GIFT_FEE = 1_575;
@@ -1681,7 +1681,7 @@ describe('Merchant ledger (integration)', () => {
       transfers.transfer.mockClear();
       expect(await sweeps.sweepOne(merchant._id.toString())).toMatchObject({
         swept: false,
-        reason: 'below the minimum',
+        reason: 'nothing to sweep',
       });
       expect(transfers.transfer).not.toHaveBeenCalled();
     });
@@ -1703,16 +1703,17 @@ describe('Merchant ledger (integration)', () => {
         amount_kobo: 100_000,
         status: FeeSweepStatus.NEEDS_REVIEW,
       });
-      // Held as possibly taken: the next run doesn't take it again.
-      holds(TO_PURPOSES / 100 + 1_000);
-      const again = await sweeps.sweepOne(merchant._id.toString());
-      expect(again.swept).toBe(false);
       const summary = await sweeps.summary(merchant._id.toString());
       expect(summary).toMatchObject({
         fees_earned_kobo: EARNED,
         fees_swept_kobo: 100_000,
         fees_unswept_kobo: EARNED - 100_000,
       });
+      // Held as possibly taken: the next run doesn't take it again, only
+      // the rest still owed.
+      holds(TO_PURPOSES / 100 + 1_000);
+      const again = await sweeps.sweepOne(merchant._id.toString());
+      expect(again.amount_kobo).toBe(EARNED - 100_000);
     });
 
     it('sweeps a completed transfer’s BridgePay fee at once, labelled with the transfer', async () => {
