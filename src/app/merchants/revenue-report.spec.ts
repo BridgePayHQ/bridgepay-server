@@ -20,22 +20,56 @@ describe('revenue report', () => {
     aggregate: jest.fn(([first]: Stage[]) => {
       const match = first.$match ?? {};
       if (match.status !== FeeSweepStatus.COMPLETED) return Promise.resolve([]);
-      // 3 transfers in the last day; 33 ever.
+      // 3 transfers in the last day; 33 ever. One airtime commission ever,
+      // also in the last day. `_id` is "was it a bill".
       const since = (match.completed_at as { $gte: Date } | undefined)?.$gte;
       const recent = since && now.getTime() - since.getTime() <= 86_400_000;
       return Promise.resolve([
-        recent ? { kobo: 1_500, count: 3 } : { kobo: 36_550, count: 33 },
+        recent
+          ? { _id: false, kobo: 1_500, count: 3 }
+          : { _id: false, kobo: 36_550, count: 33 },
+        { _id: true, kobo: 1_000, count: 1 },
       ]);
     }),
     countDocuments: jest.fn().mockResolvedValue(0),
     find: jest.fn(() =>
       lean([
         {
+          source_reference: 'BPT-DR-1',
           reference: 'BPT-SWP-1',
           amount_kobo: 500,
           status: 'completed',
           completed_at: new Date('2026-11-26T05:00:00.000Z'),
           created_at: new Date('2026-11-26T04:59:00.000Z'),
+        },
+        {
+          source_reference: 'BPB-1',
+          reference: 'BPT-SWP-2',
+          amount_kobo: 1_000,
+          status: 'completed',
+          completed_at: new Date('2026-11-26T03:00:00.000Z'),
+          created_at: new Date('2026-11-26T02:59:00.000Z'),
+        },
+      ]),
+    ),
+  };
+  const transactions = {
+    collection: { name: 'transactions' },
+    // Three bills; SafeHaven's record showed the commission on two.
+    aggregate: jest.fn().mockResolvedValue([
+      {
+        count: 3,
+        commission_kobo: 4_500,
+        cashback_kobo: 3_000,
+        bridgepay_kobo: 1_500,
+        unrecorded_count: 1,
+      },
+    ]),
+    find: jest.fn(() =>
+      lean([
+        {
+          reference: 'BPB-1',
+          meta: { bill_label: 'Airtime', recipient_name: 'MTN' },
         },
       ]),
     ),
@@ -82,6 +116,7 @@ describe('revenue report', () => {
     customerSweeps as unknown as Args[2],
     feeSweeps as unknown as Args[3],
     { get: () => '0100009471' } as unknown as Args[4],
+    transactions as unknown as Args[5],
   );
 
   it('adds up what reached the revenue account, by period and by source', async () => {
@@ -91,11 +126,26 @@ describe('revenue report', () => {
     expect(report.last_24h).toEqual({
       customer_kobo: 1_500,
       customer_count: 3,
+      bills_kobo: 1_000,
+      bills_count: 1,
       business_kobo: 120_000,
       business_count: 1,
-      total_kobo: 121_500,
+      total_kobo: 122_500,
     });
-    expect(report.all_time.total_kobo).toBe(36_550 + 120_000);
+    expect(report.all_time.total_kobo).toBe(36_550 + 1_000 + 120_000);
+  });
+
+  it('shows bill commission apart from transfer fees: earned, shared, collected', async () => {
+    const report = await service.report(now);
+
+    expect(report.bills).toEqual({
+      count: 3,
+      commission_kobo: 4_500,
+      cashback_kobo: 3_000,
+      bridgepay_kobo: 1_500,
+      collected_kobo: 1_000,
+      unrecorded_count: 1,
+    });
   });
 
   it('shows each business: earned, collected, and what still waits in its account', async () => {
@@ -127,6 +177,7 @@ describe('revenue report', () => {
 
     expect(report.recent.map((c) => [c.source, c.reference, c.name])).toEqual([
       ['customer', 'BPT-SWP-1', null],
+      ['bill', 'BPT-SWP-2', 'Airtime · MTN'],
       ['business', 'BPS-01', 'Grace Chapel'],
     ]);
   });
