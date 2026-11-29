@@ -12,9 +12,16 @@ import {
   ConsumerFeeSweep,
   ConsumerFeeSweepDocument,
 } from '../../transfers/schemas/consumer-fee-sweep.schema';
+import {
+  Transaction,
+  TransactionDocument,
+  TransactionType,
+} from '../../transactions/schemas/transaction.schema';
+import { TransactionStatus } from '@common/schemas/status.schema';
 import { MIN_SWEEP_KOBO } from '../fee-sweep';
 import {
   emptyPeriod,
+  type RevenueBills,
   type RevenueBusinessRow,
   type RevenueCollection,
   type RevenuePeriod,
@@ -37,6 +44,12 @@ interface SweepTotals {
   count: number;
 }
 
+/** Customer sweeps, apart: transfer fees, and bill commission. */
+interface CustomerTotals {
+  transfers: SweepTotals;
+  bills: SweepTotals;
+}
+
 /**
  * What BridgePay's fees have brought into the revenue account, for the
  * admin revenue page. Read-only: collecting is done by
@@ -54,10 +67,12 @@ export class RevenueReportService {
     private readonly customerSweepModel: Model<ConsumerFeeSweepDocument>,
     private readonly feeSweeps: MerchantFeeSweepService,
     private readonly configService: ConfigService,
+    @InjectModel(Transaction.name)
+    private readonly transactionModel: Model<TransactionDocument>,
   ) {}
 
   async report(now = new Date()): Promise<RevenueReport> {
-    const [last24h, last7d, last30d, allTime, waiting, businesses, recent] =
+    const [last24h, last7d, last30d, allTime, waiting, businesses, recent, bills] =
       await Promise.all([
         this.collectedSince(new Date(now.getTime() - DAY_MS)),
         this.collectedSince(new Date(now.getTime() - 7 * DAY_MS)),
@@ -66,6 +81,7 @@ export class RevenueReportService {
         this.customerWaiting(),
         this.businesses(),
         this.recent(),
+        this.billCommission(),
       ]);
     const account =
       this.configService.get<string>('SAFEHAVEN_REVENUE_ACCOUNT') ?? '';
@@ -79,10 +95,13 @@ export class RevenueReportService {
       waiting: {
         business_kobo: businesses.reduce((sum, b) => sum + b.waiting_kobo, 0),
         business_minimum_kobo: MIN_SWEEP_KOBO,
-        customer_kobo: waiting.kobo,
-        customer_count: waiting.count,
+        customer_kobo: waiting.transfers.kobo,
+        customer_count: waiting.transfers.count,
+        bills_kobo: waiting.bills.kobo,
+        bills_count: waiting.bills.count,
         needs_review_count: await this.needsReview(),
       },
+      bills: { ...bills, collected_kobo: allTime.bills_kobo },
       businesses,
       recent,
     };
@@ -93,24 +112,63 @@ export class RevenueReportService {
   /** Completed sweeps since `from` (all of them when null), by source. */
   private async collectedSince(from: Date | null): Promise<RevenuePeriod> {
     const [customer, business] = await Promise.all([
-      this.completed(this.customerSweepModel, from),
-      this.completed(this.businessSweepModel, from),
+      this.customerSweeps({
+        status: FeeSweepStatus.COMPLETED,
+        ...(from && { completed_at: { $gte: from } }),
+      }),
+      this.businessCompleted(from),
     ]);
     return {
       ...emptyPeriod(),
-      customer_kobo: customer.kobo,
-      customer_count: customer.count,
+      customer_kobo: customer.transfers.kobo,
+      customer_count: customer.transfers.count,
+      bills_kobo: customer.bills.kobo,
+      bills_count: customer.bills.count,
       business_kobo: business.kobo,
       business_count: business.count,
-      total_kobo: customer.kobo + business.kobo,
+      total_kobo: customer.transfers.kobo + customer.bills.kobo + business.kobo,
     };
   }
 
-  private async completed(
-    model: Model<MerchantFeeSweepDocument> | Model<ConsumerFeeSweepDocument>,
-    from: Date | null,
-  ): Promise<SweepTotals> {
-    const [row] = await (model as Model<MerchantFeeSweepDocument>).aggregate<{
+  /**
+   * Customer sweeps matching `match`, split by what they collected: a
+   * transfer's fee, or BridgePay's share of a bill's commission. Both are
+   * in `fee_sweeps`; only the transaction says which.
+   */
+  private async customerSweeps(
+    match: Record<string, unknown>,
+  ): Promise<CustomerTotals> {
+    const rows = await this.customerSweepModel.aggregate<{
+      _id: boolean;
+      kobo: number;
+      count: number;
+    }>([
+      { $match: match },
+      {
+        $lookup: {
+          from: this.transactionModel.collection.name,
+          localField: 'source_reference',
+          foreignField: 'reference',
+          as: 'tx',
+        },
+      },
+      {
+        $group: {
+          _id: { $eq: [{ $arrayElemAt: ['$tx.meta.bill', 0] }, true] },
+          kobo: { $sum: '$amount_kobo' },
+          count: { $sum: 1 },
+        },
+      },
+    ]);
+    const pick = (bill: boolean): SweepTotals => {
+      const row = rows.find((r) => r._id === bill);
+      return { kobo: row?.kobo ?? 0, count: row?.count ?? 0 };
+    };
+    return { transfers: pick(false), bills: pick(true) };
+  }
+
+  private async businessCompleted(from: Date | null): Promise<SweepTotals> {
+    const [row] = await this.businessSweepModel.aggregate<{
       kobo: number;
       count: number;
     }>([
@@ -131,21 +189,51 @@ export class RevenueReportService {
     return { kobo: row?.kobo ?? 0, count: row?.count ?? 0 };
   }
 
-  private async customerWaiting(): Promise<SweepTotals> {
-    const [row] = await this.customerSweepModel.aggregate<{
-      kobo: number;
-      count: number;
-    }>([
-      { $match: { status: { $in: IN_PROGRESS } } },
+  private customerWaiting(): Promise<CustomerTotals> {
+    return this.customerSweeps({ status: { $in: IN_PROGRESS } });
+  }
+
+  /** The commission on every completed bill, and how it was shared. */
+  private async billCommission(): Promise<Omit<RevenueBills, 'collected_kobo'>> {
+    const [row] = await this.transactionModel.aggregate<
+      Omit<RevenueBills, 'collected_kobo'>
+    >([
+      {
+        $match: {
+          type: TransactionType.BILL_PAYMENT,
+          status: TransactionStatus.COMPLETED,
+        },
+      },
       {
         $group: {
           _id: null,
-          kobo: { $sum: '$amount_kobo' },
           count: { $sum: 1 },
+          commission_kobo: {
+            $sum: { $ifNull: ['$meta.provider_commission_kobo', 0] },
+          },
+          cashback_kobo: { $sum: { $ifNull: ['$meta.bill_cashback_kobo', 0] } },
+          bridgepay_kobo: {
+            $sum: { $ifNull: ['$meta.bill_bridgepay_share_kobo', 0] },
+          },
+          unrecorded_count: {
+            $sum: {
+              $cond: [
+                { $eq: [{ $type: '$meta.provider_commission_kobo' }, 'missing'] },
+                1,
+                0,
+              ],
+            },
+          },
         },
       },
     ]);
-    return { kobo: row?.kobo ?? 0, count: row?.count ?? 0 };
+    return {
+      count: row?.count ?? 0,
+      commission_kobo: row?.commission_kobo ?? 0,
+      cashback_kobo: row?.cashback_kobo ?? 0,
+      bridgepay_kobo: row?.bridgepay_kobo ?? 0,
+      unrecorded_count: row?.unrecorded_count ?? 0,
+    };
   }
 
   private async needsReview(): Promise<number> {
@@ -194,7 +282,7 @@ export class RevenueReportService {
         .find({})
         .sort({ created_at: -1 })
         .limit(RECENT)
-        .select('reference amount_kobo status completed_at created_at')
+        .select('source_reference reference amount_kobo status completed_at created_at')
         .lean(),
       this.businessSweepModel
         .find({})
@@ -208,13 +296,31 @@ export class RevenueReportService {
       .select('name')
       .lean();
     const names = new Map(merchants.map((m) => [m._id.toString(), m.name]));
+    // The bills among the customer sweeps, by the bill's reference.
+    const billTxs = await this.transactionModel
+      .find({
+        reference: { $in: customer.map((s) => s.source_reference) },
+        'meta.bill': true,
+      })
+      .select('reference meta.bill_label meta.recipient_name')
+      .lean();
+    const bills = new Map(
+      billTxs.map((t) => [
+        t.reference,
+        [t.meta?.bill_label, t.meta?.recipient_name]
+          .filter((v): v is string => typeof v === 'string' && v.length > 0)
+          .join(' · ') || 'Bill',
+      ]),
+    );
     const rows: RevenueCollection[] = [
       ...customer.map((s) => ({
-        source: 'customer' as const,
+        source: bills.has(s.source_reference)
+          ? ('bill' as const)
+          : ('customer' as const),
         reference: s.reference,
         amount_kobo: s.amount_kobo,
         status: s.status,
-        name: null,
+        name: bills.get(s.source_reference) ?? null,
         at: (s.completed_at ?? s.created_at).toISOString(),
       })),
       ...business.map((s) => ({
