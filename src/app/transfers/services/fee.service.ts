@@ -7,6 +7,7 @@ import {
   bookTransferFeeKobo,
   bridgepayInterbankFeeKobo,
 } from '../../merchants/transfer-pricing';
+import { stampDutyEstimateKobo } from '../safehaven-charges';
 import { PricingService } from '../../pricing/pricing.service';
 import {
   DEFAULT_SCHEDULE,
@@ -76,6 +77,27 @@ export class FeeService {
     if (type !== TransactionType.BANK_TRANSFER) return 0;
     const charge = bankChargeEstimate(amountKobo, this.live().schedule);
     return charge.fee_kobo + charge.vat_kobo;
+  }
+
+  /**
+   * SafeHaven's charges on an interbank transfer, for the confirm screen only:
+   * the bank fee and its VAT from the live schedule (the admin Pricing page),
+   * plus stamp duty from ₦10,000. SafeHaven deducts the real ones itself; the
+   * receipt shows its answer. The caller passes zero for book transfers.
+   */
+  estimateSafeHavenKobo(
+    type: TransactionType,
+    amountKobo: number,
+  ): { fee_kobo: number; vat_kobo: number; stamp_duty_kobo: number } {
+    if (type !== TransactionType.BANK_TRANSFER) {
+      return { fee_kobo: 0, vat_kobo: 0, stamp_duty_kobo: 0 };
+    }
+    const charge = bankChargeEstimate(amountKobo, this.live().schedule);
+    return {
+      fee_kobo: charge.fee_kobo,
+      vat_kobo: charge.vat_kobo,
+      stamp_duty_kobo: stampDutyEstimateKobo(type, amountKobo),
+    };
   }
 
   /**

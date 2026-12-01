@@ -180,10 +180,12 @@ export class RegistrationService {
    *
    * Calling this again (re-submit) is allowed when the session is at
    * IDENTITY_SUBMITTED — it simply triggers a new SafeHaven initiation.
+   *
+   * Always a personal account: businesses sign up in the BridgePay Business
+   * app (merchant-registration.service.ts), not here.
    */
   async submitIdentity(
     session: RegistrationSessionDocument,
-    accountType: AccountType | undefined,
     identityType: IdentityType,
     identityNumber: string,
     dob: string,
@@ -280,7 +282,7 @@ export class RegistrationService {
       );
     }
 
-    session.account_type = accountType;
+    session.account_type = AccountType.PERSONAL;
     session.identity_type = identityType;
     session.identity_number = identityNumber;
     session.entered_dob = dob;

@@ -280,7 +280,7 @@ Verify email OTP to get a `sessionToken`.
 
 ### 2.8 Register: Submit Identity
 
-Provide account type and BVN/NIN. Triggers SafeHaven OTP to the phone linked to the identity.
+Provide BVN/NIN. Triggers SafeHaven OTP to the phone linked to the identity. Always creates a personal account; businesses sign up in the BridgePay Business app.
 
 - **URL**: `/auth/register/identity`
 - **Method**: `POST`
@@ -288,7 +288,6 @@ Provide account type and BVN/NIN. Triggers SafeHaven OTP to the phone linked to 
 - **Request Body**:
   ```json
   {
-    "account_type": "PERSONAL",
     "identity_type": "BVN",
     "identity_number": "12345678901",
     "dob": "1990-01-01"
@@ -296,7 +295,6 @@ Provide account type and BVN/NIN. Triggers SafeHaven OTP to the phone linked to 
   ```
   | Field | Type | Values | Required |
   |---|---|---|---|
-  | `account_type` | string | `PERSONAL`, `BUSINESS` | Yes |
   | `identity_type` | string | `BVN`, `NIN` | Yes |
   | `identity_number` | string | 11-digit number | Yes |
   | `dob` | string | YYYY-MM-DD | Yes |
