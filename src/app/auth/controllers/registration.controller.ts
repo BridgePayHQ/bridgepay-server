@@ -134,7 +134,6 @@ export class RegistrationController {
   ): Promise<{ providerMessage?: string }> {
     return this.registrationService.submitIdentity(
       req.registrationSession,
-      dto.account_type,
       dto.identity_type,
       dto.identity_number,
       dto.dob,

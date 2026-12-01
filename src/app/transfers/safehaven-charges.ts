@@ -26,6 +26,19 @@ export function estimateSafeHavenChargeKobo(
   return charge.fee_kobo + charge.vat_kobo;
 }
 
+/** CBN stamp duty on a bank transfer: ₦50 from ₦10,000 upward, none below. */
+export const STAMP_DUTY_FROM_KOBO = 1_000_000;
+export const STAMP_DUTY_KOBO = 5_000;
+
+/** Stamp duty estimate for a transfer (interbank only; book transfers carry none). */
+export function stampDutyEstimateKobo(
+  type: TransactionType,
+  amountKobo: number,
+): number {
+  if (type !== TransactionType.BANK_TRANSFER) return 0;
+  return amountKobo >= STAMP_DUTY_FROM_KOBO ? STAMP_DUTY_KOBO : 0;
+}
+
 export interface SafeHavenCharges {
   fees_naira: number;
   vat_naira: number;

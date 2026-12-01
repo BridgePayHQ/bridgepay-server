@@ -379,7 +379,14 @@ export class TransfersService {
           this.logger.warn(
             `Duplicate idempotency key resolved from DB: sender=${senderId}, ref=${existing.reference}`,
           );
-          return this.formatTxResponse(existing);
+          return {
+            ...this.formatTxResponse(existing),
+            safehaven_estimate: this.safehavenEstimateNaira(
+              type,
+              amountInKobo,
+              this.staysInBridgePay(type, dto.bank_code),
+            ),
+          };
         }
       }
       throw err;
@@ -389,7 +396,14 @@ export class TransfersService {
       `Pending ${type} created: ref=${reference}, sender=${senderId}, recipient=${dto.identifier}, amount=₦${dto.amount}`,
     );
 
-    return this.formatTxResponse(pendingTx);
+    return {
+      ...this.formatTxResponse(pendingTx),
+      safehaven_estimate: this.safehavenEstimateNaira(
+        type,
+        amountInKobo,
+        this.staysInBridgePay(type, dto.bank_code),
+      ),
+    };
   }
 
   // ── Step 3: Confirm Transfer (PIN → Execute) ──────────────────────────────
@@ -858,6 +872,26 @@ export class TransfersService {
   }
 
   // ─── Response formatter ───────────────────────────────────────────────────
+
+  /**
+   * SafeHaven's fee, VAT and stamp duty shown on the confirm screen, in naira.
+   * Read-only: SafeHaven deducts these itself when the transfer succeeds and
+   * the receipt shows what its answer reports. A transfer that stays inside
+   * BridgePay (book) carries none of them, only BridgePay's own fee.
+   */
+  private safehavenEstimateNaira(
+    type: TransactionType,
+    amountKobo: number,
+    staysInBridgePay: boolean,
+  ) {
+    if (staysInBridgePay) return { fee: 0, vat: 0, stamp_duty: 0 };
+    const est = this.feeService.estimateSafeHavenKobo(type, amountKobo);
+    return {
+      fee: koboToNaira(est.fee_kobo),
+      vat: koboToNaira(est.vat_kobo),
+      stamp_duty: koboToNaira(est.stamp_duty_kobo),
+    };
+  }
 
   private formatTxResponse(
     tx: TransactionDocument | Record<string, unknown>,

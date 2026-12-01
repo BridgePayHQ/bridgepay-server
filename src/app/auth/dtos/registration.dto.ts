@@ -41,7 +41,12 @@ export class VerifyEmailDto {
 // ─── Step 3 ───────────────────────────────────────────────────────────────────
 
 export class SubmitIdentityDto {
-  @ApiPropertyOptional({ enum: AccountType, description: 'Personal or Business account (omit for payment assistants)', example: AccountType.PERSONAL })
+  /**
+   * Deprecated and ignored: this signup always creates a personal account
+   * (businesses sign up in the Business app). Still accepted so older app
+   * builds that send it are not rejected.
+   */
+  @ApiPropertyOptional({ enum: AccountType, deprecated: true, description: 'Deprecated and ignored: always a personal account. Businesses sign up in the BridgePay Business app.' })
   @IsOptional()
   @IsEnum(AccountType)
   account_type?: AccountType;
