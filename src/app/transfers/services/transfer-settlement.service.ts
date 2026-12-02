@@ -396,6 +396,14 @@ export class TransferSettlementService {
           sender_account_number:
             (tx.meta?.sender_account_number as string | undefined) ?? null,
           sender_bank_name: 'BridgePay',
+          // The recipient is the owner of this record: their details from the
+          // sender's debit (meta.account_number there is the recipient's), so
+          // their receipt names them, not "BridgePay User" with the sender's number.
+          recipient_name:
+            (tx.meta?.recipient_name as string | undefined) ?? 'BridgePay User',
+          recipient_account_number:
+            (tx.meta?.account_number as string | undefined) ?? null,
+          recipient_bank_name: 'BridgePay',
           amount_naira: tx.meta?.amount_naira as number | undefined,
           original_reference: tx.reference,
           credit_source: 'book_transfer',
