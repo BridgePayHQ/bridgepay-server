@@ -1465,6 +1465,14 @@ The owner manages the team; everyone else gets `403` / `1004`. The team is liste
 - **DELETE**: refused for General (DON-13), for a purpose that still holds a balance, and while a move is in flight to or from it. The delete is one guarded write, so money that lands during the request is never left in a deleted purpose. Soft-deletes.
 - A purpose is called a **pocket** for a `business` organisation. It is the same record and the same routes; only error messages and the merchant app's wording differ.
 
+### Merchant Purposes: Share Link
+
+A public page where anyone can pay into a purpose without the app.
+
+- **URL**: `/merchant/purposes/:id/share-link` (`POST`) — any staff member. Makes the link on first use and returns the same one from then on: `{ "url": "https://bridgepay.com.ng/pay/<token>", "code": "BP-7K2QXM", "name", "organisation_name", "account": { "number", "name", "bank" } }`. `409` until the organisation is active with an account number. The page's address comes from `PAY_LINK_BASE_URL`.
+- **URL**: `/pay-links/:token` (`GET`) — **no auth**, 30 requests a minute. What the page shows: `{ "organisation": { "name", "logo_url" }, "kind": "pocket" | "purpose", "name", "is_default", "account": { "number", "name", "bank" }, "code" }`. No balances. `404` ("This payment link is not available") for an unknown token, a deleted purpose, or an organisation that is not active.
+- Every purpose shares the organisation's one account number, so `code` is what routes a transfer: a credit whose narration carries it (any case, with a hyphen, a space or neither) is booked to that purpose; the older `BPP:<purposeId>` tag still works; anything else goes to General.
+
 ### Merchant Purposes: Move Money (pockets)
 
 Moves money from one of a business's pockets to another. Nothing leaves the organisation, so there is no fee and no passcode.

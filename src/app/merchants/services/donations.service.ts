@@ -37,6 +37,7 @@ import {
 } from '../credit-verification';
 import { isSafeHavenMocked } from '../safehaven-mock';
 import { creditPurpose } from '../purpose-credit';
+import { shareCodesIn } from '../purpose-share';
 
 /** Statement lines fetched per page when confirming a credit, and pages at most. */
 const STATEMENT_PAGE_SIZE = 100;
@@ -274,7 +275,7 @@ export class DonationsService {
       }
       await this.record({
         merchantId,
-        purposeId: params.narration?.match(NARRATION_PURPOSE_TAG)?.[1] ?? null,
+        purposeId: await this.purposeFromNarration(merchantId, params.narration),
         amountKobo: claimedKobo,
         source: DonationSource.TRANSFER,
         donorName: params.payerName ?? null,
@@ -401,9 +402,10 @@ export class DonationsService {
             // webhook: the purpose tag, the narration and the booking key.
             await this.record({
               merchantId: pending.merchant_id,
-              purposeId:
-                (match.narration ?? '').match(NARRATION_PURPOSE_TAG)?.[1] ??
-                null,
+              purposeId: await this.purposeFromNarration(
+                pending.merchant_id,
+                match.narration,
+              ),
               amountKobo,
               // A referral commission from BridgePay, or a payment.
               source: commissionReference
@@ -667,6 +669,31 @@ export class DonationsService {
       total_kobo: bank,
       charged_by_bank: true,
     };
+  }
+
+  /**
+   * The pocket a transfer's narration names: by the long tag
+   * ("BPP:<purposeId>"), or by a share link's short code ("BP-7K2QXM").
+   * Null when it names none of this organisation's; the money then goes
+   * to General.
+   */
+  private async purposeFromNarration(
+    merchantId: string,
+    narration: string | null | undefined,
+  ): Promise<string | null> {
+    const tagged = narration?.match(NARRATION_PURPOSE_TAG)?.[1];
+    if (tagged) return tagged;
+    const codes = shareCodesIn(narration);
+    if (codes.length === 0) return null;
+    const purpose = await this.purposeModel
+      .findOne({
+        merchant_id: merchantId,
+        share_code: { $in: codes },
+        status: PurposeStatus.ACTIVE,
+      })
+      .select('_id')
+      .lean();
+    return purpose ? String(purpose._id) : null;
   }
 
   private async resolvePurpose(

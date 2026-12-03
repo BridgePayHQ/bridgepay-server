@@ -20,6 +20,7 @@ import { CustomException } from '@common/exceptions/custom.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { PurposesService } from '../services/purposes.service';
 import { PurposeMovesService } from '../services/purpose-moves.service';
+import { PurposeShareService } from '../services/purpose-share.service';
 import {
   CreatePurposeDto,
   MonthQueryDto,
@@ -35,6 +36,7 @@ export class PurposesController {
   constructor(
     private readonly purposesService: PurposesService,
     private readonly movesService: PurposeMovesService,
+    private readonly shareService: PurposeShareService,
   ) {}
 
   @Get()
@@ -102,6 +104,18 @@ export class PurposesController {
     @Query() query: MonthQueryDto,
   ) {
     return this.purposesService.getDetail(staffId, id, query.month);
+  }
+
+  @Post(':id/share-link')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @ApiOperation({
+    summary:
+      'The link to a public page where anyone can pay into this purpose (made on first use)',
+  })
+  @ResponseMessage('Share link retrieved')
+  async shareLink(@CurrentUser('id') staffId: string, @Param('id') id: string) {
+    return this.shareService.link(staffId, id);
   }
 
   @Patch(':id')

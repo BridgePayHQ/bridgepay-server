@@ -67,6 +67,7 @@ import { MerchantLedgerRecoveryService } from './services/merchant-ledger-recove
 import { MerchantTransfersService } from './services/merchant-transfers.service';
 import { PurposeMovesService } from './services/purpose-moves.service';
 import { PurposesService } from './services/purposes.service';
+import { PurposeShareService } from './services/purpose-share.service';
 import {
   PurposeMove,
   PurposeMoveDocument,
@@ -116,6 +117,7 @@ describe('Merchant ledger (integration)', () => {
   let merchantTransfers: MerchantTransfersService;
   let moves: PurposeMovesService;
   let purposes: PurposesService;
+  let share: PurposeShareService;
   let moveModel: Model<PurposeMoveDocument>;
   let activity: MerchantActivityService;
   let admin: AdminMerchantsService;
@@ -216,6 +218,7 @@ describe('Merchant ledger (integration)', () => {
         MerchantTransferLimitsService,
         PurposeMovesService,
         PurposesService,
+        PurposeShareService,
         {
           provide: TierService,
           useValue: { getTier: () => ({ limits: tierLimits }) },
@@ -250,6 +253,7 @@ describe('Merchant ledger (integration)', () => {
     merchantTransfers = moduleRef.get(MerchantTransfersService);
     moves = moduleRef.get(PurposeMovesService);
     purposes = moduleRef.get(PurposesService);
+    share = moduleRef.get(PurposeShareService);
     moveModel = moduleRef.get(getModelToken(PurposeMove.name));
     activity = moduleRef.get(MerchantActivityService);
     admin = moduleRef.get(AdminMerchantsService);
@@ -715,6 +719,137 @@ describe('Merchant ledger (integration)', () => {
   });
 
   // ─── Withdrawals ──────────────────────────────────────────────────────────
+
+  describe('share links', () => {
+    const tokenOf = (url: string) => url.split('/').pop() as string;
+
+    it('makes one link per pocket and gives the same one every time', async () => {
+      const first = await share.link(STAFF_ID, building._id.toString());
+      const [again, other] = await Promise.all([
+        share.link(STAFF_ID, building._id.toString()),
+        share.link(STAFF_ID, general._id.toString()),
+      ]);
+
+      expect(first.url).toMatch(/^https:\/\/bridgepay\.com\.ng\/pay\/[A-Za-z0-9_-]{22}$/);
+      expect(first.code).toMatch(/^BP-[A-Z2-9]{6}$/);
+      expect(again).toEqual(first);
+      expect(other.url).not.toBe(first.url);
+      expect(other.code).not.toBe(first.code);
+      expect(first.account.number).toBe(ACCOUNT_NUMBER);
+    });
+
+    it('uses the configured address for the page', async () => {
+      config.PAY_LINK_BASE_URL = 'https://pay.example.test/p/';
+      try {
+        const link = await share.link(STAFF_ID, building._id.toString());
+        expect(link.url).toMatch(/^https:\/\/pay\.example\.test\/p\/[A-Za-z0-9_-]{22}$/);
+      } finally {
+        delete config.PAY_LINK_BASE_URL;
+      }
+    });
+
+    it('shows the public page what a payer needs, and nothing about the money held', async () => {
+      await purposeModel.updateOne(
+        { _id: building._id },
+        { $set: { balance_kobo: 5_000_000 } },
+      );
+      const link = await share.link(STAFF_ID, building._id.toString());
+
+      const page = await share.publicLink(tokenOf(link.url));
+
+      expect(page).toEqual({
+        organisation: { name: merchant.name, logo_url: null },
+        kind: expect.stringMatching(/^(pocket|purpose)$/),
+        name: building.name,
+        is_default: false,
+        account: {
+          number: ACCOUNT_NUMBER,
+          name: expect.any(String),
+          bank: 'Safe Haven MFB',
+        },
+        code: link.code,
+      });
+      expect(JSON.stringify(page)).not.toContain('5000000');
+    });
+
+    it('answers "not available" for a made-up link, a deleted pocket and an organisation that is not active', async () => {
+      const link = await share.link(STAFF_ID, building._id.toString());
+      const token = tokenOf(link.url);
+      const gone = 'This payment link is not available';
+
+      await expect(share.publicLink('nope')).rejects.toThrow(gone);
+      await expect(share.publicLink('A'.repeat(22))).rejects.toThrow(gone);
+
+      await merchantModel.updateOne(
+        { _id: merchant._id },
+        { $set: { status: 'SUSPENDED' } },
+      );
+      await expect(share.publicLink(token)).rejects.toThrow(gone);
+      await expect(
+        share.link(STAFF_ID, building._id.toString()),
+      ).rejects.toThrow('nothing to share');
+      await merchantModel.updateOne(
+        { _id: merchant._id },
+        { $set: { status: 'ACTIVE' } },
+      );
+      await expect(share.publicLink(token)).resolves.toBeTruthy();
+
+      await purposeModel.updateOne(
+        { _id: building._id },
+        { $set: { status: 'DELETED' } },
+      );
+      await expect(share.publicLink(token)).rejects.toThrow(gone);
+    });
+
+    it('books a transfer carrying the link’s code to that pocket, however the bank wrote it', async () => {
+      const { code } = await share.link(STAFF_ID, building._id.toString());
+      const bare = code.replace('-', '');
+
+      await creditViaWebhook({
+        creditAccountNumber: ACCOUNT_NUMBER,
+        amountNaira: 100,
+        reference: 'link-1',
+        narration: `${code} school fees`,
+      });
+      await creditViaWebhook({
+        creditAccountNumber: ACCOUNT_NUMBER,
+        amountNaira: 200,
+        reference: 'link-2',
+        narration: `trf/${bare.toLowerCase()}/ada`,
+      });
+      await creditViaWebhook({
+        creditAccountNumber: ACCOUNT_NUMBER,
+        amountNaira: 300,
+        reference: 'link-3',
+        narration: `fees ${code.replace('-', ' ')}`,
+      });
+      await settle();
+
+      expect(await balanceOf(building._id)).toBe(net(100) + net(200) + net(300));
+      expect(await balanceOf(general._id)).toBe(0);
+    });
+
+    it('sends a transfer with no code, or a code no pocket has, to General', async () => {
+      await share.link(STAFF_ID, building._id.toString());
+
+      await creditViaWebhook({
+        creditAccountNumber: ACCOUNT_NUMBER,
+        amountNaira: 100,
+        reference: 'link-4',
+        narration: 'BP-ZZZZZZ wrong code',
+      });
+      await creditViaWebhook({
+        creditAccountNumber: ACCOUNT_NUMBER,
+        amountNaira: 50,
+        reference: 'link-5',
+        narration: 'no code at all',
+      });
+      await settle();
+
+      expect(await balanceOf(building._id)).toBe(0);
+      expect(await balanceOf(general._id)).toBe(net(100) + net(50));
+    });
+  });
 
   describe('withdrawals', () => {
     const fund = async (purposeId: Types.ObjectId, kobo: number) =>

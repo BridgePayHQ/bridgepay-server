@@ -105,10 +105,32 @@ export class Purpose {
   @Prop({ type: Date, required: false, nullable: true, default: null })
   deleted_at: Date | null;
 
+  /**
+   * The secret in the pocket's share link (purpose-share.ts); null until
+   * someone first shares it. Never changes after that.
+   */
+  @Prop({ type: String, required: false, nullable: true, default: null })
+  share_token: string | null;
+
+  /**
+   * The code a payer puts in a transfer's narration to reach this pocket
+   * ("BP-7K2QXM"). Made with the token; unique within the organisation.
+   */
+  @Prop({ type: String, required: false, nullable: true, default: null })
+  share_code: string | null;
+
   created_at: Date;
   updated_at: Date;
 }
 
 export const PurposeSchema = SchemaFactory.createForClass(Purpose);
 PurposeSchema.index({ merchant_id: 1, status: 1 });
+PurposeSchema.index(
+  { share_token: 1 },
+  { unique: true, partialFilterExpression: { share_token: { $type: 'string' } } },
+);
+PurposeSchema.index(
+  { merchant_id: 1, share_code: 1 },
+  { unique: true, partialFilterExpression: { share_code: { $type: 'string' } } },
+);
 PurposeSchema.plugin(mongoosePaginate);
