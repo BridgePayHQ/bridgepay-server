@@ -1,8 +1,18 @@
-import { Controller, Get, Param } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+} from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { Public, ResponseMessage } from '@common/decorators';
 import { PurposeShareService } from '../services/purpose-share.service';
+import { PayLinkPaymentsService } from '../services/pay-link-payments.service';
+import { CreatePayLinkPaymentDto } from '../dtos/pay-link-payment.dto';
 
 /**
  * The public side of a pocket's share link: what the payment page shows.
@@ -12,7 +22,10 @@ import { PurposeShareService } from '../services/purpose-share.service';
 @Controller('pay-links')
 @Public()
 export class PayLinksController {
-  constructor(private readonly share: PurposeShareService) {}
+  constructor(
+    private readonly share: PurposeShareService,
+    private readonly payments: PayLinkPaymentsService,
+  ) {}
 
   @Get(':token')
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
@@ -23,5 +36,31 @@ export class PayLinksController {
   @ResponseMessage('Payment link retrieved')
   read(@Param('token') token: string) {
     return this.share.publicLink(token);
+  }
+
+  @Post(':token/payments')
+  @HttpCode(HttpStatus.CREATED)
+  @Throttle({ default: { limit: 6, ttl: 60_000 } })
+  @ApiOperation({
+    summary:
+      'An account number made for one payment of the given amount; no narration needed',
+  })
+  @ResponseMessage('Account number ready')
+  createPayment(
+    @Param('token') token: string,
+    @Body() dto: CreatePayLinkPaymentDto,
+  ) {
+    return this.payments.create(token, dto.amount_kobo);
+  }
+
+  @Get(':token/payments/:reference')
+  @Throttle({ default: { limit: 40, ttl: 60_000 } })
+  @ApiOperation({ summary: 'Whether a payment has arrived' })
+  @ResponseMessage('Payment retrieved')
+  paymentStatus(
+    @Param('token') token: string,
+    @Param('reference') reference: string,
+  ) {
+    return this.payments.status(token, reference);
   }
 }

@@ -1,4 +1,5 @@
 import type { StatementEntry } from '@common/http/safehaven/resources/accounts/accounts.resource';
+import { PAY_LINK_FORWARD_REFERENCE } from './pay-link-payment';
 
 /**
  * A webhook only tells us a credit *may* have arrived. Before an
@@ -76,6 +77,8 @@ export function statementBooking(entry: StatementEntry): {
   returnedTransfer: string | null;
   /** A referral commission BridgePay paid the organisation (BPT-COM-…). */
   commissionReference: string | null;
+  /** A share-link payment BridgePay collected and sent on (BPL-FWD-…). */
+  payLinkReference: string | null;
 } {
   const candidates = [
     entry.paymentReference,
@@ -88,6 +91,8 @@ export function statementBooking(entry: StatementEntry): {
       candidates.find((p) => OWN_TRANSFER_REFERENCE.test(p)) ?? null,
     commissionReference:
       candidates.find((p) => COMMISSION_REFERENCE.test(p)) ?? null,
+    payLinkReference:
+      candidates.find((p) => PAY_LINK_FORWARD_REFERENCE.test(p)) ?? null,
   };
 }
 

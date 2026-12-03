@@ -38,6 +38,10 @@ import {
 import { isSafeHavenMocked } from '../safehaven-mock';
 import { creditPurpose } from '../purpose-credit';
 import { shareCodesIn } from '../purpose-share';
+import {
+  PayLinkPayment,
+  PayLinkPaymentDocument,
+} from '../schemas/pay-link-payment.schema';
 
 /** Statement lines fetched per page when confirming a credit, and pages at most. */
 const STATEMENT_PAGE_SIZE = 100;
@@ -92,6 +96,8 @@ export class DonationsService {
     @InjectModel(MerchantPendingCredit.name)
     private readonly pendingCreditModel: Model<MerchantPendingCreditDocument>,
     private readonly safeHavenService: SafeHavenService,
+    @InjectModel(PayLinkPayment.name)
+    private readonly payLinkPaymentModel: Model<PayLinkPaymentDocument>,
   ) {}
 
   // ─── Writes ───────────────────────────────────────────────────────────────
@@ -362,6 +368,7 @@ export class DonationsService {
             giftReference,
             returnedTransfer,
             commissionReference,
+            payLinkReference,
           } = statementBooking(match);
           if (returnedTransfer || pending.is_reversal) {
             // A bank sending back one of our own transfers: booking it as a
@@ -397,6 +404,16 @@ export class DonationsService {
             this.logger.warn(
               `Credit ${pending.reference}: statement line ${match._id} is already booked under an older reference; not booked again`,
             );
+          } else if (
+            payLinkReference &&
+            (await this.recordPayLinkPayment(
+              pending.merchant_id,
+              payLinkReference,
+              amountKobo,
+              bookingKey,
+            ))
+          ) {
+            // Booked as the payer's payment, from our record of it.
           } else if (!giftReference) {
             // Everything comes from SafeHaven's line, nothing from the
             // webhook: the purpose tag, the narration and the booking key.
@@ -669,6 +686,50 @@ export class DonationsService {
       total_kobo: bank,
       charged_by_bank: true,
     };
+  }
+
+  /**
+   * Books a share-link payment BridgePay collected and sent on
+   * (pay-link-payment.ts): into the link's pocket, as what the payer paid,
+   * with SafeHaven's charge on it shown as the bank's. False when the
+   * statement line isn't the forward we recorded, for this organisation
+   * and this amount: it is then booked like any other credit.
+   */
+  private async recordPayLinkPayment(
+    merchantId: string,
+    forwardReference: string,
+    statementKobo: number,
+    bookingKey: string,
+  ): Promise<boolean> {
+    const payment = await this.payLinkPaymentModel
+      .findOne({
+        merchant_id: merchantId,
+        $or: [
+          { forward_reference: forwardReference },
+          { previous_forward_references: forwardReference },
+        ],
+      })
+      .lean();
+    if (!payment) return false;
+    if (payment.forward_kobo !== statementKobo) {
+      this.logger.error(
+        `Pay link payment ${payment.reference}: forwarded ${payment.forward_kobo} kobo but the statement shows ${statementKobo}; booked as a plain credit`,
+      );
+      return false;
+    }
+    const chargeKobo = Math.max(0, payment.charge_kobo ?? 0);
+    await this.record({
+      merchantId,
+      purposeId: payment.purpose_id,
+      amountKobo: statementKobo + chargeKobo,
+      source: DonationSource.TRANSFER,
+      donorName: payment.payer_name,
+      providerReference: bookingKey,
+      narration: payment.payer_narration ?? 'Payment link',
+      payerBankCode: payerBankCodeFrom(payment.session_id),
+      bankChargeKobo: chargeKobo,
+    });
+    return true;
   }
 
   /**

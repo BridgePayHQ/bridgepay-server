@@ -31,6 +31,7 @@ import {
 import { NotificationService } from '../notifications/notification.service';
 import { SafeHavenAuditLogService } from '../audit/safehaven-audit-log.service';
 import { DonationsService } from '../merchants/services/donations.service';
+import { PayLinkPaymentsService } from '../merchants/services/pay-link-payments.service';
 import { WithdrawalsService } from '../merchants/services/withdrawals.service';
 import { SafeHavenWebhookService } from './safehaven-webhook.service';
 import { ConsumerCreditsService } from './services/consumer-credits.service';
@@ -195,6 +196,10 @@ describe('Consumer credit verification and outside debits (integration)', () => 
           useValue: { handleCreditWebhook: jest.fn().mockResolvedValue(false) },
         },
         { provide: WithdrawalsService, useValue: {} },
+        {
+          provide: PayLinkPaymentsService,
+          useValue: { handleWebhook: jest.fn().mockResolvedValue(false) },
+        },
       ],
     }).compile();
 

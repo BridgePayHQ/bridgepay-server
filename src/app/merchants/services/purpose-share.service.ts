@@ -41,6 +41,11 @@ export interface PublicPayLink {
   account: { number: string; name: string; bank: string };
   /** To put in the transfer's narration, so the money reaches this pocket. */
   code: string;
+  /**
+   * True when the page can ask for an account number made for one payment
+   * (pay-link-payment.ts), which needs no narration.
+   */
+  instant_account: boolean;
 }
 
 /**
@@ -121,11 +126,33 @@ export class PurposeShareService {
    * isn't active. One answer for all of them, so a token can't be probed.
    */
   async publicLink(token: string): Promise<PublicPayLink> {
+    const { purpose, merchant } = await this.resolve(token);
+    return {
+      organisation: { name: merchant.name, logo_url: merchant.logo_url ?? null },
+      kind: bucketTerms(merchant.type).one as 'pocket' | 'purpose',
+      name: purpose.name,
+      is_default: purpose.is_default,
+      account: this.account(merchant),
+      code: purpose.share_code as string,
+      instant_account:
+        this.configService.get<string>('PAY_LINK_VIRTUAL_ACCOUNTS_ENABLED') ===
+          'true' &&
+        Boolean(
+          this.configService.get<string>('SAFEHAVEN_COLLECTION_ACCOUNT')?.trim(),
+        ),
+    };
+  }
+
+  /** The pocket and organisation behind a link that may take money now. */
+  async resolve(
+    token: string,
+  ): Promise<{ purpose: PurposeDocument; merchant: MerchantDocument }> {
     const gone = () => new NotFoundException('This payment link is not available');
     if (!isShareToken(token)) throw gone();
-    const purpose = await this.purposeModel
-      .findOne({ share_token: token, status: PurposeStatus.ACTIVE })
-      .lean();
+    const purpose = await this.purposeModel.findOne({
+      share_token: token,
+      status: PurposeStatus.ACTIVE,
+    });
     if (!purpose?.share_code) throw gone();
     const merchant = Types.ObjectId.isValid(purpose.merchant_id)
       ? await this.merchantModel.findById(purpose.merchant_id)
@@ -137,14 +164,7 @@ export class PurposeShareService {
     ) {
       throw gone();
     }
-    return {
-      organisation: { name: merchant.name, logo_url: merchant.logo_url ?? null },
-      kind: bucketTerms(merchant.type).one as 'pocket' | 'purpose',
-      name: purpose.name,
-      is_default: purpose.is_default,
-      account: this.account(merchant),
-      code: purpose.share_code,
-    };
+    return { purpose, merchant };
   }
 
   private account(merchant: MerchantDocument) {
