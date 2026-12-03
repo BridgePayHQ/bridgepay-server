@@ -12,6 +12,7 @@ import { IdentityResource } from './resources/identity/identity.resource';
 import { AccountsResource } from './resources/accounts/accounts.resource';
 import { TransfersResource } from './resources/transfers/transfers.resource';
 import { VasResource } from './resources/vas/vas.resource';
+import { VirtualAccountsResource } from './resources/virtual-accounts/virtual-accounts.resource';
 import { SafeHavenAuthService } from './safehaven-auth.service';
 
 /**
@@ -82,6 +83,11 @@ export class SafeHavenService {
   /** Electricity, airtime, data and cable TV. */
   vas(): VasResource {
     return new VasResource(this.client);
+  }
+
+  /** Temporary account numbers that settle into one of our accounts. */
+  virtualAccounts(): VirtualAccountsResource {
+    return new VirtualAccountsResource(this.client);
   }
 
   // ─── Interceptors ─────────────────────────────────────────────────────────

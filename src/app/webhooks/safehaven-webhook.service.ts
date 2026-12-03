@@ -23,6 +23,7 @@ import {
   SafeHavenOperationType,
 } from '../audit/safehaven-audit-log.service';
 import { DonationsService } from '../merchants/services/donations.service';
+import { PayLinkPaymentsService } from '../merchants/services/pay-link-payments.service';
 import { WithdrawalsService } from '../merchants/services/withdrawals.service';
 import { ConsumerCreditsService } from './services/consumer-credits.service';
 import { TransferSettlementService } from '../transfers/services/transfer-settlement.service';
@@ -127,6 +128,7 @@ export class SafeHavenWebhookService {
     private readonly consumerCredits: ConsumerCreditsService,
     private readonly transferSettlement: TransferSettlementService,
     private readonly walletLedger: WalletLedgerService,
+    private readonly payLinkPayments: PayLinkPaymentsService,
   ) {}
 
   async handleWebhook(payload: SafeHavenWebhookPayload): Promise<void> {
@@ -167,6 +169,20 @@ export class SafeHavenWebhookService {
         await this.syncConsumers(data, 'internal transfer webhook');
         return;
       }
+    }
+
+    // A payment into one of a share link's temporary accounts: only a
+    // prompt to ask SafeHaven what arrived (PayLinkPaymentsService).
+    if (
+      type === 'virtualAccount.transfer' &&
+      data &&
+      (await this.payLinkPayments.handleWebhook({
+        virtualAccountId:
+          typeof data.virtualAccount === 'string' ? data.virtualAccount : null,
+        accountNumber: data.creditAccountNumber ?? null,
+      }))
+    ) {
+      return;
     }
 
     // SafeHaven uses two different outer shapes depending on how the webhook

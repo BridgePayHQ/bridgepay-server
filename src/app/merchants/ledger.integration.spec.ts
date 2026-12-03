@@ -69,6 +69,10 @@ import { PurposeMovesService } from './services/purpose-moves.service';
 import { PurposesService } from './services/purposes.service';
 import { PurposeShareService } from './services/purpose-share.service';
 import {
+  PayLinkPayment,
+  PayLinkPaymentSchema,
+} from './schemas/pay-link-payment.schema';
+import {
   PurposeMove,
   PurposeMoveDocument,
   PurposeMoveSchema,
@@ -198,6 +202,7 @@ describe('Merchant ledger (integration)', () => {
             schema: MerchantPendingCreditSchema,
           },
           { name: MerchantFeeSweep.name, schema: MerchantFeeSweepSchema },
+          { name: PayLinkPayment.name, schema: PayLinkPaymentSchema },
         ]),
       ],
       providers: [
@@ -768,6 +773,7 @@ describe('Merchant ledger (integration)', () => {
           bank: 'Safe Haven MFB',
         },
         code: link.code,
+        instant_account: false,
       });
       expect(JSON.stringify(page)).not.toContain('5000000');
     });

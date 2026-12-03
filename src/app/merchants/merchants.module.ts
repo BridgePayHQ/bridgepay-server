@@ -100,6 +100,12 @@ import { MerchantsController } from './controllers/merchants.controller';
 import { PurposesController } from './controllers/purposes.controller';
 import { PayLinksController } from './controllers/pay-links.controller';
 import { PurposeShareService } from './services/purpose-share.service';
+import { PayLinkPaymentsService } from './services/pay-link-payments.service';
+import { AdminPayLinksController } from './controllers/admin-pay-links.controller';
+import {
+  PayLinkPayment,
+  PayLinkPaymentSchema,
+} from './schemas/pay-link-payment.schema';
 import {
   DonationsController,
   TransactionsController,
@@ -156,6 +162,7 @@ import { MerchantReferralsController } from './controllers/merchant-referrals.co
       { name: Account.name, schema: AccountSchema },
       { name: Assistant.name, schema: AssistantSchema },
       { name: Transaction.name, schema: TransactionSchema },
+      { name: PayLinkPayment.name, schema: PayLinkPaymentSchema },
       // Customer sweeps SafeHaven never settled (ops alerts).
       { name: ConsumerFeeSweep.name, schema: ConsumerFeeSweepSchema },
       { name: SavingsPenaltySweep.name, schema: SavingsPenaltySweepSchema },
@@ -179,6 +186,7 @@ import { MerchantReferralsController } from './controllers/merchant-referrals.co
     MerchantAccountController,
     PurposesController,
     PayLinksController,
+    AdminPayLinksController,
     DonationsController,
     TransactionsController,
     WithdrawalsController,
@@ -206,6 +214,7 @@ import { MerchantReferralsController } from './controllers/merchant-referrals.co
     MerchantActivityService,
     PurposesService,
     PurposeShareService,
+    PayLinkPaymentsService,
     PurposeMovesService,
     DonationsService,
     WithdrawalsService,
@@ -217,6 +226,11 @@ import { MerchantReferralsController } from './controllers/merchant-referrals.co
     // Stateless fee schedule shared with consumer transfers.
     FeeService,
   ],
-  exports: [MerchantsService, DonationsService, WithdrawalsService],
+  exports: [
+    MerchantsService,
+    DonationsService,
+    WithdrawalsService,
+    PayLinkPaymentsService,
+  ],
 })
 export class MerchantsModule {}

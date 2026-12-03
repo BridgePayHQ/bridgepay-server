@@ -2,6 +2,7 @@ import { Test } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
 import { ConfigService } from '@nestjs/config';
 import { Types } from 'mongoose';
+import { PayLinkPayment } from '../schemas/pay-link-payment.schema';
 import { DonationsService } from './donations.service';
 import { MerchantsService } from './merchants.service';
 import { MerchantActivityService } from './merchant-activity.service';
@@ -126,6 +127,10 @@ describe('DonationsService', () => {
           useValue: pendingCreditModel,
         },
         { provide: SafeHavenService, useValue: { accounts: () => accounts } },
+        {
+          provide: getModelToken(PayLinkPayment.name),
+          useValue: { findOne: () => ({ lean: () => Promise.resolve(null) }) },
+        },
       ],
     }).compile();
     service = moduleRef.get(DonationsService);
