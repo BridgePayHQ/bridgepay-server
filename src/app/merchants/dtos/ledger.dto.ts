@@ -14,13 +14,14 @@ import {
   MinLength,
 } from 'class-validator';
 import { MerchantStatus } from '../schemas/merchant.schema';
+import { ACCOUNT_NUMBER_PATTERN, MONTH_PATTERN } from '../../../common/constants/patterns';
 
 // ─── Donations ────────────────────────────────────────────────────────────────
 
 export class DonationsQueryDto {
   @ApiProperty({ example: '2026-09' })
   @IsString()
-  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, { message: 'month must be YYYY-MM' })
+  @Matches(MONTH_PATTERN, { message: 'month must be YYYY-MM' })
   month: string;
 
   @ApiPropertyOptional()
@@ -38,7 +39,7 @@ export class DonationsQueryDto {
 export class DonationsExportQueryDto {
   @ApiProperty({ example: '2026-09' })
   @IsString()
-  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, { message: 'month must be YYYY-MM' })
+  @Matches(MONTH_PATTERN, { message: 'month must be YYYY-MM' })
   month: string;
 
   @ApiPropertyOptional()
@@ -52,7 +53,7 @@ export class DonationsExportQueryDto {
 export class TransactionsQueryDto {
   @ApiProperty({ example: '2026-09' })
   @IsString()
-  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, { message: 'month must be YYYY-MM' })
+  @Matches(MONTH_PATTERN, { message: 'month must be YYYY-MM' })
   month: string;
 
   @ApiPropertyOptional({
@@ -153,7 +154,7 @@ export class ApproveMerchantDto {
   @ApiPropertyOptional({ description: '10-digit NUBAN', example: '0123456789' })
   @IsOptional()
   @IsString()
-  @Matches(/^\d{10}$/, { message: 'Account number must be 10 digits' })
+  @Matches(ACCOUNT_NUMBER_PATTERN, { message: 'Account number must be 10 digits' })
   account_number?: string;
 
   @ApiPropertyOptional({

@@ -27,9 +27,9 @@ import {
 } from '../schemas/merchant-user.schema';
 import { Purpose, PurposeDocument } from '../schemas/purpose.schema';
 import {
+  OPEN_WITHDRAWAL_STATUSES,
   Withdrawal,
   WithdrawalDocument,
-  WithdrawalStatus,
 } from '../schemas/withdrawal.schema';
 import {
   MerchantPendingCredit,
@@ -48,6 +48,7 @@ import {
   MerchantFeeSweep,
   MerchantFeeSweepDocument,
 } from '../schemas/merchant-fee-sweep.schema';
+import { DAY_MS } from '../../../common/constants/time';
 
 /** Same setting, and default, as the consumer app's account deletion. */
 const DEFAULT_GRACE_DAYS = 30;
@@ -57,16 +58,7 @@ const DEFAULT_GRACE_DAYS = 30;
  * regulations), for the CBN, NFIU and law enforcement (EFCC and others).
  */
 const DEFAULT_RECORD_RETENTION_DAYS = 1_826;
-const DAY_MS = 24 * 60 * 60 * 1_000;
 const PURGE_BATCH = 100;
-
-/** Money still on its way somewhere: the organisation can't close yet. */
-const OPEN_WITHDRAWAL_STATUSES = [
-  WithdrawalStatus.PENDING_APPROVAL,
-  WithdrawalStatus.PENDING_DEBIT,
-  WithdrawalStatus.PROCESSING,
-  WithdrawalStatus.NEEDS_REVIEW,
-];
 
 export type DeleteAccountResult =
   | { outcome: 'deleted'; deletion_scheduled_for: Date }

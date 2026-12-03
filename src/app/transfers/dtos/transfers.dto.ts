@@ -8,11 +8,12 @@ import {
   Matches,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ACCOUNT_NUMBER_PATTERN } from '../../../common/constants/patterns';
 
 export class BankSuggestionsDto {
   @ApiProperty({ example: '0123456789', description: '10-digit account number' })
   @IsString()
-  @Matches(/^\d{10}$/, { message: 'account_number must be 10 digits' })
+  @Matches(ACCOUNT_NUMBER_PATTERN, { message: 'account_number must be 10 digits' })
   account_number: string;
 }
 

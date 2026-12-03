@@ -31,7 +31,7 @@ import {
   AccountType,
   VerifiedIdentity,
 } from '../schemas/registration-session.schema';
-import { User, UserDocument, UserPhone } from '../../users/schemas/user.schema';
+import { User, UserDocument } from '../../users/schemas/user.schema';
 import { Address, AddressDocument } from '@common/schemas/address.schema';
 import { WalletService } from '../../wallets/services/wallet.service';
 import { Account, AccountDocument } from '../schemas/account.schema';
@@ -40,6 +40,8 @@ import { SessionService } from '../../security/services/session.service';
 import { RefreshTokenService } from './refresh-token.service';
 import { KYCService } from '../../master/kyc/services/kyc.service';
 import { resolveAddress } from '@app/locations/address-places';
+import { splitPhone, toE164 } from '../../../common/utils/phone.util';
+import { signRegistrationSession } from '../../../common/utils/registration-session.util';
 
 @Injectable()
 export class RegistrationService {
@@ -166,7 +168,12 @@ export class RegistrationService {
     session.email_otp = '';
     await session.save();
 
-    const sessionToken = this.issueSessionToken(session.id as string, email);
+    const sessionToken = signRegistrationSession(
+      this.jwtService,
+      this.configService,
+      session.id as string,
+      email,
+    );
 
     this.logger.log(`Email verified for ${email}`);
     return { sessionToken };
@@ -511,7 +518,7 @@ export class RegistrationService {
       lastname: identity.lastName,
       dob: this.formatDobLegacy(identity.dob),
       gender: identity.gender ?? null,
-      phone: this.parsePhone(finalPhone),
+      phone: splitPhone(finalPhone),
       address_id: address._id.toString(),
       account_type: account_type ?? AccountType.PERSONAL,
       identity_type: idType,
@@ -667,16 +674,6 @@ export class RegistrationService {
     }
   }
 
-  private issueSessionToken(sessionId: string, email: string): string {
-    return this.jwtService.sign(
-      { sub: sessionId, email, purpose: 'registration' },
-      {
-        secret: this.configService.get<string>('REGISTRATION_JWT_SECRET'),
-        expiresIn: '1h',
-      },
-    );
-  }
-
   /**
    * Normalise various DOB formats from SafeHaven to YYYY-MM-DD.
    * SafeHaven may return DD-MM-YYYY or DD/MM/YYYY.
@@ -696,37 +693,6 @@ export class RegistrationService {
     }
 
     return cleaned;
-  }
-
-  /**
-   * Normalise a Nigerian phone number to E.164 format (+234XXXXXXXXXX).
-   * SafeHaven's sub-account creation endpoint requires E.164.
-   * Handles: "0812345678", "8012345678", "2348012345678", "+2348012345678".
-   */
-  private toE164(phone: string): string {
-    if (!phone) return phone;
-    if (phone.startsWith('+')) return phone; // already E.164
-    if (phone.startsWith('234')) return '+' + phone; // missing leading +
-    if (phone.startsWith('0')) return '+234' + phone.substring(1); // local 0XX
-    return '+234' + phone; // bare digits
-  }
-
-  /**
-   * Parse a Nigerian phone number into its country-code and local parts.
-   * Assumes +234 prefix if the number doesn't start with '+'.
-   */
-  private parsePhone(phone: string): UserPhone {
-    if (!phone) {
-      return { phone_country_code: '+234', phone_number: '' };
-    }
-    if (phone.startsWith('+')) {
-      // e.g. +2348012345678 → code: +234, number: 8012345678
-      return {
-        phone_country_code: phone.substring(0, 4),
-        phone_number: phone.substring(4),
-      };
-    }
-    return { phone_country_code: '+234', phone_number: phone };
   }
 
   /**
@@ -755,7 +721,7 @@ export class RegistrationService {
     } = params;
 
     const isProd = this.configService.get<string>('NODE_ENV') === 'production';
-    const e164Phone = this.toE164(phone);
+    const e164Phone = toE164(phone);
 
     if (!e164Phone) {
       this.logger.warn(

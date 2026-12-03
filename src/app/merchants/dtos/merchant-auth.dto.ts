@@ -9,6 +9,10 @@ import {
   MinLength,
   MaxLength,
 } from 'class-validator';
+import {
+  BIOMETRIC_SECRET_PATTERN,
+  BUSINESS_PASSWORD_PATTERN,
+} from '../../../common/constants/patterns';
 
 export class MerchantLoginDto {
   @ApiProperty({ example: 'treasurer@gracechapel.org' })
@@ -40,7 +44,7 @@ export class MerchantResetPasswordDto {
   })
   @IsString()
   @MinLength(8, { message: 'Password must be at least 8 characters' })
-  @Matches(/^(?=.*[A-Za-z])(?=.*\d).{8,}$/, {
+  @Matches(BUSINESS_PASSWORD_PATTERN, {
     message: 'Password must include letters and at least one number',
   })
   password: string;
@@ -101,7 +105,7 @@ export class BiometricLoginDto {
 
   @ApiProperty({ description: '64 hex characters' })
   @IsString()
-  @Matches(/^[a-f0-9]{64}$/, { message: 'Invalid credential' })
+  @Matches(BIOMETRIC_SECRET_PATTERN, { message: 'Invalid credential' })
   secret: string;
 }
 
@@ -113,6 +117,6 @@ export class DisableBiometricDto {
 
   @ApiProperty({ description: 'The current secret on the phone (64 hex characters): only the phone holding the credential can turn it off.' })
   @IsString()
-  @Matches(/^[a-f0-9]{64}$/, { message: 'Invalid credential' })
+  @Matches(BIOMETRIC_SECRET_PATTERN, { message: 'Invalid credential' })
   secret: string;
 }

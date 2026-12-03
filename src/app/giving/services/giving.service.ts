@@ -56,6 +56,7 @@ import { GiveDto, OrganisationsQueryDto } from '../dtos/giving.dto';
 import { givingCategoryFilter } from '../giving-category';
 import { giftFeeKobo } from '../../merchants/transfer-pricing';
 import { PricingService } from '../../pricing/pricing.service';
+import { escapeRegExp } from '../../../common/utils/text.util';
 
 /**
  * Giving from the consumer app: find an organisation, pick a purpose, give.
@@ -588,10 +589,6 @@ export class GivingService {
       created_at: tx.created_at,
     };
   }
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 /** The donor's gift fee as a transaction fee record (naira, all BridgePay's). */

@@ -42,6 +42,7 @@ import { SessionService } from '../../security/services/session.service';
 import { RefreshTokenService } from '../../auth/services/refresh-token.service';
 import { maskIdentityNumber, withMaskedIdentity } from '@common/utils/mask-identity.util';
 import { formatAddress, tidyName } from '@app/locations/address-places';
+import { escapeRegExp } from '../../../common/utils/text.util';
 
 /**
  * A book transfer is recorded twice: the sender's DEBIT and the recipient's
@@ -377,7 +378,7 @@ export class AdminService {
       // A code from the lists, or a typed city (whole name, any case).
       filter.$or = [
         { city_code: city.toUpperCase() },
-        { city: new RegExp(`^${city.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+        { city: new RegExp(`^${escapeRegExp(city)}$`, 'i') },
       ];
     }
     return Object.keys(filter).length ? filter : null;

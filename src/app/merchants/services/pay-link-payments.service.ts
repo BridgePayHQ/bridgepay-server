@@ -33,6 +33,7 @@ import {
 import { classifyProviderFailure } from '../provider-outcome';
 import { DonationsService } from './donations.service';
 import { PurposeShareService } from './purpose-share.service';
+import { REVIEW_AFTER_MS } from '../../../common/constants/time';
 
 /** While a payer waits, SafeHaven is asked at most this often per payment. */
 const CHECK_EVERY_MS = 15_000;
@@ -43,7 +44,7 @@ const EXPIRY_GRACE_MS = 2 * 60 * 1_000;
 /** A forward with no answer is asked about after this long. */
 const FORWARD_QUERY_AFTER_MS = 2 * 60 * 1_000;
 /** Still no answer after this long: a person decides. */
-const FORWARD_REVIEW_AFTER_MS = 24 * 60 * 60 * 1_000;
+const FORWARD_REVIEW_AFTER_MS = REVIEW_AFTER_MS;
 /** An account that was being made when the process stopped. */
 const STALE_CREATING_MS = 5 * 60 * 1_000;
 const BATCH = 50;

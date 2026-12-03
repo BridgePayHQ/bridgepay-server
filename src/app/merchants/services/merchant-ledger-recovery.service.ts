@@ -32,6 +32,7 @@ import {
 import { MerchantNotificationsService } from './merchant-notifications.service';
 import { isSafeHavenMocked } from '../safehaven-mock';
 import { statusQueryKey } from '../status-query-key';
+import { REVIEW_AFTER_MS } from '../../../common/constants/time';
 
 /** One of our payout references, as written into a held credit. */
 const OWN_REFERENCE = /BPW-[0-9A-HJKMNP-TV-Z]{26}/;
@@ -47,7 +48,7 @@ const REPAIR_QUIET_MS = 5 * 60 * 1_000;
  *    money reserved — a late success is likelier than a silent loss.
  */
 export const STATUS_CHECK_BACKOFF_MINUTES = [1, 5, 15, 60] as const;
-export const REVIEW_AFTER_MS = 24 * 60 * 60 * 1_000;
+export { REVIEW_AFTER_MS };
 /** A write-ordering crash window is milliseconds; anything older is a real interruption. */
 export const STALE_STATE_MS = 2 * 60 * 1_000;
 

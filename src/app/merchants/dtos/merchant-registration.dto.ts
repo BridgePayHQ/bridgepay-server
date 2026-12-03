@@ -17,6 +17,11 @@ import {
   TYPE_DETAIL_MAX_LENGTH,
   TYPE_DETAIL_MIN_LENGTH,
 } from '../schemas/merchant.schema';
+import {
+  BUSINESS_PASSWORD_PATTERN,
+  IDENTITY_NUMBER_PATTERN,
+  REGISTRATION_NUMBER_PATTERN,
+} from '../../../common/constants/patterns';
 
 // ─── Step 1 ───────────────────────────────────────────────────────────────────
 
@@ -61,7 +66,7 @@ export class MerchantSubmitIdentityDto {
   })
   @IsString()
   @Length(11, 11, { message: 'Identity number must be exactly 11 digits' })
-  @Matches(/^\d{11}$/, { message: 'Identity number must contain only digits' })
+  @Matches(IDENTITY_NUMBER_PATTERN, { message: 'Identity number must contain only digits' })
   identity_number: string;
 }
 
@@ -169,7 +174,7 @@ export class MerchantOrganisationDto {
     example: 'RC123456',
   })
   @IsString()
-  @Matches(/^(RC|BN)\d{5,8}$/i, {
+  @Matches(REGISTRATION_NUMBER_PATTERN, {
     message: 'Registration number must be an RC or BN number, e.g. RC123456',
   })
   registration_number: string;
@@ -188,7 +193,7 @@ export class CompleteMerchantRegistrationDto {
   })
   @IsString()
   @MinLength(8, { message: 'Password must be at least 8 characters' })
-  @Matches(/^(?=.*[A-Za-z])(?=.*\d).{8,}$/, {
+  @Matches(BUSINESS_PASSWORD_PATTERN, {
     message: 'Password must include letters and at least one number',
   })
   password: string;

@@ -35,6 +35,7 @@ import {
   MerchantFeeSweep,
   MerchantFeeSweepDocument,
 } from '../schemas/merchant-fee-sweep.schema';
+import { escapeRegExp } from '../../../common/utils/text.util';
 
 /** The most of each kind listed for one month on the admin Transactions tab. */
 const TRANSACTIONS_PER_MONTH = 500;
@@ -462,10 +463,6 @@ export class AdminMerchantsService {
     if (!merchant) throw new NotFoundException('Organisation not found');
     return merchant;
   }
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 /**

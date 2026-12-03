@@ -90,17 +90,18 @@ import { User, UserDocument } from '../../users/schemas/user.schema';
 import { verifyTransactionPin } from '@common/utils/transaction-pin-attempts';
 import { AssistantRegistrationService } from '../../assistants/services/assistant-registration.service';
 import { SavingsLedgerService } from '../../savings/services/savings-ledger.service';
+import { REVIEW_AFTER_MS } from '../../../common/constants/time';
 
 
 /** A wallet funding with no final answer from SafeHaven after this goes to review (still held). */
-const FUNDING_REVIEW_AFTER_MS = 24 * 60 * 60 * 1_000;
+const FUNDING_REVIEW_AFTER_MS = REVIEW_AFTER_MS;
 /** Leave a funding alone this long: its own request may still be running. */
 const FUNDING_QUIET_MS = 2 * 60 * 1_000;
 /** A refund SafeHaven refused (or never got) is sent again after this, doubling, up to 6 hours. */
 const REFUND_RETRY_BASE_MS = 10 * 60 * 1_000;
 const REFUND_RETRY_MAX_MS = 6 * 60 * 60 * 1_000;
 /** Still not back after this: flagged for operations (it keeps being retried). */
-const REFUND_REVIEW_AFTER_MS = 24 * 60 * 60 * 1_000;
+const REFUND_REVIEW_AFTER_MS = REVIEW_AFTER_MS;
 
 export function nextRefundAttemptAt(attempts: number, now = new Date()): Date {
   const wait = Math.min(REFUND_RETRY_MAX_MS, REFUND_RETRY_BASE_MS * 2 ** Math.max(0, attempts - 1));

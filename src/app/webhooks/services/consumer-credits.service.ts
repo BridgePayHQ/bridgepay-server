@@ -37,10 +37,8 @@ import {
   ConsumerPendingCreditDocument,
   pendingCreditsKobo,
 } from '../schemas/consumer-pending-credit.schema';
+import { STATEMENT_MAX_PAGES, STATEMENT_PAGE_SIZE } from '../../merchants/credit-verification';
 
-/** Statement lines fetched per page when confirming a credit, and pages at most. */
-const STATEMENT_PAGE_SIZE = 100;
-const STATEMENT_MAX_PAGES = 10;
 /** Credits looked at per cron run. */
 const RETRY_BATCH = 50;
 /** A booking reads SafeHaven again only if master is older than this. */

@@ -16,9 +16,8 @@ import {
   WithdrawalStatus,
 } from '../schemas/withdrawal.schema';
 import { isSafeHavenMocked } from '../safehaven-mock';
+import { LAGOS_OFFSET_MS } from '../../../common/constants/time';
 
-/** Nigeria is UTC+1 all year, so "today" is a fixed offset from UTC. */
-const LAGOS_OFFSET_MS = 60 * 60 * 1_000;
 
 /** A failed or reversed transfer was refunded, so it does not use up the day. */
 const COUNTED_STATUSES = Object.values(WithdrawalStatus).filter(

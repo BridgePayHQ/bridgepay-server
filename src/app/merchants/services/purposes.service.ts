@@ -15,18 +15,11 @@ import { assertRole, CAN_MANAGE_PURPOSES } from '../merchant-roles';
 import { bucketTerms } from '../organisation-terms';
 import { OrganisationType } from '../schemas/merchant.schema';
 import {
+  OPEN_WITHDRAWAL_STATUSES,
   Withdrawal,
   WithdrawalDocument,
-  WithdrawalStatus,
 } from '../schemas/withdrawal.schema';
-
-/** Payouts that may still debit or refund their purpose. */
-const OPEN_WITHDRAWAL_STATUSES = [
-  WithdrawalStatus.PENDING_APPROVAL,
-  WithdrawalStatus.PENDING_DEBIT,
-  WithdrawalStatus.PROCESSING,
-  WithdrawalStatus.NEEDS_REVIEW,
-];
+import { escapeRegExp } from '../../../common/utils/text.util';
 
 const MAX_PURPOSES = 50;
 
@@ -267,6 +260,3 @@ export class PurposesService {
   }
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}

@@ -33,6 +33,7 @@ import {
   TransferLookupService,
 } from '../../wallets/services/transfer-lookup.service';
 import { ConsumerFeeSweepService } from './consumer-fee-sweep.service';
+import { REVIEW_AFTER_MS } from '../../../common/constants/time';
 
 /** Consumer transfers settled here: the two the transfers flow sends. */
 export const SETTLED_TYPES = [
@@ -43,8 +44,6 @@ export const SETTLED_TYPES = [
 const QUIET_MS = 2 * 60 * 1_000;
 /** A transfer stuck between two of its own writes this long was interrupted. */
 const INTERRUPTED_MS = 10 * 60 * 1_000;
-/** No final answer from SafeHaven after this: flag it for a person. */
-const REVIEW_AFTER_MS = 24 * 60 * 60 * 1_000;
 
 type Answer = Record<string, unknown> | null | undefined;
 
