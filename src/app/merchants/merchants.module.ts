@@ -98,6 +98,8 @@ import { MerchantRegistrationController } from './controllers/merchant-registrat
 import { MerchantAuthController } from './controllers/merchant-auth.controller';
 import { MerchantsController } from './controllers/merchants.controller';
 import { PurposesController } from './controllers/purposes.controller';
+import { PayLinksController } from './controllers/pay-links.controller';
+import { PurposeShareService } from './services/purpose-share.service';
 import {
   DonationsController,
   TransactionsController,
@@ -176,6 +178,7 @@ import { MerchantReferralsController } from './controllers/merchant-referrals.co
     MerchantLogoController,
     MerchantAccountController,
     PurposesController,
+    PayLinksController,
     DonationsController,
     TransactionsController,
     WithdrawalsController,
@@ -202,6 +205,7 @@ import { MerchantReferralsController } from './controllers/merchant-referrals.co
     MerchantsService,
     MerchantActivityService,
     PurposesService,
+    PurposeShareService,
     PurposeMovesService,
     DonationsService,
     WithdrawalsService,
