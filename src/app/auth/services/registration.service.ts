@@ -34,6 +34,7 @@ import {
 import { User, UserDocument, UserPhone } from '../../users/schemas/user.schema';
 import { Address, AddressDocument } from '@common/schemas/address.schema';
 import { WalletService } from '../../wallets/services/wallet.service';
+import { isSafeHavenMocked } from '../../merchants/safehaven-mock';
 import { Account, AccountDocument } from '../schemas/account.schema';
 import { SafeHavenAuditLogService, SafeHavenOperationType } from '../../audit/safehaven-audit-log.service';
 import { SessionService } from '../../security/services/session.service';
@@ -851,13 +852,16 @@ export class RegistrationService {
     return 'bp' + chars;
   }
 
+  /**
+   * Skips the real BVN/NIN check and accepts the test codes. For local
+   * work and CI only: never in production, whatever the settings say, so
+   * a flag left on by mistake can't open sign-up to made-up identities.
+   */
   private isBvnBypassEnabled(): boolean {
-    const mockEnabled =
-      this.configService.get<string>('SAFEHAVEN_MOCK_ENABLED') === 'true';
-    const bypassEnabled =
-      this.configService.get<string>('BVN_BYPASS') === 'true';
-
-    return mockEnabled && bypassEnabled;
+    return (
+      isSafeHavenMocked(this.configService) &&
+      this.configService.get<string>('BVN_BYPASS') === 'true'
+    );
   }
 
   /** Normalises DOB to YYYY-MM-DD for comparison. */
