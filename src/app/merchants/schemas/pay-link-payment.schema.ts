@@ -24,6 +24,24 @@ export enum PayLinkPaymentStatus {
   NEEDS_REVIEW = 'needs_review',
 }
 
+/** What a person did about a payment in review. */
+export enum PayLinkReviewAction {
+  /** SafeHaven showed the last attempt had gone through after all. */
+  FOUND_SENT = 'found_sent',
+  /** Sent on again, under a new reference. */
+  SENT_AGAIN = 'sent_again',
+  /** Someone transferred the money from the dashboard and closed it here. */
+  SETTLED_BY_HAND = 'settled_by_hand',
+}
+
+export interface PayLinkReviewEntry {
+  at: Date;
+  /** The admin's user id. */
+  by: string;
+  action: PayLinkReviewAction;
+  note: string | null;
+}
+
 /** Money has arrived for these, whatever happened next. */
 export const PAY_LINK_PAID = [
   PayLinkPaymentStatus.RECEIVED,
@@ -152,6 +170,38 @@ export class PayLinkPayment {
 
   @Prop({ type: String, default: null })
   failure_reason: string | null;
+
+  /**
+   * In review, whether the last attempt is known not to have left the
+   * collection account (refused outright, or never requested). False when
+   * it got no final answer: it may have been paid, so sending again could
+   * pay twice.
+   */
+  @Prop({ default: false })
+  forward_unsent: boolean;
+
+  /** Paid to the organisation from the dashboard, outside this record's forward. */
+  @Prop({ default: false })
+  settled_by_hand: boolean;
+
+  /** Every answer a person gave while this was in review, oldest first. */
+  @Prop({
+    type: [
+      {
+        _id: false,
+        at: { type: Date, required: true },
+        by: { type: String, required: true },
+        action: {
+          type: String,
+          enum: Object.values(PayLinkReviewAction),
+          required: true,
+        },
+        note: { type: String, default: null },
+      },
+    ],
+    default: [],
+  })
+  review_actions: PayLinkReviewEntry[];
 
   created_at: Date;
   updated_at: Date;
