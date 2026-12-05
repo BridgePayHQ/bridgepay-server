@@ -48,10 +48,12 @@ const CHARGE = 500;
 const FEE = 8_500;
 
 describe('pay link payment rules', () => {
-  it('accepts whole naira between ₦100 and ₦5,000,000', () => {
+  it('accepts whole naira from ₦1 to ₦5,000,000', () => {
+    expect(payLinkAmountProblem(100)).toBeNull();
     expect(payLinkAmountProblem(10_000)).toBeNull();
     expect(payLinkAmountProblem(500_000_000)).toBeNull();
-    expect(payLinkAmountProblem(9_900)).toMatch(/least/);
+    expect(payLinkAmountProblem(0)).toMatch(/least/);
+    expect(payLinkAmountProblem(-100)).toMatch(/least/);
     expect(payLinkAmountProblem(500_000_100)).toMatch(/most/);
     expect(payLinkAmountProblem(10_050)).toMatch(/whole number of naira/);
     expect(payLinkAmountProblem('10000')).toMatch(/Enter an amount/);
@@ -95,6 +97,7 @@ describe('pay link payment rules', () => {
   });
 
   it('charges the payer 1.7% on top, in whole naira, at least ₦10 and at most ₦200', () => {
+    expect(payLinkFeeKobo(100)).toBe(1_000); // ₦1: the floor is ₦10
     expect(payLinkFeeKobo(10_000)).toBe(1_000); // ₦100: 1.7% is ₦1.70, the floor is ₦10
     expect(payLinkFeeKobo(50_000)).toBe(1_000); // ₦500: ₦8.50, still the floor
     expect(payLinkFeeKobo(100_000)).toBe(1_700); // ₦1,000: ₦17
@@ -403,7 +406,7 @@ describe('Pay link payments (integration)', () => {
   });
 
   it('refuses an amount a link can’t take, and when the feature is off', async () => {
-    await expect(service.create(token, 5_000)).rejects.toThrow(/least/);
+    await expect(service.create(token, 0)).rejects.toThrow(/least/);
     await expect(service.create(token, 10_050)).rejects.toThrow(/whole number/);
     await expect(service.create('A'.repeat(22), 500_000)).rejects.toThrow(
       'This payment link is not available',

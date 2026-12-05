@@ -16,7 +16,7 @@
  */
 
 /** Whole naira only: SafeHaven takes the expected amount as an integer. */
-export const PAY_LINK_MIN_KOBO = 10_000; // ₦100
+export const PAY_LINK_MIN_KOBO = 100; // ₦1: any whole naira amount
 export const PAY_LINK_MAX_KOBO = 500_000_000; // ₦5,000,000
 
 /**
