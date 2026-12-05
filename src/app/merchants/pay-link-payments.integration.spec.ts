@@ -617,6 +617,179 @@ describe('Pay link payments (integration)', () => {
     });
   });
 
+  describe('a person resolving a payment in review', () => {
+    const ADMIN = 'admin-1';
+
+    /** A payment whose forward got no answer for a day. */
+    const stuckWithNoAnswer = async () => {
+      const payment = await service.create(token, 500_000);
+      const vaId = await vaOf(payment.reference);
+      pay(payment, vaId);
+      transfers.transfer.mockRejectedValueOnce(new Error('socket hang up'));
+      transfers.getStatus.mockRejectedValue(
+        new BadRequestException('Unable to locate record'),
+      );
+      await service.handleWebhook({ virtualAccountId: vaId });
+      await service.runDue(new Date(Date.now() + 25 * 60 * 60_000));
+      const held = await record(payment.reference);
+      expect(held.status).toBe(PayLinkPaymentStatus.NEEDS_REVIEW);
+      return { ...held, id: String((held as unknown as { _id: unknown })._id) };
+    };
+
+    /** A payment the bank refused outright, as many times as we try. */
+    const stuckRefused = async () => {
+      const payment = await service.create(token, 500_000);
+      const vaId = await vaOf(payment.reference);
+      pay(payment, vaId);
+      transfers.transfer.mockRejectedValue(
+        new BadRequestException('Insufficient funds'),
+      );
+      await service.handleWebhook({ virtualAccountId: vaId });
+      for (let i = 0; i < 6; i += 1) {
+        await paymentModel.updateOne(
+          { reference: payment.reference },
+          { $set: { next_forward_at: null } },
+        );
+        await service.runDue();
+      }
+      const held = await record(payment.reference);
+      expect(held.status).toBe(PayLinkPaymentStatus.NEEDS_REVIEW);
+      return { ...held, id: String((held as unknown as { _id: unknown })._id) };
+    };
+
+    it('finishes and books it, sending nothing, when SafeHaven shows the last attempt went through', async () => {
+      const held = await stuckWithNoAnswer();
+      // It had been paid all along: the money is on the business's statement.
+      await completeForward({
+        amount: (500_000 - CHARGE) / 100,
+        paymentReference: held.forward_reference!,
+        narration: held.forward_reference!,
+      });
+      transfers.getStatus.mockResolvedValue({ status: 'Completed' });
+
+      const result = await service.adminRetry(held.id, ADMIN);
+
+      expect(result).toMatchObject({ outcome: 'already_sent' });
+      expect(transfers.transfer).toHaveBeenCalledTimes(1);
+      const done = await record(held.reference);
+      expect(done.status).toBe(PayLinkPaymentStatus.COMPLETED);
+      expect(done.review_actions).toMatchObject([
+        { by: ADMIN, action: 'found_sent' },
+      ]);
+      expect(await balanceOf(operations._id)).toBe(500_000 - CHARGE);
+    });
+
+    it('will not send again on a guess: no final answer needs the admin to confirm it is not on the statement', async () => {
+      const held = await stuckWithNoAnswer();
+
+      await expect(service.adminRetry(held.id, ADMIN)).rejects.toThrow(
+        /could pay the business twice/,
+      );
+      expect(transfers.transfer).toHaveBeenCalledTimes(1);
+      expect((await record(held.reference)).status).toBe(
+        PayLinkPaymentStatus.NEEDS_REVIEW,
+      );
+
+      const result = await service.adminRetry(held.id, ADMIN, {
+        confirmNotSent: true,
+        note: 'Checked with Tolu',
+      });
+
+      expect(result).toMatchObject({ outcome: 'sent_again', status: 'completed' });
+      expect(transfers.transfer).toHaveBeenCalledTimes(2);
+      const done = await record(held.reference);
+      expect(done.forward_reference).not.toBe(held.forward_reference);
+      expect(done.previous_forward_references).toEqual([held.forward_reference]);
+      expect(done.review_actions[0]).toMatchObject({
+        by: ADMIN,
+        action: 'sent_again',
+        note: expect.stringMatching(/not on the collection account.*Checked with Tolu/),
+      });
+      expect(await balanceOf(operations._id)).toBe(500_000 - CHARGE);
+    });
+
+    it('sends again without asking when the bank refused every attempt outright', async () => {
+      const held = await stuckRefused();
+      expect(held.forward_unsent).toBe(true);
+      expect(
+        (await service.adminList({ status: 'needs_review' })).payments[0],
+      ).toMatchObject({ resend_safe: true });
+      const before = transfers.transfer.mock.calls.length;
+      // The collection account has been topped up.
+      transfers.transfer.mockImplementation(completeForward);
+
+      const result = await service.adminRetry(held.id, ADMIN);
+
+      expect(result).toMatchObject({ outcome: 'sent_again', status: 'completed' });
+      expect(transfers.getStatus).not.toHaveBeenCalled();
+      expect(transfers.transfer).toHaveBeenCalledTimes(before + 1);
+      expect(await balanceOf(operations._id)).toBe(500_000 - CHARGE);
+    });
+
+    it('says so when sending again is refused too, and keeps trying by itself', async () => {
+      const held = await stuckRefused();
+
+      const result = await service.adminRetry(held.id, ADMIN);
+
+      expect(result).toMatchObject({
+        outcome: 'sent_again',
+        status: PayLinkPaymentStatus.RECEIVED,
+        failure_reason: 'Insufficient funds',
+      });
+      expect((await record(held.reference)).forward_attempts).toBe(1);
+    });
+
+    it('closes one paid by hand with how it was paid, moving and booking nothing', async () => {
+      const held = await stuckWithNoAnswer();
+
+      const result = await service.adminSettleByHand(
+        held.id,
+        ADMIN,
+        'Sent from the dashboard, session 090286261203123456',
+      );
+
+      expect(result).toMatchObject({ outcome: 'settled_by_hand' });
+      expect(transfers.transfer).toHaveBeenCalledTimes(1);
+      const done = await record(held.reference);
+      expect(done).toMatchObject({
+        status: PayLinkPaymentStatus.COMPLETED,
+        settled_by_hand: true,
+      });
+      expect(done.booked_at).not.toBeNull();
+      expect(done.review_actions).toMatchObject([
+        { by: ADMIN, action: 'settled_by_hand', note: expect.stringMatching(/090286261203123456/) },
+      ]);
+      // Later runs leave it alone.
+      await service.runDue();
+      expect(await balanceOf(operations._id)).toBe(0);
+      const overview = await service.adminList({});
+      expect(overview).toMatchObject({ held_kobo: 0, needs_review_count: 0 });
+      expect(overview.payments[0]).toMatchObject({ settled_by_hand: true });
+    });
+
+    it('acts only on a payment that is in review, and only once', async () => {
+      const payment = await service.create(token, 500_000);
+      const fresh = await paymentModel.findOne({ reference: payment.reference });
+
+      await expect(service.adminRetry(String(fresh!._id), ADMIN)).rejects.toThrow(
+        /not waiting for a person/,
+      );
+      await expect(
+        service.adminSettleByHand(String(fresh!._id), ADMIN, 'paid by hand 123'),
+      ).rejects.toThrow(/not waiting for a person/);
+      await expect(service.adminRetry('not-an-id', ADMIN)).rejects.toThrow(
+        /not found/i,
+      );
+
+      const held = await stuckWithNoAnswer();
+      await service.adminSettleByHand(held.id, ADMIN, 'paid by hand, session 1');
+      await expect(
+        service.adminRetry(held.id, ADMIN, { confirmNotSent: true }),
+      ).rejects.toThrow(/not waiting for a person/);
+      expect(transfers.transfer).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('expires an unpaid account, and still honours a payment that landed in its last seconds', async () => {
     const unpaid = await service.create(token, 500_000);
     const late = await service.create(token, 200_000);

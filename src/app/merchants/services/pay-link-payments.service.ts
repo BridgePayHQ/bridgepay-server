@@ -19,6 +19,7 @@ import {
   PayLinkPayment,
   PayLinkPaymentDocument,
   PayLinkPaymentStatus,
+  PayLinkReviewAction,
 } from '../schemas/pay-link-payment.schema';
 import {
   PAY_LINK_MAX_FORWARD_ATTEMPTS,
@@ -48,6 +49,8 @@ const FORWARD_REVIEW_AFTER_MS = REVIEW_AFTER_MS;
 /** An account that was being made when the process stopped. */
 const STALE_CREATING_MS = 5 * 60 * 1_000;
 const BATCH = 50;
+/** What SafeHaven calls a transfer that did not, and will not, go through. */
+const FORWARD_DEAD = ['failed', 'reversed', 'canceled', 'cancelled'];
 
 const DEFAULT_CALLBACK_URL =
   'https://api.bridgepay.com.ng/api/v1/webhooks/safehaven';
@@ -435,6 +438,7 @@ export class PayLinkPaymentsService {
         !collection
           ? 'No collection account is configured'
           : 'The organisation has no account number to send the money to',
+        { unsent: true },
       );
       return;
     }
@@ -505,7 +509,7 @@ export class PayLinkPaymentsService {
         );
       }
       await this.book(payment);
-    } else if (['failed', 'reversed', 'canceled', 'cancelled'].includes(s)) {
+    } else if (FORWARD_DEAD.includes(s)) {
       await this.forwardRefused(payment, `SafeHaven reported ${status}`);
     }
   }
@@ -516,7 +520,11 @@ export class PayLinkPaymentsService {
     reason: string,
   ): Promise<void> {
     if (payment.forward_attempts >= PAY_LINK_MAX_FORWARD_ATTEMPTS) {
-      await this.toReview(payment, `Refused ${payment.forward_attempts} times: ${reason}`);
+      await this.toReview(
+        payment,
+        `Refused ${payment.forward_attempts} times: ${reason}`,
+        { unsent: true },
+      );
       return;
     }
     await this.paymentModel.updateOne(
@@ -534,9 +542,14 @@ export class PayLinkPaymentsService {
     );
   }
 
+  /**
+   * Hands a payment to a person. `unsent` says the last attempt is known
+   * not to have left the collection account, so it is safe to send again.
+   */
   private async toReview(
     payment: PayLinkPaymentDocument,
     reason: string,
+    { unsent = false }: { unsent?: boolean } = {},
   ): Promise<void> {
     await this.paymentModel.updateOne(
       { _id: payment._id },
@@ -544,6 +557,7 @@ export class PayLinkPaymentsService {
         $set: {
           status: PayLinkPaymentStatus.NEEDS_REVIEW,
           failure_reason: reason.slice(0, 300),
+          forward_unsent: unsent,
         },
       },
     );
@@ -719,6 +733,182 @@ export class PayLinkPaymentsService {
 
   // ─── Admin ────────────────────────────────────────────────────────────────
 
+  private async inReview(id: string): Promise<PayLinkPaymentDocument> {
+    const payment = await this.paymentModel.findById(id).catch(() => null);
+    if (!payment) throw new NotFoundException('Payment not found');
+    if (payment.status !== PayLinkPaymentStatus.NEEDS_REVIEW) {
+      throw new CustomException(
+        'This payment is not waiting for a person.',
+        HttpStatus.CONFLICT,
+        ErrorCodes.VALIDATION_ERROR,
+      );
+    }
+    return payment;
+  }
+
+  /** What SafeHaven says became of the last attempt to send the money on. */
+  private async lastForwardFate(
+    payment: PayLinkPaymentDocument,
+  ): Promise<'sent' | 'not_sent' | 'unknown'> {
+    if (payment.forward_unsent) return 'not_sent';
+    if (!payment.forward_reference) return 'not_sent';
+    try {
+      const answer = await this.safeHavenService
+        .transfers()
+        .getStatus(
+          payment.forward_session_id
+            ? { sessionId: payment.forward_session_id }
+            : { paymentReference: payment.forward_reference },
+        );
+      const s = String(answer.status ?? '').toLowerCase();
+      if (s === 'completed') return 'sent';
+      if (FORWARD_DEAD.includes(s)) return 'not_sent';
+      return 'unknown';
+    } catch {
+      // "Unable to locate record" proves nothing: it may yet appear.
+      return 'unknown';
+    }
+  }
+
+  /**
+   * A person's "try again" on a payment in review. SafeHaven is asked
+   * about the last attempt first: if it went through after all, the
+   * payment is finished and booked, and nothing is sent. It is sent again
+   * only when the last attempt is known not to have left, or when the
+   * admin confirms they checked the collection account and it is not
+   * there (`confirmNotSent`): sending on a guess could pay twice.
+   */
+  async adminRetry(
+    id: string,
+    adminId: string,
+    input: { confirmNotSent?: boolean; note?: string } = {},
+  ) {
+    const payment = await this.inReview(id);
+    const note = input.note?.trim().slice(0, 500) || null;
+    const fate = await this.lastForwardFate(payment);
+
+    if (fate === 'sent') {
+      const done = await this.paymentModel.findOneAndUpdate(
+        { _id: payment._id, status: PayLinkPaymentStatus.NEEDS_REVIEW },
+        {
+          $set: {
+            status: PayLinkPaymentStatus.COMPLETED,
+            forwarded_at: new Date(),
+            failure_reason: null,
+          },
+          $push: {
+            review_actions: {
+              at: new Date(),
+              by: adminId,
+              action: PayLinkReviewAction.FOUND_SENT,
+              note,
+            },
+          },
+        },
+        { new: true },
+      );
+      if (done) await this.book(done);
+      this.logger.log(
+        `Pay link payment ${payment.reference}: admin ${adminId} checked; ${payment.forward_reference} had gone through`,
+      );
+      return { outcome: 'already_sent' as const, status: 'completed' };
+    }
+
+    if (fate === 'unknown' && input.confirmNotSent !== true) {
+      throw new CustomException(
+        `SafeHaven gives no final answer on ${payment.forward_reference}. Sending again could pay the business twice. Look for that reference on the collection account's statement first; if it is not there, confirm and send again.`,
+        HttpStatus.CONFLICT,
+        ErrorCodes.VALIDATION_ERROR,
+      );
+    }
+
+    const released = await this.paymentModel.findOneAndUpdate(
+      { _id: payment._id, status: PayLinkPaymentStatus.NEEDS_REVIEW },
+      {
+        $set: {
+          status: PayLinkPaymentStatus.RECEIVED,
+          forward_attempts: 0,
+          next_forward_at: null,
+          failure_reason: null,
+          forward_unsent: false,
+        },
+        $push: {
+          review_actions: {
+            at: new Date(),
+            by: adminId,
+            action: PayLinkReviewAction.SENT_AGAIN,
+            note:
+              fate === 'unknown'
+                ? `Confirmed ${payment.forward_reference} is not on the collection account's statement.${note ? ` ${note}` : ''}`
+                : note,
+          },
+        },
+      },
+      { new: true },
+    );
+    if (!released) {
+      throw new CustomException(
+        'This payment is not waiting for a person.',
+        HttpStatus.CONFLICT,
+        ErrorCodes.VALIDATION_ERROR,
+      );
+    }
+    this.logger.warn(
+      `Pay link payment ${payment.reference}: admin ${adminId} sent it on again (last attempt ${fate})`,
+    );
+    await this.forward(released);
+    const after = await this.paymentModel.findById(payment._id).lean();
+    return {
+      outcome: 'sent_again' as const,
+      status: after?.status ?? PayLinkPaymentStatus.RECEIVED,
+      failure_reason: after?.failure_reason ?? null,
+    };
+  }
+
+  /**
+   * Closes a payment in review that someone paid to the organisation from
+   * the dashboard. Nothing is sent or booked here: a transfer made by hand
+   * reaches the organisation as an ordinary credit, which the ledger books
+   * by itself. The note says how it was paid.
+   */
+  async adminSettleByHand(id: string, adminId: string, note: string) {
+    const payment = await this.inReview(id);
+    const now = new Date();
+    const closed = await this.paymentModel.findOneAndUpdate(
+      { _id: payment._id, status: PayLinkPaymentStatus.NEEDS_REVIEW },
+      {
+        $set: {
+          status: PayLinkPaymentStatus.COMPLETED,
+          settled_by_hand: true,
+          forwarded_at: now,
+          // Not for the ledger to look for: it was not sent under our reference.
+          booked_at: now,
+          failure_reason: null,
+        },
+        $push: {
+          review_actions: {
+            at: now,
+            by: adminId,
+            action: PayLinkReviewAction.SETTLED_BY_HAND,
+            note: note.trim().slice(0, 500),
+          },
+        },
+      },
+      { new: true },
+    );
+    if (!closed) {
+      throw new CustomException(
+        'This payment is not waiting for a person.',
+        HttpStatus.CONFLICT,
+        ErrorCodes.VALIDATION_ERROR,
+      );
+    }
+    this.logger.warn(
+      `Pay link payment ${payment.reference}: admin ${adminId} closed it as paid by hand`,
+    );
+    return { outcome: 'settled_by_hand' as const, status: 'completed' };
+  }
+
   /** Payments, newest first; `status` narrows them. For the admin dashboard. */
   async adminList(query: { status?: string; page?: number; limit?: number }) {
     const status = Object.values(PayLinkPaymentStatus).includes(
@@ -789,6 +979,15 @@ export class PayLinkPaymentsService {
         forward_reference: p.forward_reference ?? null,
         forward_attempts: p.forward_attempts,
         failure_reason: p.failure_reason,
+        /** In review: the last attempt is known not to have left. */
+        resend_safe: p.forward_unsent === true,
+        settled_by_hand: p.settled_by_hand === true,
+        review_actions: (p.review_actions ?? []).map((a) => ({
+          at: a.at.toISOString(),
+          by: a.by,
+          action: a.action,
+          note: a.note ?? null,
+        })),
         created_at: p.created_at.toISOString(),
         received_at: p.received_at?.toISOString() ?? null,
         forwarded_at: p.forwarded_at?.toISOString() ?? null,
