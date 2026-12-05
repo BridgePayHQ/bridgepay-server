@@ -63,6 +63,7 @@ import {
   SavingsPenaltySweep,
   SavingsPenaltySweepDocument,
 } from '../../savings/schemas/savings-penalty-sweep.schema';
+import { senderAddress } from '../sender-address';
 
 /** Items listed per kind in one email; the rest are counted. */
 const PER_KIND = 25;
@@ -568,7 +569,7 @@ export class MerchantOpsAlertsService {
     }
 
     await this.mailService.sendMail({
-      from: this.senderAddress(),
+      from: senderAddress(this.configService),
       to: recipients,
       subject: digest.subject,
       text: digest.text,
@@ -579,12 +580,4 @@ export class MerchantOpsAlertsService {
     );
   }
 
-  private senderAddress(): string {
-    const name =
-      this.configService.get<string>('RESEND_SENDER_NAME') ?? 'BridgePay';
-    const email =
-      this.configService.get<string>('RESEND_SENDER_EMAIL') ??
-      this.configService.get<string>('MAIL_FROM', 'no-reply@bridgepay.com.ng');
-    return `${name} <${email}>`;
-  }
 }

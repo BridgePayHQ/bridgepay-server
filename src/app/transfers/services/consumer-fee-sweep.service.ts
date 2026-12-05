@@ -36,6 +36,7 @@ import {
   NOT_FOUND_RELEASE_AFTER_MS,
   TransferLookupService,
 } from '../../wallets/services/transfer-lookup.service';
+import { REVIEW_AFTER_MS } from '../../../common/constants/time';
 
 const OPEN = [ConsumerFeeSweepStatus.PENDING, ConsumerFeeSweepStatus.PROCESSING];
 /** Attempts before a refused sweep waits for a person. */
@@ -45,8 +46,6 @@ const RETRY_BASE_MS = 10 * 60 * 1_000;
 const RETRY_MAX_MS = 6 * 60 * 60 * 1_000;
 /** A pending sweep older than this was interrupted mid-request. */
 const STALE_PENDING_MS = 30 * 60 * 1_000;
-/** A processing sweep with no answer after this goes to review. */
-const REVIEW_AFTER_MS = 24 * 60 * 60 * 1_000;
 /** A sweep in review is asked about again at most this often. */
 const REVIEW_RECHECK_MS = 60 * 60 * 1_000;
 /** A completed transfer with no sweep record after this gets one. */

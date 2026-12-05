@@ -34,6 +34,7 @@ import { MerchantsService } from './merchants.service';
 import { MerchantNotificationsService } from './merchant-notifications.service';
 import { DEFAULT_RESET_PAGE_URL } from '../reset-page';
 import { emailLink, escapeHtml } from '../email-html';
+import { senderAddress } from '../sender-address';
 
 /** An invitation link stays good for a week; a resend issues a new one. */
 export const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1_000;
@@ -335,7 +336,7 @@ export class MerchantStaffService {
     const role = ROLE_NAMES[member.role];
     const inviter = `${owner.firstname} ${owner.lastname}`.trim();
     await this.mailService.sendMail({
-      from: this.senderAddress(),
+      from: senderAddress(this.configService),
       to: member.email,
       subject: `You've been invited to ${merchant.name} on BridgePay`,
       text: `Hi ${member.firstname},\n\n${inviter} has added you to ${merchant.name} on BridgePay as ${this.article(member.role)} ${role}.\n\nOpen this link within 7 days to set your password, then sign in to the BridgePay Business app:\n\n${link}\n\nIf you weren't expecting this, you can ignore this email.`,
@@ -372,12 +373,4 @@ export class MerchantStaffService {
     };
   }
 
-  private senderAddress(): string {
-    const name =
-      this.configService.get<string>('RESEND_SENDER_NAME') ?? 'BridgePay';
-    const email =
-      this.configService.get<string>('RESEND_SENDER_EMAIL') ??
-      this.configService.get<string>('MAIL_FROM', 'no-reply@bridgepay.com.ng');
-    return `${name} <${email}>`;
-  }
 }

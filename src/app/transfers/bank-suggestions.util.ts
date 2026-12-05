@@ -1,5 +1,6 @@
 import { BANK_LOGO_FILES } from '../merchants/bank-logos.manifest';
 import { BANK_LOGOS_PATH, logoFor } from '../merchants/bank-logos';
+import { ACCOUNT_NUMBER_PATTERN } from '../../common/constants/patterns';
 
 export interface SuggestableBank {
   name: string;
@@ -110,7 +111,7 @@ export function isValidNuban(
   accountNumber: string,
   institutionCode: string,
 ): boolean {
-  if (!/^\d{10}$/.test(accountNumber)) return false;
+  if (!ACCOUNT_NUMBER_PATTERN.test(accountNumber)) return false;
 
   let prefix: string;
   if (/^\d{3}$/.test(institutionCode)) prefix = `000${institutionCode}`;

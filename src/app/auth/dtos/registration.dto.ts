@@ -10,6 +10,7 @@ import {
   MinLength,
 } from 'class-validator';
 import { AccountType, IdentityType } from '../schemas/registration-session.schema';
+import { IDENTITY_NUMBER_PATTERN } from '../../../common/constants/patterns';
 
 // ─── Step 1 ───────────────────────────────────────────────────────────────────
 
@@ -58,7 +59,7 @@ export class SubmitIdentityDto {
   @ApiProperty({ description: '11-digit BVN or NIN number', example: '12345678901' })
   @IsString()
   @Length(11, 11, { message: 'Identity number must be exactly 11 digits' })
-  @Matches(/^\d{11}$/, { message: 'Identity number must contain only digits' })
+  @Matches(IDENTITY_NUMBER_PATTERN, { message: 'Identity number must contain only digits' })
   identity_number: string;
 
   @ApiProperty({ description: 'Date of birth (YYYY-MM-DD)', example: '1990-05-15' })

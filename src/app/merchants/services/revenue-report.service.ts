@@ -28,8 +28,8 @@ import {
   type RevenueReport,
 } from '../revenue-report';
 import { MerchantFeeSweepService } from './merchant-fee-sweep.service';
+import { DAY_MS } from '../../../common/constants/time';
 
-const DAY_MS = 86_400_000;
 /** Collections listed on the admin page. */
 const RECENT = 50;
 /** A sweep recorded but with no final answer yet. */

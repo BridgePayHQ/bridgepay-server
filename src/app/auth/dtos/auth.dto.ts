@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsString, IsNotEmpty, IsOptional, Length, Matches, MaxLength } from 'class-validator';
+import { BIOMETRIC_SECRET_PATTERN } from '../../../common/constants/patterns';
 
 /**
  * Step 1: Identity Check
@@ -104,7 +105,7 @@ export class BiometricLoginDto {
 
   @ApiProperty({ description: '64 hex characters' })
   @IsString()
-  @Matches(/^[a-f0-9]{64}$/, { message: 'Invalid credential' })
+  @Matches(BIOMETRIC_SECRET_PATTERN, { message: 'Invalid credential' })
   secret: string;
 }
 
@@ -116,6 +117,6 @@ export class DisableBiometricDto {
 
   @ApiProperty({ description: 'The current secret on the phone (64 hex characters): only the phone holding the credential can turn it off.' })
   @IsString()
-  @Matches(/^[a-f0-9]{64}$/, { message: 'Invalid credential' })
+  @Matches(BIOMETRIC_SECRET_PATTERN, { message: 'Invalid credential' })
   secret: string;
 }

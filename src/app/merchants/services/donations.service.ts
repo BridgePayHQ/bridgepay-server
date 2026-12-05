@@ -42,10 +42,7 @@ import {
   PayLinkPayment,
   PayLinkPaymentDocument,
 } from '../schemas/pay-link-payment.schema';
-
-/** Statement lines fetched per page when confirming a credit, and pages at most. */
-const STATEMENT_PAGE_SIZE = 100;
-const STATEMENT_MAX_PAGES = 10;
+import { STATEMENT_MAX_PAGES, STATEMENT_PAGE_SIZE } from '../credit-verification';
 
 const PAGE_SIZE = 20;
 /** Prefix a payer can put in a transfer narration to target a purpose: "BPP:<purposeId>". */

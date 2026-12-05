@@ -11,6 +11,7 @@ import {
   Min,
 } from 'class-validator';
 import { BillType } from '../bills.util';
+import { MONTH_PATTERN } from '../../../common/constants/patterns';
 
 const trimmed = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
@@ -58,7 +59,7 @@ export class BillCommissionQueryDto {
   @ApiPropertyOptional({ example: '2026-11', description: 'Month (YYYY-MM); this month when left out' })
   @IsOptional()
   @IsString()
-  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, { message: 'month must be YYYY-MM' })
+  @Matches(MONTH_PATTERN, { message: 'month must be YYYY-MM' })
   month?: string;
 }
 

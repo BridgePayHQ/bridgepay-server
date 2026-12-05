@@ -29,6 +29,7 @@ import {
 } from '../schemas/merchant-user.schema';
 import { DEFAULT_RESET_PAGE_URL } from '../reset-page';
 import { emailLink, escapeHtml } from '../email-html';
+import { senderAddress } from '../sender-address';
 
 const RESET_TOKEN_TTL_MS = 30 * 60 * 1_000;
 /** Wrong passwords before the account locks, and for how long. */
@@ -454,7 +455,7 @@ export class MerchantAuthService {
     }
 
     await this.mailService.sendMail({
-      from: this.senderAddress(),
+      from: senderAddress(this.configService),
       to: staff.email,
       subject: 'Reset your BridgePay password',
       text: `Hi ${staff.firstname},\n\nWe received a request to reset the password for your BridgePay Business account. Open this link within 30 minutes to choose a new password:\n\n${link}\n\nIf you didn’t ask for this, you can ignore this email. Your password won’t change.`,
@@ -541,12 +542,4 @@ export class MerchantAuthService {
     return createHash('sha256').update(token).digest('hex');
   }
 
-  private senderAddress(): string {
-    const name =
-      this.configService.get<string>('RESEND_SENDER_NAME') ?? 'BridgePay';
-    const email =
-      this.configService.get<string>('RESEND_SENDER_EMAIL') ??
-      this.configService.get<string>('MAIL_FROM', 'no-reply@bridgepay.com.ng');
-    return `${name} <${email}>`;
-  }
 }

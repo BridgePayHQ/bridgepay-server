@@ -21,6 +21,18 @@ export enum WithdrawalStatus {
 }
 
 /**
+ * A withdrawal that has not finished: money is, or may still be, on its way
+ * out. While one is open its pocket can't be closed and its account can't
+ * be deleted.
+ */
+export const OPEN_WITHDRAWAL_STATUSES = [
+  WithdrawalStatus.PENDING_APPROVAL,
+  WithdrawalStatus.PENDING_DEBIT,
+  WithdrawalStatus.PROCESSING,
+  WithdrawalStatus.NEEDS_REVIEW,
+];
+
+/**
  * Where a payout goes. SETTLEMENT: the organisation's verified settlement
  * account. TRANSFER: any other account. Both are open to every organisation
  * type.

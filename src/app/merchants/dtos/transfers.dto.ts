@@ -9,6 +9,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import { ACCOUNT_NUMBER_PATTERN } from '../../../common/constants/patterns';
 
 export const TRANSFER_NARRATION_MAX_LENGTH = 60;
 
@@ -33,7 +34,7 @@ export class ResolveTransferRecipientDto {
 
   @ApiProperty({ description: '10-digit NUBAN', example: '0123456789' })
   @IsString()
-  @Matches(/^\d{10}$/, { message: 'Account number must be 10 digits' })
+  @Matches(ACCOUNT_NUMBER_PATTERN, { message: 'Account number must be 10 digits' })
   account_number: string;
 }
 

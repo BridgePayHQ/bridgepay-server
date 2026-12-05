@@ -35,6 +35,7 @@ import {
   ReferralEvents,
   type MerchantFeesCollectedPayload,
 } from '../../referral/events/referral.events';
+import { REVIEW_AFTER_MS } from '../../../common/constants/time';
 
 /** Sweeps that took, or may have taken, money: they count as swept. */
 const TAKEN = [
@@ -49,8 +50,6 @@ const OPEN = [FeeSweepStatus.PENDING, FeeSweepStatus.PROCESSING];
 const SWEEP_LOCK_MS = 10 * 60 * 1_000;
 /** Transfers that have left a purpose but maybe not the account yet. */
 const IN_FLIGHT = [WithdrawalStatus.PROCESSING, WithdrawalStatus.NEEDS_REVIEW];
-/** A processing sweep with no answer after this goes to review. */
-const REVIEW_AFTER_MS = 24 * 60 * 60 * 1_000;
 
 export type SweepOutcome =
   | { swept: false; reason: string; amount_kobo?: number }

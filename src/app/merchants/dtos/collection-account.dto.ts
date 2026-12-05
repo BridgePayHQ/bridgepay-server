@@ -1,5 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import { REGISTRATION_NUMBER_PATTERN } from '../../../common/constants/patterns';
 
 export class LinkCollectionAccountDto {
   @ApiProperty({
@@ -16,7 +17,7 @@ export class LinkCollectionAccountDto {
 export class CorrectRegistrationNumberDto {
   @ApiProperty({ example: 'RC1234567', description: 'RC or BN number as on the CAC certificate' })
   @IsString()
-  @Matches(/^(RC|BN)\d{5,8}$/i, {
+  @Matches(REGISTRATION_NUMBER_PATTERN, {
     message: 'Registration number must be an RC or BN number, e.g. RC123456',
   })
   registration_number: string;

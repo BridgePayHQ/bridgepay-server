@@ -13,6 +13,7 @@ import { UserStatus } from '@common/enums/status.enum';
 import { NotificationService } from '../../notifications/notification.service';
 import { NotificationActivityType } from '../../notifications/schemas/notification.schema';
 import { MailService } from '../../modules/mail/mail.service';
+import { escapeHtml } from '../../merchants/email-html';
 
 /** Email only about requests nobody has picked within this long. */
 const EMAIL_AFTER_MS = 5 * 60_000;
@@ -34,15 +35,6 @@ const ACTIVE_ASSISTANT = {
   status: UserStatus.ACTIVE,
   is_deactivated: { $ne: true },
 };
-
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
 
 /**
  * Tells payment assistants when a request lands in the queue.

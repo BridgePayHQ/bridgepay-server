@@ -1,3 +1,5 @@
+import { DAY_MS, LAGOS_OFFSET_MS } from '../../common/constants/time';
+import { ISO_DATE_PATTERN } from '../../common/constants/patterns';
 /**
  * Savings rules. The defaults are the suggestions in
  * SAVINGS_IMPLEMENTATION_PLAN.md §1 (D1–D6); confirm or change them there.
@@ -101,8 +103,6 @@ export function breakPenaltyKobo(
 // ─── Lagos time ────────────────────────────────────────────────────────────
 // Africa/Lagos is UTC+1 all year (no daylight saving), so a fixed offset is exact.
 
-const LAGOS_OFFSET_MS = 60 * 60 * 1_000;
-const DAY_MS = 24 * 60 * 60 * 1_000;
 
 /** The Lagos calendar date of an instant, as YYYY-MM-DD. */
 export function lagosDate(at: Date): string {
@@ -118,7 +118,7 @@ export function lagosStartOfDay(at: Date, days = 0): Date {
 
 /** Parses YYYY-MM-DD as 00:00 Lagos time that day. */
 export function lagosMidnightOf(date: string): Date | null {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  if (!ISO_DATE_PATTERN.test(date)) return null;
   const utcMidnight = new Date(`${date}T00:00:00.000Z`);
   if (Number.isNaN(utcMidnight.getTime())) return null;
   return new Date(utcMidnight.getTime() - LAGOS_OFFSET_MS);

@@ -59,6 +59,8 @@ import { CompleteMerchantRegistrationDto } from '../dtos/merchant-registration.d
 import { isSafeHavenMocked } from '../safehaven-mock';
 import { ReferralService } from '../../referral/services/referral.service';
 import { resolveAddress } from '@app/locations/address-places';
+import { toE164 } from '../../../common/utils/phone.util';
+import { signRegistrationSession } from '../../../common/utils/registration-session.util';
 
 /** The record SafeHaven's sandbox returns, used when it is mocked in dev. */
 /**
@@ -314,7 +316,12 @@ export class MerchantRegistrationService {
 
     this.logger.log(`Merchant email verified for ${email}`);
     return {
-      sessionToken: this.issueSessionToken(session.id as string, email),
+      sessionToken: signRegistrationSession(
+        this.jwtService,
+        this.configService,
+        session.id as string,
+        email,
+      ),
     };
   }
 
@@ -1108,7 +1115,7 @@ export class MerchantRegistrationService {
     }
     const isProd = this.configService.get<string>('NODE_ENV') === 'production';
     const payload = {
-      phoneNumber: this.toE164(params.phone),
+      phoneNumber: toE164(params.phone),
       emailAddress: params.email,
       externalReference: params.reference,
       identityId: params.identityId,
@@ -1247,16 +1254,6 @@ export class MerchantRegistrationService {
     };
   }
 
-  private issueSessionToken(sessionId: string, email: string): string {
-    return this.jwtService.sign(
-      { sub: sessionId, email, purpose: 'registration' },
-      {
-        secret: this.configService.get<string>('REGISTRATION_JWT_SECRET'),
-        expiresIn: '1h',
-      },
-    );
-  }
-
   /** SAFEHAVEN_MOCK_ENABLED: no real SafeHaven calls anywhere in this service. */
   private isSafeHavenMocked(): boolean {
     return isSafeHavenMocked(this.configService);
@@ -1295,24 +1292,15 @@ export class MerchantRegistrationService {
     return `${day}/${month}/${year}`;
   }
 
-  /** "0812…", "812…", "234812…", "+234812…" → "+234812…". */
-  private toE164(phone: string): string {
-    if (!phone) return phone;
-    if (phone.startsWith('+')) return phone;
-    if (phone.startsWith('234')) return '+' + phone;
-    if (phone.startsWith('0')) return '+234' + phone.substring(1);
-    return '+234' + phone;
-  }
-
   /** Any Nigerian form → "0XXXXXXXXXX", or '' when empty. */
   private toLocalPhone(phone: string): string {
     if (!phone) return '';
-    const e164 = this.toE164(phone);
+    const e164 = toE164(phone);
     return e164.startsWith('+234') ? '0' + e164.substring(4) : e164;
   }
 
   private parsePhone(phone: string): MerchantPhone {
-    const e164 = this.toE164(phone);
+    const e164 = toE164(phone);
     return {
       phone_country_code: e164.substring(0, 4),
       phone_number: e164.substring(4),

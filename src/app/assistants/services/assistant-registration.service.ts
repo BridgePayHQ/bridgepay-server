@@ -33,8 +33,9 @@ import {
 } from '../../audit/safehaven-audit-log.service';
 import { SessionService } from '../../security/services/session.service';
 import { RefreshTokenService } from '../../auth/services/refresh-token.service';
-import { AssistantPhone } from '../schemas/assistant.schema';
 import { NotificationMailService } from '../../notifications/services/notification-mail.service';
+import { splitPhone, toE164 } from '../../../common/utils/phone.util';
+import { signRegistrationSession } from '../../../common/utils/registration-session.util';
 
 @Injectable()
 export class AssistantRegistrationService {
@@ -107,7 +108,9 @@ export class AssistantRegistrationService {
     invite.status = AssistantInviteStatus.ACCEPTED;
     await invite.save();
 
-    const sessionToken = this.issueSessionToken(
+    const sessionToken = signRegistrationSession(
+      this.jwtService,
+      this.configService,
       session.id as string,
       invite.email,
     );
@@ -160,7 +163,7 @@ export class AssistantRegistrationService {
       lastname: identity.lastName,
       dob: this.formatDob(identity.dob),
       gender: identity.gender ?? null,
-      phone: this.parsePhone(finalPhone),
+      phone: splitPhone(finalPhone),
       identity_type,
       identity_number,
       safehaven_identity_id,
@@ -266,7 +269,7 @@ export class AssistantRegistrationService {
     } = params;
 
     const isProd = this.configService.get<string>('NODE_ENV') === 'production';
-    const e164Phone = this.toE164(phone);
+    const e164Phone = toE164(phone);
 
     const subAccountPayload = isProd
       ? {
@@ -322,35 +325,6 @@ export class AssistantRegistrationService {
       accountNumber: response!.accountNumber,
       safehavenId: response!._id ?? null,
     };
-  }
-
-  private issueSessionToken(sessionId: string, email: string): string {
-    return this.jwtService.sign(
-      { sub: sessionId, email, purpose: 'registration' },
-      {
-        secret: this.configService.get<string>('REGISTRATION_JWT_SECRET'),
-        expiresIn: '1h',
-      },
-    );
-  }
-
-  private toE164(phone: string): string {
-    if (!phone) return phone;
-    if (phone.startsWith('+')) return phone;
-    if (phone.startsWith('234')) return '+' + phone;
-    if (phone.startsWith('0')) return '+234' + phone.substring(1);
-    return '+234' + phone;
-  }
-
-  private parsePhone(phone: string): AssistantPhone {
-    if (!phone) return { phone_country_code: '+234', phone_number: '' };
-    if (phone.startsWith('+')) {
-      return {
-        phone_country_code: phone.substring(0, 4),
-        phone_number: phone.substring(4),
-      };
-    }
-    return { phone_country_code: '+234', phone_number: phone };
   }
 
   private formatDob(dob: string): string {

@@ -16,6 +16,7 @@ import { User, UserDocument } from '../../users/schemas/user.schema';
 import { StorageService } from '@common/storage/storage.service';
 import { logoFor } from '../../merchants/bank-logos';
 import { ListBeneficiariesDto } from '../dtos/beneficiaries.dto';
+import { escapeRegExp } from '../../../common/utils/text.util';
 
 export interface BeneficiaryView {
   id: string;
@@ -46,7 +47,6 @@ type BeneficiaryFields = Pick<
   'account_name' | 'bank_name' | 'recipient_user_id' | 'recipient_username'
 >;
 
-const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
  * Recent and favourite recipients for consumer transfers. Every transfer
@@ -78,7 +78,7 @@ export class BeneficiariesService {
 
     const q = dto.q?.trim();
     if (q) {
-      const re = new RegExp(escapeRegex(q.replace(/^@/, '')), 'i');
+      const re = new RegExp(escapeRegExp(q.replace(/^@/, '')), 'i');
       filter.$or = [
         { account_name: re },
         { account_number: re },

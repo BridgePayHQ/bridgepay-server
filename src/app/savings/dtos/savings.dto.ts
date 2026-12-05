@@ -21,6 +21,7 @@ import {
   SavingsPlanType,
 } from '../schemas/savings-plan.schema';
 import { MAX_TARGET_KOBO, MIN_MOVE_KOBO } from '../savings-config';
+import { ISO_DATE_PATTERN } from '../../../common/constants/patterns';
 
 const PIN_RULE = /^\d{4}$/;
 const COLOR_RULE = /^#[0-9a-fA-F]{6}$/;
@@ -93,7 +94,7 @@ export class CreateSavingsPlanDto extends PinDto {
   })
   @IsOptional()
   @IsString()
-  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'Use YYYY-MM-DD' })
+  @Matches(ISO_DATE_PATTERN, { message: 'Use YYYY-MM-DD' })
   maturity_date?: string;
 
   @ApiPropertyOptional({ description: 'First deposit, in kobo' })

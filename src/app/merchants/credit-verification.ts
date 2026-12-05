@@ -129,3 +129,10 @@ export function nextCreditCheck(attempts: number, now = new Date()): Date {
  * something is badly delayed. Nothing is credited either way.
  */
 export const CREDIT_CONFIRM_DEADLINE_MS = 24 * 60 * 60 * 1_000;
+
+/**
+ * Statement lines fetched per page when confirming a credit, and pages at
+ * most. The same depth for a business's credits and a customer's.
+ */
+export const STATEMENT_PAGE_SIZE = 100;
+export const STATEMENT_MAX_PAGES = 10;

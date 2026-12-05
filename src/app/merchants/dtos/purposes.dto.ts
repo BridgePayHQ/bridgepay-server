@@ -16,13 +16,14 @@ import {
   type PurposeColor,
   type PurposeIcon,
 } from '../schemas/purpose.schema';
+import { MONTH_PATTERN } from '../../../common/constants/patterns';
 
 /** "YYYY-MM"; defaults to the current month (Africa/Lagos) when omitted. */
 export class MonthQueryDto {
   @ApiPropertyOptional({ example: '2026-09' })
   @IsOptional()
   @IsString()
-  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, { message: 'month must be YYYY-MM' })
+  @Matches(MONTH_PATTERN, { message: 'month must be YYYY-MM' })
   month?: string;
 }
 
