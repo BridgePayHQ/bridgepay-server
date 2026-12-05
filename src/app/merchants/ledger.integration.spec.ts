@@ -774,6 +774,7 @@ describe('Merchant ledger (integration)', () => {
         },
         code: link.code,
         instant_account: false,
+        instant_fee: { bps: 170, min_kobo: 1_000, max_kobo: 20_000 },
       });
       expect(JSON.stringify(page)).not.toContain('5000000');
     });

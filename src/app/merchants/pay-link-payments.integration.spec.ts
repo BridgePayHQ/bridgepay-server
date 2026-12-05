@@ -34,7 +34,9 @@ import { PayLinkPaymentsService } from './services/pay-link-payments.service';
 import {
   nextForwardAt,
   payLinkAmountProblem,
+  payLinkFeeKobo,
   readReceivedPayment,
+  sharePayLinkPayment,
 } from './pay-link-payment';
 
 const STAFF_ID = new Types.ObjectId().toString();
@@ -42,6 +44,8 @@ const BUSINESS_ACCOUNT = '5013269986';
 const COLLECTION_ACCOUNT = '0117305401';
 /** SafeHaven's charge on a payment into a temporary account, in kobo. */
 const CHARGE = 500;
+/** The payer's fee on ₦5,000: 1.7% = ₦85. */
+const FEE = 8_500;
 
 describe('pay link payment rules', () => {
   it('accepts whole naira between ₦100 and ₦5,000,000', () => {
@@ -88,6 +92,42 @@ describe('pay link payment rules', () => {
     expect(readReceivedPayment(transfer, { vaId: 'va-1', reference: 'BPL-2' })).toBeNull();
     expect(readReceivedPayment({ ...transfer, amount: 0 }, expected)).toBeNull();
     expect(readReceivedPayment(null, expected)).toBeNull();
+  });
+
+  it('charges the payer 1.7% on top, in whole naira, at least ₦10 and at most ₦200', () => {
+    expect(payLinkFeeKobo(10_000)).toBe(1_000); // ₦100: 1.7% is ₦1.70, the floor is ₦10
+    expect(payLinkFeeKobo(50_000)).toBe(1_000); // ₦500: ₦8.50, still the floor
+    expect(payLinkFeeKobo(100_000)).toBe(1_700); // ₦1,000: ₦17
+    expect(payLinkFeeKobo(500_000)).toBe(8_500); // ₦5,000: ₦85
+    expect(payLinkFeeKobo(123_400)).toBe(2_100); // ₦1,234: ₦20.98, rounded up to ₦21
+    expect(payLinkFeeKobo(1_176_400)).toBe(20_000); // ₦11,764: ₦199.99, rounded up to ₦200
+    expect(payLinkFeeKobo(1_200_000)).toBe(20_000); // ₦12,000: the cap
+    expect(payLinkFeeKobo(500_000_000)).toBe(20_000); // ₦5,000,000: the cap
+    for (const amount of [10_000, 123_400, 999_900, 500_000_000]) {
+      expect(payLinkFeeKobo(amount) % 100).toBe(0);
+    }
+  });
+
+  it('gives the organisation its amount in full and BridgePay the rest of the fee', () => {
+    // ₦5,085 arrived, SafeHaven kept ₦5.
+    expect(sharePayLinkPayment(500_000, 8_500, 508_000)).toEqual({
+      forwardKobo: 500_000,
+      bridgepayKobo: 8_000,
+    });
+    // A charge bigger than the fee: the organisation gets all there is, BridgePay nothing.
+    expect(sharePayLinkPayment(10_000, 1_000, 9_500)).toEqual({
+      forwardKobo: 9_500,
+      bridgepayKobo: 0,
+    });
+    // Before the fee: everything that arrived, less the charge, is the organisation's.
+    expect(sharePayLinkPayment(500_000, 0, 499_500)).toEqual({
+      forwardKobo: 499_500,
+      bridgepayKobo: 0,
+    });
+    expect(sharePayLinkPayment(500_000, 8_500, -5)).toEqual({
+      forwardKobo: 0,
+      bridgepayKobo: 0,
+    });
   });
 
   it('spaces out retries of a refused forward, up to an hour', () => {
@@ -162,7 +202,8 @@ describe('Pay link payments (integration)', () => {
     vaId: string,
     over: Record<string, unknown> = {},
   ) => {
-    const amountNaira = (over.amount as number | undefined) ?? 5_000;
+    // The amount plus the payer's fee: what the account accepts.
+    const amountNaira = (over.amount as number | undefined) ?? 5_085;
     received.set(vaId, {
       virtualAccount: { _id: vaId, externalReference: payment.reference },
       externalReference: payment.reference,
@@ -334,6 +375,8 @@ describe('Pay link payments (integration)', () => {
       reference: expect.stringMatching(/^BPL-/),
       status: 'awaiting',
       amount_kobo: 500_000,
+      fee_kobo: FEE,
+      total_kobo: 500_000 + FEE,
       account: {
         number: '6012340001',
         name: 'BridgePay Checkout',
@@ -343,7 +386,8 @@ describe('Pay link payments (integration)', () => {
     expect(virtualAccounts.create).toHaveBeenCalledWith(
       expect.objectContaining({
         amountControl: 'Fixed',
-        amount: 5_000,
+        // What the payer transfers: ₦5,000 and the ₦85 fee.
+        amount: 5_085,
         validFor: 1_800,
         settlementAccount: { bankCode: '090286', accountNumber: COLLECTION_ACCOUNT },
         externalReference: payment.reference,
@@ -353,6 +397,8 @@ describe('Pay link payments (integration)', () => {
       merchant_id: merchant._id.toString(),
       purpose_id: operations._id.toString(),
       status: PayLinkPaymentStatus.AWAITING,
+      amount_kobo: 500_000,
+      payer_fee_kobo: FEE,
     });
   });
 
@@ -395,48 +441,101 @@ describe('Pay link payments (integration)', () => {
     expect(await service.handleWebhook({})).toBe(false);
   });
 
-  it('on payment: sends the money on, books it to the link’s pocket as what was paid, and closes the account', async () => {
+  it('on payment: sends the amount on in full, books it to the link’s pocket, keeps BridgePay’s part, and closes the account', async () => {
     const payment = await service.create(token, 500_000);
     const vaId = await vaOf(payment.reference);
     pay(payment, vaId);
 
     await service.handleWebhook({ virtualAccountId: vaId });
 
-    // ₦5,000 paid, SafeHaven kept ₦5: ₦4,995 goes on to the business.
+    // ₦5,085 paid, SafeHaven kept ₦5: ₦5,000 goes on to the business and
+    // ₦80 is BridgePay's.
     expect(transfers.transfer).toHaveBeenCalledTimes(1);
     expect(transfers.transfer).toHaveBeenCalledWith(
       expect.objectContaining({
         debitAccountNumber: COLLECTION_ACCOUNT,
         beneficiaryAccountNumber: BUSINESS_ACCOUNT,
-        amount: 4_995,
+        amount: 5_000,
         paymentReference: expect.stringMatching(/^BPL-FWD-/),
       }),
     );
-    expect(await balanceOf(operations._id)).toBe(500_000 - CHARGE);
+    expect(await balanceOf(operations._id)).toBe(500_000);
     expect(await balanceOf(general._id)).toBe(0);
     const [donation] = await donationModel.find({}).lean();
     expect(donation).toMatchObject({
       purpose_id: operations._id.toString(),
       amount_kobo: 500_000,
-      fee_kobo: CHARGE,
-      net_kobo: 500_000 - CHARGE,
+      fee_kobo: 0,
+      net_kobo: 500_000,
       donor_name: 'ADA O.',
       narration: 'school fees',
       provider_reference: 'SH:line-1',
     });
     expect(donation.fee_breakdown).toMatchObject({
-      bank_fee_kobo: CHARGE,
+      bank_fee_kobo: 0,
       bridgepay_fee_kobo: 0,
     });
     expect(await record(payment.reference)).toMatchObject({
       status: PayLinkPaymentStatus.COMPLETED,
-      received_kobo: 500_000,
+      received_kobo: 500_000 + FEE,
       charge_kobo: CHARGE,
-      forward_kobo: 500_000 - CHARGE,
+      forward_kobo: 500_000,
+      bridgepay_kobo: FEE - CHARGE,
       session_id: 'sess-in-va-1',
     });
     expect(virtualAccounts.remove).toHaveBeenCalledWith(vaId);
     expect((await service.status(token, payment.reference)).status).toBe('received');
+  });
+
+  it('still settles a payment started before the fee: what arrived less the charge, booked as before', async () => {
+    const payment = await service.create(token, 500_000);
+    const vaId = await vaOf(payment.reference);
+    await paymentModel.updateOne(
+      { reference: payment.reference },
+      { $set: { payer_fee_kobo: 0 } },
+    );
+    pay(payment, vaId, { amount: 5_000 });
+
+    await service.handleWebhook({ virtualAccountId: vaId });
+
+    expect(await record(payment.reference)).toMatchObject({
+      status: PayLinkPaymentStatus.COMPLETED,
+      forward_kobo: 500_000 - CHARGE,
+      bridgepay_kobo: 0,
+    });
+    const [donation] = await donationModel.find({}).lean();
+    expect(donation).toMatchObject({
+      amount_kobo: 500_000,
+      fee_kobo: CHARGE,
+      net_kobo: 500_000 - CHARGE,
+    });
+    expect(await balanceOf(operations._id)).toBe(500_000 - CHARGE);
+    expect(await service.adminList({})).toMatchObject({
+      earned_kobo: 0,
+      earned_count: 0,
+    });
+  });
+
+  it('counts BridgePay’s fees from links for the admin', async () => {
+    for (const _ of [1, 2]) {
+      const payment = await service.create(token, 500_000);
+      const vaId = await vaOf(payment.reference);
+      pay(payment, vaId);
+      await service.handleWebhook({ virtualAccountId: vaId });
+    }
+
+    const overview = await service.adminList({});
+
+    expect(overview).toMatchObject({
+      earned_kobo: 2 * (FEE - CHARGE),
+      earned_count: 2,
+      held_kobo: 0,
+    });
+    expect(overview.payments[0]).toMatchObject({
+      payer_fee_kobo: FEE,
+      bridgepay_kobo: FEE - CHARGE,
+      forward_kobo: 500_000,
+    });
   });
 
   it('notices a payment from the waiting page alone, with no webhook', async () => {
@@ -446,7 +545,7 @@ describe('Pay link payments (integration)', () => {
     const seen = await service.status(token, payment.reference);
 
     expect(seen.status).toBe('received');
-    expect(await balanceOf(operations._id)).toBe(500_000 - CHARGE);
+    expect(await balanceOf(operations._id)).toBe(500_000);
   });
 
   it('notices a payment from the scheduled run alone', async () => {
@@ -455,7 +554,7 @@ describe('Pay link payments (integration)', () => {
 
     await service.runDue();
 
-    expect(await balanceOf(operations._id)).toBe(500_000 - CHARGE);
+    expect(await balanceOf(operations._id)).toBe(500_000);
   });
 
   it('moves and books the money once, however many times it is told', async () => {
@@ -474,7 +573,7 @@ describe('Pay link payments (integration)', () => {
 
     expect(transfers.transfer).toHaveBeenCalledTimes(1);
     expect(await donationModel.countDocuments({})).toBe(1);
-    expect(await balanceOf(operations._id)).toBe(500_000 - CHARGE);
+    expect(await balanceOf(operations._id)).toBe(500_000);
   });
 
   it('books it once even when SafeHaven’s own credit webhook for the forward arrives too', async () => {
@@ -495,7 +594,7 @@ describe('Pay link payments (integration)', () => {
     });
 
     expect(await donationModel.countDocuments({})).toBe(1);
-    expect(await balanceOf(operations._id)).toBe(500_000 - CHARGE);
+    expect(await balanceOf(operations._id)).toBe(500_000);
   });
 
   it('does not pass on a payment made for another of our accounts', async () => {
@@ -550,7 +649,7 @@ describe('Pay link payments (integration)', () => {
     expect(done.status).toBe(PayLinkPaymentStatus.COMPLETED);
     expect(done.previous_forward_references).toEqual([held.forward_reference]);
     expect(done.forward_reference).not.toBe(held.forward_reference);
-    expect(await balanceOf(operations._id)).toBe(500_000 - CHARGE);
+    expect(await balanceOf(operations._id)).toBe(500_000);
   });
 
   it('never re-sends a forward that got no answer: asks SafeHaven, then finishes', async () => {
@@ -584,7 +683,7 @@ describe('Pay link payments (integration)', () => {
     expect((await record(payment.reference)).status).toBe(
       PayLinkPaymentStatus.COMPLETED,
     );
-    expect(await balanceOf(operations._id)).toBe(500_000 - CHARGE);
+    expect(await balanceOf(operations._id)).toBe(500_000);
   });
 
   it('hands a forward with no answer for 24 hours to a person, money still held', async () => {
@@ -606,8 +705,11 @@ describe('Pay link payments (integration)', () => {
     expect(transfers.transfer).toHaveBeenCalledTimes(1);
     const overview = await service.adminList({ status: 'needs_review' });
     expect(overview).toMatchObject({
-      held_kobo: 500_000 - CHARGE,
+      held_kobo: 500_000,
       held_count: 1,
+      // Earned, though the business hasn't been paid yet.
+      earned_kobo: FEE - CHARGE,
+      earned_count: 1,
       needs_review_count: 1,
     });
     expect(overview.payments[0]).toMatchObject({
@@ -661,7 +763,7 @@ describe('Pay link payments (integration)', () => {
       const held = await stuckWithNoAnswer();
       // It had been paid all along: the money is on the business's statement.
       await completeForward({
-        amount: (500_000 - CHARGE) / 100,
+        amount: 500_000 / 100,
         paymentReference: held.forward_reference!,
         narration: held.forward_reference!,
       });
@@ -676,7 +778,7 @@ describe('Pay link payments (integration)', () => {
       expect(done.review_actions).toMatchObject([
         { by: ADMIN, action: 'found_sent' },
       ]);
-      expect(await balanceOf(operations._id)).toBe(500_000 - CHARGE);
+      expect(await balanceOf(operations._id)).toBe(500_000);
     });
 
     it('will not send again on a guess: no final answer needs the admin to confirm it is not on the statement', async () => {
@@ -705,7 +807,7 @@ describe('Pay link payments (integration)', () => {
         action: 'sent_again',
         note: expect.stringMatching(/not on the collection account.*Checked with Tolu/),
       });
-      expect(await balanceOf(operations._id)).toBe(500_000 - CHARGE);
+      expect(await balanceOf(operations._id)).toBe(500_000);
     });
 
     it('sends again without asking when the bank refused every attempt outright', async () => {
@@ -723,7 +825,7 @@ describe('Pay link payments (integration)', () => {
       expect(result).toMatchObject({ outcome: 'sent_again', status: 'completed' });
       expect(transfers.getStatus).not.toHaveBeenCalled();
       expect(transfers.transfer).toHaveBeenCalledTimes(before + 1);
-      expect(await balanceOf(operations._id)).toBe(500_000 - CHARGE);
+      expect(await balanceOf(operations._id)).toBe(500_000);
     });
 
     it('says so when sending again is refused too, and keeps trying by itself', async () => {
@@ -804,11 +906,12 @@ describe('Pay link payments (integration)', () => {
     expect((await service.status(token, unpaid.reference)).status).toBe('expired');
     expect((await record(late.reference)).status).toBe(PayLinkPaymentStatus.EXPIRED);
 
-    pay(late, lateVa, { amount: 2_000 });
+    // ₦2,000 and its ₦34 fee.
+    pay(late, lateVa, { amount: 2_034 });
     await service.handleWebhook({ virtualAccountId: lateVa });
 
     expect((await record(late.reference)).status).toBe(PayLinkPaymentStatus.COMPLETED);
-    expect(await balanceOf(operations._id)).toBe(200_000 - CHARGE);
+    expect(await balanceOf(operations._id)).toBe(200_000);
   });
 
   it('only shows a payment through the link it was made on', async () => {

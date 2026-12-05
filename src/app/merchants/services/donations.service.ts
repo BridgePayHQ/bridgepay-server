@@ -714,7 +714,12 @@ export class DonationsService {
       );
       return false;
     }
-    const chargeKobo = Math.max(0, payment.charge_kobo ?? 0);
+    // With the payer's fee, the organisation was sent its amount in full
+    // and bore no charge. Before the fee, it bore SafeHaven's charge.
+    const chargeKobo =
+      (payment.payer_fee_kobo ?? 0) > 0
+        ? 0
+        : Math.max(0, payment.charge_kobo ?? 0);
     await this.record({
       merchantId,
       purposeId: payment.purpose_id,

@@ -29,7 +29,9 @@ import {
   type VirtualAccountTransfer,
   nextForwardAt,
   payLinkAmountProblem,
+  payLinkFeeKobo,
   readReceivedPayment,
+  sharePayLinkPayment,
 } from '../pay-link-payment';
 import { classifyProviderFailure } from '../provider-outcome';
 import { DonationsService } from './donations.service';
@@ -113,7 +115,7 @@ export class PayLinkPaymentsService {
     const { purpose, merchant } = await this.share.resolve(token);
     if (!this.isEnabled()) {
       throw new CustomException(
-        'Paying this way isn’t available right now. Use the account details on this page.',
+        'Paying this way isn’t available right now. Please try again later.',
         HttpStatus.CONFLICT,
         ErrorCodes.VALIDATION_ERROR,
       );
@@ -127,6 +129,8 @@ export class PayLinkPaymentsService {
       );
     }
     const amount = amountKobo as number;
+    // The payer bears the cost: they transfer the amount plus this.
+    const payerFee = payLinkFeeKobo(amount);
     const merchantId = merchant._id.toString();
     const open = await this.paymentModel.countDocuments({
       merchant_id: merchantId,
@@ -136,7 +140,7 @@ export class PayLinkPaymentsService {
     });
     if (open >= PAY_LINK_MAX_OPEN) {
       throw new CustomException(
-        'Too many payments are waiting right now. Try again in a few minutes, or use the account details on this page.',
+        'Too many payments are waiting right now. Try again in a few minutes.',
         HttpStatus.TOO_MANY_REQUESTS,
         ErrorCodes.VALIDATION_ERROR,
       );
@@ -148,6 +152,7 @@ export class PayLinkPaymentsService {
       purpose_id: String(purpose._id),
       reference: `BPL-${ulid()}`,
       amount_kobo: amount,
+      payer_fee_kobo: payerFee,
       status: PayLinkPaymentStatus.CREATING,
     });
     try {
@@ -161,7 +166,7 @@ export class PayLinkPaymentsService {
           accountNumber: this.collectionAccount(),
         },
         amountControl: 'Fixed',
-        amount: amount / 100,
+        amount: (amount + payerFee) / 100,
         externalReference: payment.reference,
         metadata: { pay_link: payment.reference },
       });
@@ -201,7 +206,7 @@ export class PayLinkPaymentsService {
         `No account number for pay link payment ${payment.reference}: ${reason}`,
       );
       throw new CustomException(
-        'We couldn’t get an account number just now. Use the account details on this page instead.',
+        'We couldn’t get an account number just now. Please try again in a moment.',
         HttpStatus.SERVICE_UNAVAILABLE,
         ErrorCodes.INTERNAL_SERVER_ERROR,
       );
@@ -232,7 +237,11 @@ export class PayLinkPaymentsService {
     return {
       reference: p.reference,
       status: this.publicStatus(p),
+      /** What the organisation receives. */
       amount_kobo: p.amount_kobo,
+      /** The fee on top, and what the payer must transfer: exactly this. */
+      fee_kobo: p.payer_fee_kobo ?? 0,
+      total_kobo: p.amount_kobo + (p.payer_fee_kobo ?? 0),
       account: p.va_account_number
         ? {
             number: p.va_account_number,
@@ -321,7 +330,11 @@ export class PayLinkPaymentsService {
     });
     if (!received) return;
 
-    const forwardKobo = received.receivedKobo - received.chargeKobo;
+    const { forwardKobo, bridgepayKobo } = sharePayLinkPayment(
+      payment.amount_kobo,
+      payment.payer_fee_kobo ?? 0,
+      received.receivedKobo - received.chargeKobo,
+    );
     let claimed: { modifiedCount: number };
     try {
       claimed = await this.paymentModel.updateOne(
@@ -335,7 +348,8 @@ export class PayLinkPaymentsService {
             session_id: received.sessionId,
             received_kobo: received.receivedKobo,
             charge_kobo: received.chargeKobo,
-            forward_kobo: Math.max(0, forwardKobo),
+            forward_kobo: forwardKobo,
+            bridgepay_kobo: bridgepayKobo,
             payer_name: received.payerName,
             payer_narration: received.narration,
             received_at: new Date(),
@@ -355,7 +369,7 @@ export class PayLinkPaymentsService {
     }
     if (claimed.modifiedCount !== 1) return;
     this.logger.log(
-      `Pay link payment ${payment.reference}: ${received.receivedKobo} kobo received (charge ${received.chargeKobo})`,
+      `Pay link payment ${payment.reference}: ${received.receivedKobo} kobo received (charge ${received.chargeKobo}); ${forwardKobo} for the organisation, ${bridgepayKobo} BridgePay's`,
     );
     void this.closeAccount(payment);
     if (forwardKobo > 0) await this.forwardByReference(payment.reference);
@@ -930,7 +944,7 @@ export class PayLinkPaymentsService {
       .select('name')
       .lean();
     const names = new Map(merchants.map((m) => [m._id.toString(), m.name]));
-    const [review, inFlight] = await Promise.all([
+    const [review, inFlight, earned] = await Promise.all([
       this.paymentModel.countDocuments({
         status: PayLinkPaymentStatus.NEEDS_REVIEW,
       }),
@@ -954,8 +968,21 @@ export class PayLinkPaymentsService {
           },
         },
       ]),
+      this.paymentModel.aggregate<{ kobo: number; count: number }>([
+        { $match: { bridgepay_kobo: { $gt: 0 } } },
+        {
+          $group: {
+            _id: null,
+            kobo: { $sum: '$bridgepay_kobo' },
+            count: { $sum: 1 },
+          },
+        },
+      ]),
     ]);
     return {
+      /** BridgePay's fees from link payments, ever: in the collection account. */
+      earned_kobo: earned[0]?.kobo ?? 0,
+      earned_count: earned[0]?.count ?? 0,
       /** Organisations' money still in the collection account. */
       held_kobo: inFlight[0]?.kobo ?? 0,
       held_count: inFlight[0]?.count ?? 0,
@@ -973,6 +1000,10 @@ export class PayLinkPaymentsService {
         received_kobo: p.received_kobo,
         charge_kobo: p.charge_kobo,
         forward_kobo: p.forward_kobo,
+        /** The fee the payer paid on top; 0 before the fee existed. */
+        payer_fee_kobo: p.payer_fee_kobo ?? 0,
+        /** BridgePay's part of that fee, after SafeHaven's charge. */
+        bridgepay_kobo: p.bridgepay_kobo ?? null,
         payer_name: p.payer_name,
         account_number: p.va_account_number,
         session_id: p.session_id ?? null,
