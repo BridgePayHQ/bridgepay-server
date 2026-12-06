@@ -20,6 +20,7 @@ import {
   PurposeStatus,
 } from '../schemas/purpose.schema';
 import { bucketTerms } from '../organisation-terms';
+import { PAY_LINK_FEE } from '../pay-link-payment';
 import {
   isShareToken,
   newShareCode,
@@ -46,6 +47,12 @@ export interface PublicPayLink {
    * (pay-link-payment.ts), which needs no narration.
    */
   instant_account: boolean;
+  /**
+   * The fee the payer pays on top when paying that way, so the page can
+   * show it before asking for an account number. `bps` is hundredths of a
+   * percent.
+   */
+  instant_fee: { bps: number; min_kobo: number; max_kobo: number };
 }
 
 /**
@@ -140,6 +147,7 @@ export class PurposeShareService {
         Boolean(
           this.configService.get<string>('SAFEHAVEN_COLLECTION_ACCOUNT')?.trim(),
         ),
+      instant_fee: { ...PAY_LINK_FEE },
     };
   }
 

@@ -7,13 +7,53 @@
  * accounts (verified in production, 3 Dec 2026: an organisation's
  * sub-account is refused as the settlement account). So the money lands
  * in BridgePay's collection account and is sent on to the organisation at
- * once (PayLinkPaymentsService). The organisation gets what was paid less
- * SafeHaven's charge on it; BridgePay takes nothing.
+ * once (PayLinkPaymentsService).
+ *
+ * The payer bears the cost: they are asked to transfer the amount plus a
+ * fee (payLinkFeeKobo), and the organisation receives the amount in full.
+ * SafeHaven takes its charge out of what arrives; what is left of the fee
+ * is BridgePay's, and stays in the collection account.
  */
 
 /** Whole naira only: SafeHaven takes the expected amount as an integer. */
-export const PAY_LINK_MIN_KOBO = 10_000; // ₦100
+export const PAY_LINK_MIN_KOBO = 100; // ₦1: any whole naira amount
 export const PAY_LINK_MAX_KOBO = 500_000_000; // ₦5,000,000
+
+/**
+ * The fee the payer pays on top of the amount: 1.7%, at least ₦10 and at
+ * most ₦200. It covers SafeHaven's charge on the payment (0.5%, at most
+ * ₦50); the rest is BridgePay's. The floor keeps a small payment from
+ * costing more in SafeHaven's charge than it brings in.
+ */
+export const PAY_LINK_FEE = {
+  /** Hundredths of a percent: 170 = 1.7%. */
+  bps: 170,
+  min_kobo: 1_000,
+  max_kobo: 20_000,
+} as const;
+
+/** The fee on a payment of `amountKobo`, in whole naira (rounded up). */
+export function payLinkFeeKobo(amountKobo: number): number {
+  const percent = Math.ceil((amountKobo * PAY_LINK_FEE.bps) / 1_000_000) * 100;
+  return Math.min(PAY_LINK_FEE.max_kobo, Math.max(PAY_LINK_FEE.min_kobo, percent));
+}
+
+/**
+ * How what arrived is shared out. `netKobo` is what SafeHaven left after
+ * its charge. With a fee, the organisation gets its amount (or all there
+ * is, should the charge ever be more than the fee) and BridgePay the rest.
+ * Without one (payments made before the fee), the organisation gets it all.
+ */
+export function sharePayLinkPayment(
+  amountKobo: number,
+  payerFeeKobo: number,
+  netKobo: number,
+): { forwardKobo: number; bridgepayKobo: number } {
+  const net = Math.max(0, netKobo);
+  if (payerFeeKobo <= 0) return { forwardKobo: net, bridgepayKobo: 0 };
+  const forwardKobo = Math.min(amountKobo, net);
+  return { forwardKobo, bridgepayKobo: net - forwardKobo };
+}
 
 /** How long the payer has to make the transfer. */
 export const PAY_LINK_VALID_SECONDS = 30 * 60;

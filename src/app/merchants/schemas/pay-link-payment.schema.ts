@@ -74,9 +74,17 @@ export class PayLinkPayment {
   @Prop({ required: true, unique: true })
   reference: string;
 
-  /** What the payer said they would pay; the account accepts only this. */
+  /** What the payer is paying the organisation, which receives it in full. */
   @Prop({ required: true, validate: WHOLE_KOBO })
   amount_kobo: number;
+
+  /**
+   * The fee the payer pays on top (pay-link-payment.ts). The account
+   * accepts only amount_kobo + payer_fee_kobo. 0 on payments made before
+   * the fee: those passed on what arrived less SafeHaven's charge.
+   */
+  @Prop({ default: 0, validate: WHOLE_KOBO })
+  payer_fee_kobo: number;
 
   @Prop({
     type: String,
@@ -134,9 +142,16 @@ export class PayLinkPayment {
 
   // ─── The payment on ───────────────────────────────────────────────────────
 
-  /** received less SafeHaven's charge: what the organisation gets. */
+  /** What the organisation gets: its amount, out of what arrived. */
   @Prop({ type: Number, default: null, validate: WHOLE_KOBO })
   forward_kobo: number | null;
+
+  /**
+   * BridgePay's part: what is left of the payer's fee after SafeHaven's
+   * charge. It stays in the collection account.
+   */
+  @Prop({ type: Number, default: null, validate: WHOLE_KOBO })
+  bridgepay_kobo: number | null;
 
   /**
    * BPL-FWD-<ulid>: the paymentReference of the current attempt to send the
