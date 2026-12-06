@@ -9,6 +9,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -26,6 +27,7 @@ import {
   MonthQueryDto,
   MovePurposeMoneyDto,
   RenamePurposeDto,
+  SetPurposeProgressDto,
 } from '../dtos/purposes.dto';
 
 @ApiTags('Merchant Purposes')
@@ -116,6 +118,21 @@ export class PurposesController {
   @ResponseMessage('Share link retrieved')
   async shareLink(@CurrentUser('id') staffId: string, @Param('id') id: string) {
     return this.shareService.link(staffId, id);
+  }
+
+  @Put(':id/progress')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @ApiOperation({
+    summary:
+      'Whether the public may see what this purpose has raised, with an optional target and end date',
+  })
+  @ResponseMessage('Progress settings saved')
+  async setProgress(
+    @CurrentUser('id') staffId: string,
+    @Param('id') id: string,
+    @Body() dto: SetPurposeProgressDto,
+  ) {
+    return this.shareService.setProgress(staffId, id, dto);
   }
 
   @Patch(':id')

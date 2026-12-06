@@ -38,6 +38,17 @@ export class PayLinksController {
     return this.share.publicLink(token);
   }
 
+  @Get(':token/progress')
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @ApiOperation({
+    summary:
+      'What the pocket has raised, for the box on the organisation’s website; only when it turned that on',
+  })
+  @ResponseMessage('Progress retrieved')
+  progress(@Param('token') token: string) {
+    return this.share.publicProgress(token);
+  }
+
   @Post(':token/payments')
   @HttpCode(HttpStatus.CREATED)
   @Throttle({ default: { limit: 6, ttl: 60_000 } })

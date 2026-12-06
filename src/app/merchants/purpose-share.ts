@@ -59,3 +59,27 @@ export function payLinkUrl(base: string | null | undefined, token: string): stri
   const root = (base?.trim() || DEFAULT_PAY_LINK_BASE_URL).replace(/\/+$/, '');
   return `${root}/${token}`;
 }
+
+/** The box an organisation frames on its own website: the pay page's address plus /embed. */
+export function payLinkEmbedUrl(
+  base: string | null | undefined,
+  token: string,
+): string {
+  return `${payLinkUrl(base, token)}/embed`;
+}
+
+/** The most a target may be: ₦100 billion. */
+export const PROGRESS_TARGET_MAX_KOBO = 10_000_000_000_000;
+
+/**
+ * How far along a pocket is, as a whole percentage rounded down, so 99.9%
+ * never reads as done. Over 100 when more than the target came in; null
+ * without a target.
+ */
+export function progressPercent(
+  raisedKobo: number,
+  targetKobo: number | null | undefined,
+): number | null {
+  if (!targetKobo || targetKobo <= 0) return null;
+  return Math.floor((Math.max(0, raisedKobo) * 100) / targetKobo);
+}

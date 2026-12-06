@@ -856,6 +856,129 @@ describe('Merchant ledger (integration)', () => {
       expect(await balanceOf(building._id)).toBe(0);
       expect(await balanceOf(general._id)).toBe(net(100) + net(50));
     });
+
+    describe('progress for a website', () => {
+      const gone = 'This payment link is not available';
+      const NEXT_YEAR = new Date(Date.now() + 365 * 24 * 60 * 60_000).toISOString();
+
+      it('shows nothing about the money until the organisation turns it on', async () => {
+        const link = await share.link(STAFF_ID, building._id.toString());
+
+        expect(link.embed_url).toBe(`${link.url}/embed`);
+        expect(link.progress).toEqual({
+          enabled: false,
+          target_kobo: null,
+          ends_at: null,
+        });
+        await expect(share.publicProgress(tokenOf(link.url))).rejects.toThrow(gone);
+      });
+
+      it('shows payments, what they came to and how far along, once on', async () => {
+        const link = await share.link(STAFF_ID, building._id.toString());
+        const token = tokenOf(link.url);
+        await creditViaWebhook({
+          creditAccountNumber: ACCOUNT_NUMBER,
+          amountNaira: 1_000,
+          reference: 'progress-1',
+          narration: link.code,
+        });
+        await creditViaWebhook({
+          creditAccountNumber: ACCOUNT_NUMBER,
+          amountNaira: 2_250,
+          reference: 'progress-2',
+          narration: link.code,
+        });
+        // Another pocket's money is not this one's.
+        await creditViaWebhook({
+          creditAccountNumber: ACCOUNT_NUMBER,
+          amountNaira: 9_000,
+          reference: 'progress-3',
+          narration: 'no code',
+        });
+        await settle();
+
+        const saved = await share.setProgress(STAFF_ID, building._id.toString(), {
+          enabled: true,
+          target_kobo: 500_000,
+          ends_at: NEXT_YEAR,
+        });
+        const progress = await share.publicProgress(token);
+
+        expect(saved).toEqual({
+          enabled: true,
+          target_kobo: 500_000,
+          ends_at: NEXT_YEAR,
+        });
+        expect(progress).toEqual({
+          organisation: { name: merchant.name, logo_url: null },
+          kind: expect.stringMatching(/^(pocket|purpose)$/),
+          name: building.name,
+          is_default: false,
+          contributors: 2,
+          // What the payers sent, not what was left after the fee.
+          raised_kobo: 325_000,
+          target_kobo: 500_000,
+          percent: 65,
+          ends_at: NEXT_YEAR,
+          pay_url: link.url,
+        });
+        expect((await share.link(STAFF_ID, building._id.toString())).progress).toEqual(
+          saved,
+        );
+      });
+
+      it('leaves out the percentage and the end without a target, and counts no commission', async () => {
+        const link = await share.link(STAFF_ID, building._id.toString());
+        await donationModel.create({
+          merchant_id: merchant._id.toString(),
+          purpose_id: building._id.toString(),
+          amount_kobo: 70_000,
+          fee_kobo: 0,
+          net_kobo: 70_000,
+          reference: 'BPD-COMMISSION-1',
+          source: 'COMMISSION',
+        });
+
+        await share.setProgress(STAFF_ID, building._id.toString(), { enabled: true });
+
+        expect(await share.publicProgress(tokenOf(link.url))).toMatchObject({
+          contributors: 0,
+          raised_kobo: 0,
+          target_kobo: null,
+          percent: null,
+          ends_at: null,
+        });
+      });
+
+      it('hides it again when turned off, and clears a target left out', async () => {
+        const link = await share.link(STAFF_ID, building._id.toString());
+        const id = building._id.toString();
+        await share.setProgress(STAFF_ID, id, {
+          enabled: true,
+          target_kobo: 500_000,
+          ends_at: NEXT_YEAR,
+        });
+
+        const off = await share.setProgress(STAFF_ID, id, { enabled: false });
+
+        expect(off).toEqual({ enabled: false, target_kobo: null, ends_at: null });
+        await expect(share.publicProgress(tokenOf(link.url))).rejects.toThrow(gone);
+      });
+
+      it('refuses an end date that has passed, and a pocket of another organisation', async () => {
+        await expect(
+          share.setProgress(STAFF_ID, building._id.toString(), {
+            enabled: true,
+            ends_at: new Date(Date.now() - 60_000).toISOString(),
+          }),
+        ).rejects.toThrow(/hasn’t passed/);
+        await expect(
+          share.setProgress(STAFF_ID, new Types.ObjectId().toString(), {
+            enabled: true,
+          }),
+        ).rejects.toThrow('Purpose not found');
+      });
+    });
   });
 
   describe('withdrawals', () => {
