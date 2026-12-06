@@ -530,6 +530,8 @@ describe('Pay link payments (integration)', () => {
     const overview = await service.adminList({});
 
     expect(overview).toMatchObject({
+      collected_kobo: 2 * 500_000,
+      collected_count: 2,
       earned_kobo: 2 * (FEE - CHARGE),
       earned_count: 2,
       held_kobo: 0,
@@ -710,6 +712,9 @@ describe('Pay link payments (integration)', () => {
     expect(overview).toMatchObject({
       held_kobo: 500_000,
       held_count: 1,
+      // Not collected until it is in the business's account.
+      collected_kobo: 0,
+      collected_count: 0,
       // Earned, though the business hasn't been paid yet.
       earned_kobo: FEE - CHARGE,
       earned_count: 1,
