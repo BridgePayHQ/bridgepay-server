@@ -944,7 +944,7 @@ export class PayLinkPaymentsService {
       .select('name')
       .lean();
     const names = new Map(merchants.map((m) => [m._id.toString(), m.name]));
-    const [review, inFlight, earned] = await Promise.all([
+    const [review, inFlight, earned, collected] = await Promise.all([
       this.paymentModel.countDocuments({
         status: PayLinkPaymentStatus.NEEDS_REVIEW,
       }),
@@ -978,8 +978,21 @@ export class PayLinkPaymentsService {
           },
         },
       ]),
+      this.paymentModel.aggregate<{ kobo: number; count: number }>([
+        { $match: { status: PayLinkPaymentStatus.COMPLETED } },
+        {
+          $group: {
+            _id: null,
+            kobo: { $sum: '$amount_kobo' },
+            count: { $sum: 1 },
+          },
+        },
+      ]),
     ]);
     return {
+      /** Paid through links and now in the organisations' accounts, ever: the amounts, without fees. */
+      collected_kobo: collected[0]?.kobo ?? 0,
+      collected_count: collected[0]?.count ?? 0,
       /** BridgePay's fees from link payments, ever: in the collection account. */
       earned_kobo: earned[0]?.kobo ?? 0,
       earned_count: earned[0]?.count ?? 0,
