@@ -19,14 +19,22 @@ import {
   PurposeDocument,
   PurposeStatus,
 } from '../schemas/purpose.schema';
+import {
+  Donation,
+  DonationDocument,
+  DonationSource,
+} from '../schemas/donation.schema';
 import { bucketTerms } from '../organisation-terms';
 import { PAY_LINK_FEE } from '../pay-link-payment';
 import {
   isShareToken,
   newShareCode,
   newShareToken,
+  payLinkEmbedUrl,
   payLinkUrl,
+  progressPercent,
 } from '../purpose-share';
+import { assertRole, CAN_MANAGE_PURPOSES } from '../merchant-roles';
 import { MerchantsService } from './merchants.service';
 
 /** Tries at a token and code nobody else has before giving up. */
@@ -56,6 +64,34 @@ export interface PublicPayLink {
 }
 
 /**
+ * What the box on an organisation's website shows. Only totals: no names,
+ * no balance, nothing about what was taken out.
+ */
+export interface PublicPayLinkProgress {
+  organisation: { name: string; logo_url: string | null };
+  kind: 'pocket' | 'purpose';
+  name: string;
+  is_default: boolean;
+  /** Payments received, so someone who paid twice counts twice. */
+  contributors: number;
+  /** What those payments came to. */
+  raised_kobo: number;
+  target_kobo: number | null;
+  /** Whole percent of the target, rounded down; null without a target. */
+  percent: number | null;
+  ends_at: string | null;
+  /** Where the box's button sends a payer. */
+  pay_url: string;
+}
+
+/** What the organisation chose to show the public about a pocket. */
+export interface PurposeProgressSettings {
+  enabled: boolean;
+  target_kobo: number | null;
+  ends_at: string | null;
+}
+
+/**
  * A pocket's share link (see purpose-share.ts): made the first time someone
  * in the organisation asks for it, and the same link from then on.
  */
@@ -68,6 +104,8 @@ export class PurposeShareService {
     private readonly purposeModel: Model<PurposeDocument>,
     @InjectModel(Merchant.name)
     private readonly merchantModel: Model<MerchantDocument>,
+    @InjectModel(Donation.name)
+    private readonly donationModel: Model<DonationDocument>,
     private readonly merchantsService: MerchantsService,
     private readonly configService: ConfigService,
   ) {}
@@ -115,16 +153,66 @@ export class PurposeShareService {
         ErrorCodes.INTERNAL_SERVER_ERROR,
       );
     }
+    const base = this.configService.get<string>('PAY_LINK_BASE_URL');
     return {
-      url: payLinkUrl(
-        this.configService.get<string>('PAY_LINK_BASE_URL'),
-        purpose.share_token,
-      ),
+      url: payLinkUrl(base, purpose.share_token),
+      /** To frame on the organisation's website; shows nothing until `progress.enabled`. */
+      embed_url: payLinkEmbedUrl(base, purpose.share_token),
+      progress: this.progressSettings(purpose),
       code: purpose.share_code,
       name: purpose.name,
       organisation_name: merchant.name,
       account: this.account(merchant),
     };
+  }
+
+  /**
+   * Whether the public may see what a pocket has raised, with an optional
+   * target and end date. Owners and admins only: it shows money to anyone
+   * holding the link.
+   */
+  async setProgress(
+    staffId: string,
+    purposeId: string,
+    input: { enabled: boolean; target_kobo?: number | null; ends_at?: string | null },
+  ): Promise<PurposeProgressSettings> {
+    const { merchant, staff } = await this.merchantsService.getContext(staffId);
+    assertRole(
+      staff,
+      CAN_MANAGE_PURPOSES,
+      `change what a ${bucketTerms(merchant.type).one} shows`,
+    );
+    if (!Types.ObjectId.isValid(purposeId)) {
+      throw new NotFoundException('Purpose not found');
+    }
+    const endsAt = input.ends_at ? new Date(input.ends_at) : null;
+    if (endsAt && endsAt.getTime() <= Date.now()) {
+      throw new CustomException(
+        'Choose an end date that hasn’t passed.',
+        HttpStatus.BAD_REQUEST,
+        ErrorCodes.VALIDATION_ERROR,
+      );
+    }
+    const purpose = await this.purposeModel.findOneAndUpdate(
+      {
+        _id: purposeId,
+        merchant_id: merchant._id.toString(),
+        status: PurposeStatus.ACTIVE,
+      },
+      {
+        $set: {
+          progress_public: input.enabled,
+          target_kobo: input.target_kobo ?? null,
+          target_ends_at: endsAt,
+        },
+      },
+      { new: true },
+    );
+    if (!purpose) throw new NotFoundException('Purpose not found');
+    this.logger.log(
+      `Purpose ${purposeId}: public progress ${input.enabled ? 'on' : 'off'} by staff ${staffId}`,
+    );
+    return this.progressSettings(purpose);
   }
 
   /**
@@ -151,6 +239,49 @@ export class PurposeShareService {
     };
   }
 
+  /**
+   * What a pocket has raised, for the box on the organisation's website.
+   * "Not found" unless the organisation turned it on, the same answer as
+   * for a link that doesn't exist.
+   */
+  async publicProgress(token: string): Promise<PublicPayLinkProgress> {
+    const { purpose, merchant } = await this.resolve(token);
+    if (!purpose.progress_public) {
+      throw new NotFoundException('This payment link is not available');
+    }
+    // Everything paid into the pocket, whichever way it came; a commission
+    // BridgePay paid the organisation is not somebody contributing.
+    const [total] = await this.donationModel.aggregate<{
+      kobo: number;
+      count: number;
+    }>([
+      {
+        $match: {
+          merchant_id: merchant._id.toString(),
+          purpose_id: purpose._id.toString(),
+          source: { $ne: DonationSource.COMMISSION },
+        },
+      },
+      { $group: { _id: null, kobo: { $sum: '$amount_kobo' }, count: { $sum: 1 } } },
+    ]);
+    const raised = total?.kobo ?? 0;
+    return {
+      organisation: { name: merchant.name, logo_url: merchant.logo_url ?? null },
+      kind: bucketTerms(merchant.type).one as 'pocket' | 'purpose',
+      name: purpose.name,
+      is_default: purpose.is_default,
+      contributors: total?.count ?? 0,
+      raised_kobo: raised,
+      target_kobo: purpose.target_kobo ?? null,
+      percent: progressPercent(raised, purpose.target_kobo),
+      ends_at: purpose.target_ends_at?.toISOString() ?? null,
+      pay_url: payLinkUrl(
+        this.configService.get<string>('PAY_LINK_BASE_URL'),
+        token,
+      ),
+    };
+  }
+
   /** The pocket and organisation behind a link that may take money now. */
   async resolve(
     token: string,
@@ -173,6 +304,14 @@ export class PurposeShareService {
       throw gone();
     }
     return { purpose, merchant };
+  }
+
+  private progressSettings(purpose: PurposeDocument): PurposeProgressSettings {
+    return {
+      enabled: Boolean(purpose.progress_public),
+      target_kobo: purpose.target_kobo ?? null,
+      ends_at: purpose.target_ends_at?.toISOString() ?? null,
+    };
   }
 
   private account(merchant: MerchantDocument) {

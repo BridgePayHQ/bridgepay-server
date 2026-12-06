@@ -2,7 +2,9 @@ import {
   isShareToken,
   newShareCode,
   newShareToken,
+  payLinkEmbedUrl,
   payLinkUrl,
+  progressPercent,
   shareCodesIn,
 } from './purpose-share';
 
@@ -51,5 +53,19 @@ describe('pocket share links', () => {
     expect(payLinkUrl('https://pay.example.test/p//', 'tok')).toBe(
       'https://pay.example.test/p/tok',
     );
+    expect(payLinkEmbedUrl(undefined, 'tok')).toBe(
+      'https://bridgepay.com.ng/pay/tok/embed',
+    );
+  });
+
+  it('works out progress as a whole percentage, rounded down', () => {
+    expect(progressPercent(0, 500_000)).toBe(0);
+    expect(progressPercent(325_000, 500_000)).toBe(65);
+    // Never "100%" a kobo short of the target.
+    expect(progressPercent(499_999, 500_000)).toBe(99);
+    expect(progressPercent(500_000, 500_000)).toBe(100);
+    expect(progressPercent(750_000, 500_000)).toBe(150);
+    expect(progressPercent(100, null)).toBeNull();
+    expect(progressPercent(100, 0)).toBeNull();
   });
 });

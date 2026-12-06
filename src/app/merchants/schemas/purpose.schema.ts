@@ -119,6 +119,28 @@ export class Purpose {
   @Prop({ type: String, required: false, nullable: true, default: null })
   share_code: string | null;
 
+  /**
+   * Whether anyone holding the share link may see how much this pocket has
+   * raised (the box an organisation embeds on its website). Off until the
+   * organisation turns it on: a link alone never shows money.
+   */
+  @Prop({ default: false })
+  progress_public: boolean;
+
+  /** What the organisation hopes to raise, for the percentage; null for none. */
+  @Prop({
+    type: Number,
+    required: false,
+    nullable: true,
+    default: null,
+    validate: WHOLE_KOBO,
+  })
+  target_kobo: number | null;
+
+  /** When the raising ends, for "days left"; null for no end. */
+  @Prop({ type: Date, required: false, nullable: true, default: null })
+  target_ends_at: Date | null;
+
   created_at: Date;
   updated_at: Date;
 }
