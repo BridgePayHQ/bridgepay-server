@@ -4,7 +4,7 @@ on:
   push:
     branches:
       - master
-      - staging
+      # - staging  # disabled: staging shared prod Redis and stole its notification jobs (Dec 2026)
 
 jobs:
   deploy-production:
@@ -85,80 +85,83 @@ jobs:
             df -h /
           EOF
 
-  deploy-staging:
-    if: github.ref == 'refs/heads/staging'
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Build Docker Image
-        run: |
-          docker build -t bridgepay-server:staging -f Dockerfile .
-          # Compressed: node_modules shrinks several times over, so the upload
-          # to the VPS fits in the time allowed.
-          docker save bridgepay-server:staging | gzip -6 > server-staging.tar.gz
-          ls -lh server-staging.tar.gz
-          sudo chmod 666 server-staging.tar.gz
-
-      - name: Setup SSH
-        uses: webfactory/ssh-agent@v0.9.0
-        with:
-          ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
-
-      - name: Transfer Docker Image to VPS
-        uses: nick-fields/retry@v3
-        with:
-          timeout_minutes: 25
-          max_attempts: 3
-          retry_wait_seconds: 5
-          command: |
-            ssh -o StrictHostKeyChecking=no ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }} 'mkdir -p /var/www/staging'
-            scp -o StrictHostKeyChecking=no -o ServerAliveInterval=30 -o ServerAliveCountMax=10 server-staging.tar.gz docker-compose.yml ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:/var/www/staging/
-
-      - name: Load and Run on VPS
-        run: |
-          ssh -o StrictHostKeyChecking=no ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }} << 'EOF'
-            cd /var/www/staging
-
-            echo "Loading Docker image..."
-            docker load -i server-staging.tar.gz
-            rm -f server-staging.tar.gz
-
-            echo "Stopping old PM2 instance if it exists..."
-            pm2 delete staging || true
-
-            echo "Killing any zombie process on port 3301..."
-            fuser -k 3301/tcp || true
-
-            echo "Restarting containers..."
-            PM2_NAME=staging IMAGE_NAME=bridgepay-server:staging docker compose -p staging up -d --force-recreate
-          EOF
-
-  cleanup-staging:
-    needs: deploy-staging
-    runs-on: ubuntu-latest
-    continue-on-error: true
-
-    steps:
-      - name: Setup SSH
-        uses: webfactory/ssh-agent@v0.9.0
-        with:
-          ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
-
-      - name: Prune old images and build cache on VPS
-        run: |
-          ssh -o StrictHostKeyChecking=no ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }} << 'EOF'
-            echo "Removing dangling images..."
-            docker image prune -f
-
-            echo "Clearing build cache older than 24h..."
-            docker builder prune --filter until=24h -f
-
-            echo "Removing any leftover tar files..."
-            find /var/www/staging -name "*.tar*" -delete
-
-            echo "Done. Current disk usage:"
-            df -h /
-          EOF
+  # ── Staging: disabled (Dec 2026). It ran on the same VPS against the same
+  # Redis as production, and its workers consumed production queue jobs.
+  # Give it its own Redis before turning it back on.
+#   deploy-staging:
+#     if: github.ref == 'refs/heads/staging'
+#     runs-on: ubuntu-latest
+# 
+#     steps:
+#       - name: Checkout Code
+#         uses: actions/checkout@v4
+# 
+#       - name: Build Docker Image
+#         run: |
+#           docker build -t bridgepay-server:staging -f Dockerfile .
+#           # Compressed: node_modules shrinks several times over, so the upload
+#           # to the VPS fits in the time allowed.
+#           docker save bridgepay-server:staging | gzip -6 > server-staging.tar.gz
+#           ls -lh server-staging.tar.gz
+#           sudo chmod 666 server-staging.tar.gz
+# 
+#       - name: Setup SSH
+#         uses: webfactory/ssh-agent@v0.9.0
+#         with:
+#           ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
+# 
+#       - name: Transfer Docker Image to VPS
+#         uses: nick-fields/retry@v3
+#         with:
+#           timeout_minutes: 25
+#           max_attempts: 3
+#           retry_wait_seconds: 5
+#           command: |
+#             ssh -o StrictHostKeyChecking=no ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }} 'mkdir -p /var/www/staging'
+#             scp -o StrictHostKeyChecking=no -o ServerAliveInterval=30 -o ServerAliveCountMax=10 server-staging.tar.gz docker-compose.yml ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:/var/www/staging/
+# 
+#       - name: Load and Run on VPS
+#         run: |
+#           ssh -o StrictHostKeyChecking=no ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }} << 'EOF'
+#             cd /var/www/staging
+# 
+#             echo "Loading Docker image..."
+#             docker load -i server-staging.tar.gz
+#             rm -f server-staging.tar.gz
+# 
+#             echo "Stopping old PM2 instance if it exists..."
+#             pm2 delete staging || true
+# 
+#             echo "Killing any zombie process on port 3301..."
+#             fuser -k 3301/tcp || true
+# 
+#             echo "Restarting containers..."
+#             PM2_NAME=staging IMAGE_NAME=bridgepay-server:staging docker compose -p staging up -d --force-recreate
+#           EOF
+# 
+#   cleanup-staging:
+#     needs: deploy-staging
+#     runs-on: ubuntu-latest
+#     continue-on-error: true
+# 
+#     steps:
+#       - name: Setup SSH
+#         uses: webfactory/ssh-agent@v0.9.0
+#         with:
+#           ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
+# 
+#       - name: Prune old images and build cache on VPS
+#         run: |
+#           ssh -o StrictHostKeyChecking=no ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }} << 'EOF'
+#             echo "Removing dangling images..."
+#             docker image prune -f
+# 
+#             echo "Clearing build cache older than 24h..."
+#             docker builder prune --filter until=24h -f
+# 
+#             echo "Removing any leftover tar files..."
+#             find /var/www/staging -name "*.tar*" -delete
+# 
+#             echo "Done. Current disk usage:"
+#             df -h /
+#           EOF

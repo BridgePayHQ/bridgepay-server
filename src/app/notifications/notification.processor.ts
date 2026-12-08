@@ -116,8 +116,15 @@ export class NotificationProcessor extends WorkerHost {
     try {
       const notification = await this.notificationModel.findById(data.notificationId);
       if (!notification) {
-        this.logger.warn(`Notification not found for id: ${data.notificationId}`);
-        return { success: false, reason: 'not_found' };
+        // The row is saved before the job is queued, so a missing row means
+        // this worker reads a different database from the one that queued
+        // the job (another environment on the same Redis took production's
+        // jobs this way in Dec 2026, and every one was lost silently). Fail
+        // the job: it is retried, can be picked up by the right worker, and
+        // stays in the failed set where it can be seen and replayed.
+        const message = `Notification ${data.notificationId} not found in this worker's database: is another environment consuming this Redis queue?`;
+        this.logger.error(message);
+        throw new Error(message);
       }
 
       this.logger.log(`Delivering notification for user: ${notification.receiver_id}`);

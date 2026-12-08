@@ -191,13 +191,19 @@ export class SafeHavenWebhookService {
     //   virtualAccount.transfer         →  no eventType, type = "virtualAccount.transfer"
     //   production inward NIP           →  no eventType, type = "transfer", data.type = "Inwards"
     //   production outward NIP          →  no eventType, type = "transfer", data.type = "Outwards"
+    //   outward.transfer                →  eventType = "outward.transfer", type = "transfer.outward":
+    //                                      the FINAL result (Completed / Reversed) of a transfer whose
+    //                                      account.debit ("Created") came earlier; paymentReference is ours.
     const innerType = data?.type?.toLowerCase();
+    const isOutwardResult =
+      eventType === 'outward.transfer' || type === 'transfer.outward';
     const isCreditEvent =
       eventType === 'account.credit' ||
       type === 'virtualAccount.transfer' ||
       (type === 'transfer' && innerType === 'inwards');
     const isDebitEvent =
       eventType === 'account.debit' ||
+      isOutwardResult ||
       (type === 'transfer' && innerType === 'outwards');
 
     if (!isCreditEvent && !isDebitEvent) {
@@ -217,7 +223,13 @@ export class SafeHavenWebhookService {
     // ── Idempotency / Replay Prevention ──────────────────────────────────────
     const eventId =
       payloadData.paymentReference ?? payloadData.sessionId ?? payloadData._id;
-    const direction = isCreditEvent ? 'credit' : 'debit';
+    // An outward result has its own key: its status may equal the earlier
+    // account.debit's, and it must not be taken for a replay of it.
+    const direction = isCreditEvent
+      ? 'credit'
+      : isOutwardResult
+        ? 'outward'
+        : 'debit';
     const dedupKey = `webhook:sh:${direction}:${eventId}`;
 
     if (isCreditEvent) {
@@ -258,7 +270,9 @@ export class SafeHavenWebhookService {
         }
       }
 
-      await this.handleCreditEvent(eventType, payloadData);
+      await this.releaseOnFailure(eventId ? dedupKey : null, () =>
+        this.handleCreditEvent(eventType, payloadData),
+      );
     } else {
       // Debits: SafeHaven sends status "Created" on initiation and "Completed"
       // on settlement. We deduplicate these differently or handle the state transition.
@@ -313,10 +327,18 @@ export class SafeHavenWebhookService {
         return;
       }
 
+      // The result of a transfer that isn't a consumer transfer or payout
+      // above: it may settle one of our own held debits (bill, gift, payment
+      // request, older transfer) by its reference, but it never books an
+      // outside debit. The account.debit that came earlier already did, under
+      // SafeHaven's reference, so a second row would show the money twice.
+      const bookOutsideDebit = !isOutwardResult;
+
+      let debitDedupKey: string | null = null;
       if (eventId) {
         // For debits, we include the status in the key so we can process both "Created" and "Completed" if needed,
         // although handleDebitEvent is already idempotent.
-        const debitDedupKey = `${dedupKey}:${statusLower}`;
+        debitDedupKey = `${dedupKey}:${statusLower}`;
         const acquired = await this.cacheService.set(
           debitDedupKey,
           '1',
@@ -332,7 +354,36 @@ export class SafeHavenWebhookService {
         }
       }
 
-      await this.handleDebitEvent(payloadData);
+      await this.releaseOnFailure(debitDedupKey, () =>
+        this.handleDebitEvent(payloadData, bookOutsideDebit),
+      );
+    }
+  }
+
+  /**
+   * Runs a handler under the replay lock just taken. If it fails, the lock
+   * is released, so the retry of this event (the webhook queue's, or
+   * SafeHaven's re-delivery) is processed instead of skipped as a replay:
+   * a lock held over a failure would lose the event for 24 hours.
+   * The bookings themselves are idempotent (unique references), so a
+   * retry after a partial run cannot book twice.
+   */
+  private async releaseOnFailure(
+    key: string | null,
+    run: () => Promise<void>,
+  ): Promise<void> {
+    try {
+      await run();
+    } catch (err) {
+      if (key) {
+        await this.cacheService.del(key).catch((delErr: unknown) =>
+          this.logger.error(
+            `Could not release webhook lock ${key} after a failure; a retry within 24h will be skipped`,
+            delErr,
+          ),
+        );
+      }
+      throw err;
     }
   }
 
@@ -471,7 +522,10 @@ export class SafeHavenWebhookService {
 
   // ─── Debit handler ─────────────────────────────────────────────────────────
 
-  private async handleDebitEvent(data: SafeHavenWebhookData): Promise<void> {
+  private async handleDebitEvent(
+    data: SafeHavenWebhookData,
+    bookOutsideDebit = true,
+  ): Promise<void> {
     // Look up the BridgePay account by safehaven_id, fallback to debitAccountNumber.
     let account: AccountDocument | null = null;
 
@@ -610,6 +664,14 @@ export class SafeHavenWebhookService {
         }
         return;
       }
+    }
+
+    if (!bookOutsideDebit) {
+      this.logger.log(
+        `SafeHaven outward.transfer result for ${data.paymentReference ?? data.sessionId ?? 'N/A'} (${data.status ?? 'N/A'}) matches none of our debits; no row (its account.debit booked it)`,
+      );
+      await this.syncUser(String(account.user_id), 'outward transfer result');
+      return;
     }
 
     // ── External / unrecognised debit (e.g. a charge applied by SafeHaven) ───
