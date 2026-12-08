@@ -21,6 +21,7 @@ import { ResponseInterceptor } from './common/interceptors/response.interceptor'
 import { XssSanitizationPipe } from './common/pipes/xss.pipe';
 import { winstonLogger } from './config/logger.config';
 import * as dns from 'dns';
+import { writeSync } from 'fs';
 
 // On some Windows networks (IPv6 link-local DNS like fe80::1) Node's resolver
 // falls back to 127.0.0.1, which breaks mongodb+srv:// SRV lookups with
@@ -258,7 +259,16 @@ process.on('unhandledRejection', (reason) => {
 // A synchronous throw outside any request means the process state is unknown;
 // log it and exit so the container restarts cleanly rather than limping on.
 process.on('uncaughtException', (error) => {
-  new Logger('Process').error(`Uncaught exception: ${error.stack ?? error.message}`);
+  const message = `Uncaught exception: ${error.stack ?? error.message}`;
+  // Written synchronously first: the logger writes asynchronously and
+  // process.exit() below ran before it flushed, so crashes left no trace in
+  // the logs (Dec 2026: two silent restarts, a webhook lost to the 502).
+  try {
+    writeSync(2, `[BridgePay] FATAL ${new Date().toISOString()} ${message}\n`);
+  } catch {
+    // stderr unavailable: nothing more we can do
+  }
+  new Logger('Process').error(message);
   process.exit(1);
 });
 
