@@ -19,6 +19,11 @@ import {
 } from './schemas/consumer-pending-credit.schema';
 import { ConsumerCreditsService } from './services/consumer-credits.service';
 import { AdminConsumerCreditsController } from './controllers/admin-consumer-credits.controller';
+import { BullModule } from '@nestjs/bullmq';
+import {
+  SafeHavenWebhookProcessor,
+  SAFEHAVEN_WEBHOOK_QUEUE,
+} from './safehaven-webhook.processor';
 
 @Module({
   imports: [
@@ -35,8 +40,14 @@ import { AdminConsumerCreditsController } from './controllers/admin-consumer-cre
     // TransferSettlementService: debit webhooks and reversal credits for
     // consumer transfers are settled there.
     TransfersModule,
+    // Webhooks are answered once queued and processed here, with retries.
+    BullModule.registerQueue({ name: SAFEHAVEN_WEBHOOK_QUEUE }),
   ],
   controllers: [SafeHavenWebhookController, AdminConsumerCreditsController],
-  providers: [SafeHavenWebhookService, ConsumerCreditsService],
+  providers: [
+    SafeHavenWebhookService,
+    ConsumerCreditsService,
+    SafeHavenWebhookProcessor,
+  ],
 })
 export class WebhooksModule {}

@@ -5,10 +5,17 @@ import {
   Headers,
   HttpCode,
   HttpStatus,
+  InternalServerErrorException,
   Logger,
   Post,
   UnauthorizedException,
 } from '@nestjs/common';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Queue } from 'bullmq';
+import {
+  SAFEHAVEN_WEBHOOK_JOB,
+  SAFEHAVEN_WEBHOOK_QUEUE,
+} from './safehaven-webhook.processor';
 import { SkipThrottle } from '@nestjs/throttler';
 import { ConfigService } from '@nestjs/config';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
@@ -30,16 +37,20 @@ export class SafeHavenWebhookController {
   constructor(
     private readonly webhookService: SafeHavenWebhookService,
     private readonly configService: ConfigService,
+    @InjectQueue(SAFEHAVEN_WEBHOOK_QUEUE)
+    private readonly webhookQueue: Queue,
   ) {}
 
   /**
    * SafeHaven posts to this endpoint for:
-   *   - eventType "account.credit"         — credit to an account
-   *   - eventType "account.debit"          — debit from an account
-   *   - type      "virtualAccount.transfer" — credit to a virtual sub-account
+   *   - eventType "account.credit"          — credit to an account
+   *   - eventType "account.debit"           — debit from an account ("Created")
+   *   - eventType "outward.transfer"        — final result of an outgoing transfer
+   *   - type      "virtualAccount.transfer" — credit to a virtual account
    *
-   * Always respond 200 immediately — SafeHaven will retry on non-2xx.
-   * All processing happens inside the service; errors are logged, not thrown.
+   * Responds 200 once the event is queued; SafeHavenWebhookProcessor
+   * processes it with retries. 500 only when it could be neither queued
+   * nor processed, so the delivery can be resent from SafeHaven's dashboard.
    */
   @Post('safehaven')
   @HttpCode(HttpStatus.OK)
@@ -83,13 +94,54 @@ export class SafeHavenWebhookController {
       }
     }
 
+    // Answer SafeHaven as soon as the event is safely queued; the processor
+    // does the work, with retries (SafeHavenWebhookProcessor).
+    try {
+      // Bounded: with Redis down, add() can wait on a reconnect indefinitely.
+      // If it lands late as well, the event is processed twice, which the
+      // replay locks and unique references make harmless.
+      await withTimeout(
+        this.webhookQueue.add(SAFEHAVEN_WEBHOOK_JOB, payload, {
+          attempts: 6,
+          backoff: { type: 'exponential', delay: 5_000 },
+          removeOnComplete: true,
+          removeOnFail: false,
+        }),
+        QUEUE_ADD_TIMEOUT_MS,
+      );
+      return null;
+    } catch (queueErr) {
+      this.logger.error(
+        'Could not queue SafeHaven webhook; processing it in the request instead',
+        queueErr,
+      );
+    }
+
+    // Queue unavailable (Redis down): process it now. If that fails too,
+    // answer 500 so the delivery shows as failed in SafeHaven's webhook log
+    // and can be resent from there, instead of being lost behind a 200.
     try {
       await this.webhookService.handleWebhook(payload);
     } catch (err) {
-      this.logger.error('Unhandled error in SafeHaven webhook processing', err);
+      this.logger.error(
+        'SafeHaven webhook could not be queued or processed; answering 500 so it can be resent',
+        err,
+      );
+      throw new InternalServerErrorException('Webhook not processed');
     }
     return null;
   }
+}
+
+/** How long queuing a webhook may take before it is processed inline. */
+const QUEUE_ADD_TIMEOUT_MS = 3_000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`timed out after ${ms} ms`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
 /** Constant-time comparison, so response timing reveals nothing about the secret. */
