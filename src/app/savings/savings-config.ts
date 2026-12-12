@@ -33,10 +33,21 @@ export const BREAK_QUOTE_TTL_MS = 5 * 60 * 1_000;
  */
 export const EARLY_WITHDRAWAL_MAX_BPS = 5_000;
 
+/**
+ * TEMPORARY EMERGENCY BREAK (Dec 2026). While true, a Locked goal's early
+ * withdrawal can take up to 100% of the balance, as many times as needed
+ * (the 50%-once rule is off for everyone). Set to false to restore the
+ * normal rule; nothing else needs to change.
+ */
+export const EMERGENCY_BREAK_ENABLED = true;
+
+/** The share of a Locked goal that can come out early right now. */
+export const BREAK_MAX_BPS = EMERGENCY_BREAK_ENABLED ? 10_000 : EARLY_WITHDRAWAL_MAX_BPS;
+
 /** The most that can come out of a Locked goal early (whole kobo, rounded down). */
 export function earlyWithdrawalMaxKobo(balanceKobo: number): number {
   if (balanceKobo <= 0) return 0;
-  return Math.floor((balanceKobo * EARLY_WITHDRAWAL_MAX_BPS) / 10_000);
+  return Math.floor((balanceKobo * BREAK_MAX_BPS) / 10_000);
 }
 
 /** D5: auto-save pauses after this many skipped runs in a row. */
