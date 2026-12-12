@@ -32,6 +32,7 @@ import {
   SavingsMoveStatus,
   savingsMoveMarkers,
 } from '../schemas/savings-move.schema';
+import { EMERGENCY_BREAK_ENABLED } from '../savings-config';
 
 /** How long one actor may hold a move while applying its legs. */
 const MOVE_LEASE_MS = 60 * 1_000;
@@ -377,8 +378,10 @@ export class SavingsMovesService {
           ...base,
           type: SavingsPlanType.FIXED,
           status: SavingsPlanStatus.ACTIVE,
-          early_withdrawn_at: null,
-          balance_kobo: { $gte: move.amount_kobo * 2 },
+          // TEMPORARY emergency break: up to 100%, any number of times.
+          ...(EMERGENCY_BREAK_ENABLED
+            ? { balance_kobo: { $gte: move.amount_kobo } }
+            : { early_withdrawn_at: null, balance_kobo: { $gte: move.amount_kobo * 2 } }),
           'pending_moves.0': { $exists: false },
         };
         update.$set = {
@@ -430,7 +433,9 @@ export class SavingsMovesService {
     if (!plan) return SavingsMoveFailure.PLAN_NOT_OPEN;
     if (move.kind === SavingsMoveKind.BREAK) {
       return plan.status === SavingsPlanStatus.ACTIVE &&
-        (plan.early_withdrawn_at || plan.balance_kobo < move.amount_kobo * 2)
+        (EMERGENCY_BREAK_ENABLED // TEMPORARY emergency break
+          ? plan.balance_kobo < move.amount_kobo
+          : plan.early_withdrawn_at || plan.balance_kobo < move.amount_kobo * 2)
         ? SavingsMoveFailure.EARLY_WITHDRAWAL_NOT_ALLOWED
         : SavingsMoveFailure.PLAN_NOT_OPEN;
     }

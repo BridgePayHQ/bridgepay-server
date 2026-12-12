@@ -37,7 +37,8 @@ import {
 import {
   AUTO_SAVE_HOUR_LAGOS,
   AUTO_SAVE_MAX_SKIPS,
-  EARLY_WITHDRAWAL_MAX_BPS,
+  BREAK_MAX_BPS,
+  EMERGENCY_BREAK_ENABLED,
   SAVINGS_TERMS_TEXT,
   LOCK_DAY_OPTIONS,
   MAX_LOCK_DAYS,
@@ -121,7 +122,8 @@ export class SavingsPlansService {
       // withdrawal of up to early_withdrawal_max_pct% instead.
       penalty_bps: 0,
       penalty_min_kobo: 0,
-      early_withdrawal_max_pct: EARLY_WITHDRAWAL_MAX_BPS / 100,
+      early_withdrawal_max_pct: BREAK_MAX_BPS / 100,
+      emergency_break: EMERGENCY_BREAK_ENABLED, // TEMPORARY emergency break
       min_move_kobo: MIN_MOVE_KOBO,
       max_open_plans: MAX_OPEN_PLANS,
       min_kyc_tier: MIN_KYC_TIER,
@@ -456,7 +458,8 @@ export class SavingsPlansService {
       balance_kobo: plan.balance_kobo,
       min_kobo: MIN_MOVE_KOBO,
       max_kobo: maxKobo,
-      max_pct: EARLY_WITHDRAWAL_MAX_BPS / 100,
+      max_pct: BREAK_MAX_BPS / 100,
+      emergency_break: EMERGENCY_BREAK_ENABLED, // TEMPORARY emergency break
       penalty_kobo: 0,
       stays_locked_kobo: plan.balance_kobo - maxKobo,
       maturity_at: plan.maturity_at,
@@ -479,7 +482,7 @@ export class SavingsPlansService {
     const maxKobo = earlyWithdrawalMaxKobo(plan.balance_kobo);
     if (dto.amount_kobo > maxKobo) {
       throw new CustomException(
-        `You can take out up to ${this.notifier.naira(maxKobo)} (${EARLY_WITHDRAWAL_MAX_BPS / 100}% of this goal) before it matures.`,
+        `You can take out up to ${this.notifier.naira(maxKobo)} (${BREAK_MAX_BPS / 100}% of this goal) before it matures.`,
         HttpStatus.BAD_REQUEST,
         ErrorCodes.INVALID_TRANSACTION,
         { max_kobo: maxKobo },
@@ -501,7 +504,9 @@ export class SavingsPlansService {
       userId,
       planId,
       'Early withdrawal',
-      `${this.notifier.naira(move.amount_kobo)} from your ${plan.name} goal is back in your available balance. The remaining ${this.notifier.naira(left.balance_kobo)} stays locked until ${plan.maturity_at ? this.lagosLabel(new Date(plan.maturity_at)) : 'it matures'}.`,
+      left.balance_kobo <= 0
+        ? `${this.notifier.naira(move.amount_kobo)} from your ${plan.name} goal is back in your available balance.`
+        : `${this.notifier.naira(move.amount_kobo)} from your ${plan.name} goal is back in your available balance. The remaining ${this.notifier.naira(left.balance_kobo)} stays locked until ${plan.maturity_at ? this.lagosLabel(new Date(plan.maturity_at)) : 'it matures'}.`,
     );
     return this.moveResult(userId, move);
   }
@@ -698,7 +703,8 @@ export class SavingsPlansService {
         ErrorCodes.INVALID_TRANSACTION,
       );
     }
-    if (plan.early_withdrawn_at) {
+    // TEMPORARY emergency break: the once-only rule is off while it is enabled.
+    if (plan.early_withdrawn_at && !EMERGENCY_BREAK_ENABLED) {
       throw new CustomException(
         `You have already made the one early withdrawal this goal allows. The rest stays locked until ${plan.maturity_at ? this.lagosLabel(new Date(plan.maturity_at)) : 'it matures'}.`,
         HttpStatus.BAD_REQUEST,
@@ -708,7 +714,7 @@ export class SavingsPlansService {
     }
     if (earlyWithdrawalMaxKobo(plan.balance_kobo) < MIN_MOVE_KOBO) {
       throw new CustomException(
-        `There isn't enough in this goal to take anything out early: up to ${EARLY_WITHDRAWAL_MAX_BPS / 100}% can come out, and the minimum is ${this.notifier.naira(MIN_MOVE_KOBO)}.`,
+        `There isn't enough in this goal to take anything out early: up to ${BREAK_MAX_BPS / 100}% can come out, and the minimum is ${this.notifier.naira(MIN_MOVE_KOBO)}.`,
         HttpStatus.BAD_REQUEST,
         ErrorCodes.INVALID_TRANSACTION,
       );
@@ -719,7 +725,7 @@ export class SavingsPlansService {
     const until = plan.maturity_at ? new Date(plan.maturity_at) : null;
     return new CustomException(
       until
-        ? `Your ${plan.name} goal is locked until ${this.lagosLabel(until)}. You can make one early withdrawal of up to ${EARLY_WITHDRAWAL_MAX_BPS / 100}%.`
+        ? `Your ${plan.name} goal is locked until ${this.lagosLabel(until)}. You can make one early withdrawal of up to ${BREAK_MAX_BPS / 100}%.`
         : `Your ${plan.name} goal is locked.`,
       HttpStatus.BAD_REQUEST,
       ErrorCodes.SAVINGS_LOCKED,
@@ -752,13 +758,14 @@ export class SavingsPlansService {
         );
       case SavingsMoveFailure.EARLY_WITHDRAWAL_NOT_ALLOWED: {
         const now = await this.reload(plan as SavingsPlanDocument);
+        const used = !!now.early_withdrawn_at && !EMERGENCY_BREAK_ENABLED;
         throw new CustomException(
-          now.early_withdrawn_at
+          used
             ? 'You have already made the one early withdrawal this goal allows.'
             : `You can take out up to ${this.notifier.naira(earlyWithdrawalMaxKobo(now.balance_kobo))} from this goal right now.`,
           HttpStatus.BAD_REQUEST,
           ErrorCodes.INVALID_TRANSACTION,
-          { max_kobo: now.early_withdrawn_at ? 0 : earlyWithdrawalMaxKobo(now.balance_kobo) },
+          { max_kobo: used ? 0 : earlyWithdrawalMaxKobo(now.balance_kobo) },
         );
       }
       case SavingsMoveFailure.BALANCE_CHANGED:
@@ -875,7 +882,7 @@ export class SavingsPlansService {
         // The one early withdrawal (up to 50%, no fee).
         can_break:
           locked &&
-          !plan.early_withdrawn_at &&
+          (!plan.early_withdrawn_at || EMERGENCY_BREAK_ENABLED) &&
           earlyWithdrawalMaxKobo(plan.balance_kobo) >= MIN_MOVE_KOBO,
         can_delete:
           status !== SavingsPlanStatus.CLOSED &&
@@ -889,7 +896,7 @@ export class SavingsPlansService {
         at: plan.early_withdrawn_at ?? null,
         amount_kobo: plan.early_withdrawn_kobo ?? null,
         max_kobo:
-          locked && !plan.early_withdrawn_at
+          locked && (!plan.early_withdrawn_at || EMERGENCY_BREAK_ENABLED)
             ? earlyWithdrawalMaxKobo(plan.balance_kobo)
             : 0,
       },
