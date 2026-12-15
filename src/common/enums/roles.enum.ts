@@ -37,6 +37,13 @@ export const INVITABLE_STAFF_ROLES: UserRole[] = [
   UserRole.FINANCE_ANALYST,
 ];
 
+/** Who may see BridgePay's revenue (fees, commission shares, net revenue). */
+export const REVENUE_ROLES: UserRole[] = [
+  UserRole.SUPER_ADMIN,
+  UserRole.ADMIN,
+  UserRole.FINANCE_ANALYST,
+];
+
 /** Who may approve or reject KYC (individuals and business accounts) and KYB. */
 export const KYC_REVIEW_ROLES: UserRole[] = [
   UserRole.SUPER_ADMIN,

@@ -28,6 +28,7 @@ describe('AdminMerchantsService.approve', () => {
       { notify } as never,
       {} as never,
       {} as never, // fee sweep records
+      {} as never, // link payments
     );
   });
 

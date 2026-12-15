@@ -76,6 +76,14 @@ export class PaymentRequest {
   @Prop({ required: true, type: Number })
   service_fee_ngn: number;
 
+  /** The service fee as charged, in USD (the fee tiers are in USD). Null on requests from before it was recorded. */
+  @Prop({ type: Number, default: null })
+  service_fee_usd: number | null;
+
+  /** ₦ per USD used to turn the USD fee into naira. Null on older requests. */
+  @Prop({ type: Number, default: null })
+  usd_rate_used: number | null;
+
   @Prop({ required: true, type: Number, default: 0 })
   vat_ngn: number;
 

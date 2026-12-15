@@ -39,6 +39,7 @@ import { RolesGuard } from '@app/auth/guards/roles.guard';
 import { Roles, ResponseMessage, CurrentUser } from '@common/decorators';
 import { STAFF_ROLES, UserRole } from '@common/enums/roles.enum';
 import { bankLogoDirectory } from '@app/merchants/bank-logos';
+import { canSeeRevenue, withoutBillRevenue } from '@common/utils/revenue-visibility';
 
 @ApiTags('Admin')
 @Controller('admin')
@@ -69,8 +70,11 @@ export class AdminController {
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get Dashboard Summary Statistics' })
   @ResponseMessage('Dashboard summary retrieved')
-  async getDashboardSummary() {
-    return this.adminService.getDashboardSummary();
+  async getDashboardSummary(@CurrentUser() staff: { roles?: UserRole[] }) {
+    const summary = await this.adminService.getDashboardSummary();
+    if (canSeeRevenue(staff?.roles)) return summary;
+    // Customer Support: activity, not BridgePay's revenue.
+    return { ...summary, total_revenue: null, gross_revenue: null, commissions_paid: null };
   }
 
   @Get('dashboard/analytics')
@@ -89,8 +93,17 @@ export class AdminController {
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get platform-wide transaction history and metrics' })
   @ResponseMessage('Platform transactions retrieved successfully')
-  async getPlatformTransactions(@Query() query: PlatformTransactionFiltersDto) {
-    return this.adminService.getPlatformTransactions(query);
+  async getPlatformTransactions(
+    @Query() query: PlatformTransactionFiltersDto,
+    @CurrentUser() staff: { roles?: UserRole[] },
+  ) {
+    const result = await this.adminService.getPlatformTransactions(query);
+    if (canSeeRevenue(staff?.roles)) return result;
+    return {
+      ...result,
+      transactions: result.transactions.map((t: { meta?: unknown }) => withoutBillRevenue(t)),
+      metrics: { ...result.metrics, revenueGenerated: null },
+    };
   }
 
   @Get('transactions/:id')
@@ -99,8 +112,12 @@ export class AdminController {
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get details of a specific transaction' })
   @ResponseMessage('Transaction details retrieved successfully')
-  async getTransactionDetails(@Param('id') transactionId: string) {
-    return this.adminService.getTransactionById(transactionId);
+  async getTransactionDetails(
+    @Param('id') transactionId: string,
+    @CurrentUser() staff: { roles?: UserRole[] },
+  ) {
+    const tx = await this.adminService.getTransactionById(transactionId);
+    return canSeeRevenue(staff?.roles) ? tx : withoutBillRevenue(tx);
   }
 
   @Get('profile')

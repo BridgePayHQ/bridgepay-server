@@ -12,6 +12,7 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, ResponseMessage, Roles } from '@common/decorators';
 import { UserRole } from '@common/enums/roles.enum';
+import { canSeeRevenue } from '@common/utils/revenue-visibility';
 import { JwtAuthGuard } from '@app/auth/guards/jwt-auth.guard';
 import { RolesGuard } from '@app/auth/guards/roles.guard';
 import {
@@ -30,21 +31,40 @@ export class AdminPayLinksController {
   constructor(private readonly payments: PayLinkPaymentsService) {}
 
   @Get('payments')
+  // Read-only for support ("I paid but the organisation didn't get it");
+  // retry and settle stay with admins.
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)
   @ApiOperation({
     summary:
       'Share-link payments, newest first, with what is still held in the collection account',
   })
   @ResponseMessage('Payments retrieved')
-  list(
+  async list(
+    @CurrentUser() staff: { roles?: UserRole[] },
     @Query('status') status?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ) {
-    return this.payments.adminList({
+    const result = await this.payments.adminList({
       status,
       page: Number(page),
       limit: Number(limit),
     });
+    if (canSeeRevenue(staff?.roles)) return result;
+    // Customer Support: where each payment is, not BridgePay's fees on it.
+    return {
+      ...result,
+      earned_kobo: null,
+      earned_count: null,
+      payments: result.payments.map((p) => ({
+        ...p,
+        bridgepay_kobo: null,
+        revenue_status: null,
+        revenue_reference: null,
+        revenue_failure_reason: null,
+        revenue_swept_at: null,
+      })),
+    };
   }
 
   @Post('payments/:id/retry')

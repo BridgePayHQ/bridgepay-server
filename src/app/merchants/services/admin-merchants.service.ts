@@ -25,7 +25,17 @@ import {
   WithdrawalDocument,
   WithdrawalStatus,
 } from '../schemas/withdrawal.schema';
-import { AdminMerchantsQueryDto, ApproveMerchantDto } from '../dtos/ledger.dto';
+import {
+  AdminBusinessTransactionsQueryDto,
+  AdminMerchantsQueryDto,
+  ApproveMerchantDto,
+} from '../dtos/ledger.dto';
+import {
+  PayLinkPayment,
+  PayLinkPaymentDocument,
+  PayLinkPaymentStatus,
+} from '../schemas/pay-link-payment.schema';
+import { koboToNaira } from '@common/utils/money.util';
 import { MerchantNotificationsService } from './merchant-notifications.service';
 import { MerchantActivityService } from './merchant-activity.service';
 import { MerchantNotificationType } from '../schemas/merchant-notification.schema';
@@ -68,7 +78,193 @@ export class AdminMerchantsService {
     private readonly activity: MerchantActivityService,
     @InjectModel(MerchantFeeSweep.name)
     private readonly sweepModel: Model<MerchantFeeSweepDocument>,
+    @InjectModel(PayLinkPayment.name)
+    private readonly payLinkModel: Model<PayLinkPaymentDocument>,
   ) {}
+
+  /**
+   * Every organisation's payments received (gifts, transfers in, link
+   * payments, referral commissions) and transfers sent, newest first, for
+   * the admin Transaction History. Totals cover the whole filter: volume and
+   * revenue count only finished rows (credited / COMPLETED); revenue is
+   * BridgePay's part of the fees plus its part of link payments.
+   */
+  async platformTransactions(q: AdminBusinessTransactionsQueryDto) {
+    const page = q.page ?? 1;
+    const limit = q.limit ?? 10;
+    const created: { $gte?: Date; $lte?: Date } = {};
+    if (q.from) created.$gte = new Date(q.from);
+    if (q.to) {
+      const to = new Date(q.to);
+      to.setHours(23, 59, 59, 999);
+      created.$lte = to;
+    }
+    const inRange = q.from || q.to ? { created_at: created } : {};
+
+    const gifts = [
+      { $match: inRange },
+      {
+        $project: {
+          merchant_id: 1,
+          direction: { $literal: 'in' },
+          kind: {
+            $switch: {
+              branches: [
+                { case: { $eq: ['$source', DonationSource.APP] }, then: 'gift' },
+                { case: { $eq: ['$source', DonationSource.COMMISSION] }, then: 'commission' },
+              ],
+              default: 'transfer_in',
+            },
+          },
+          counterparty: { $cond: ['$is_anonymous', 'Anonymous', '$donor_name'] },
+          bank: { $cond: [{ $eq: ['$source', DonationSource.APP] }, 'BridgePay', '$payer_bank_code'] },
+          account_last4: { $literal: null },
+          amount_kobo: 1,
+          fee_kobo: 1,
+          // bridgepayShareOfGift
+          revenue_kobo: {
+            $cond: [
+              { $eq: ['$fee_breakdown.charged_by_bank', true] },
+              { $ifNull: ['$fee_breakdown.bridgepay_fee_kobo', 0] },
+              { $ifNull: ['$fee_kobo', 0] },
+            ],
+          },
+          status: { $cond: [{ $ne: [{ $ifNull: ['$credited_at', null] }, null] }, 'credited', 'pending'] },
+          done: { $ne: [{ $ifNull: ['$credited_at', null] }, null] },
+          reference: 1,
+          narration: 1,
+          created_at: 1,
+        },
+      },
+    ];
+    const transfers = [
+      { $match: inRange },
+      {
+        $project: {
+          merchant_id: 1,
+          direction: { $literal: 'out' },
+          kind: 1,
+          counterparty: '$beneficiary.account_name',
+          bank: '$beneficiary.bank_name',
+          account_last4: {
+            $cond: [
+              { $eq: [{ $type: '$beneficiary.account_number' }, 'string'] },
+              { $substrCP: ['$beneficiary.account_number', { $subtract: [{ $strLenCP: '$beneficiary.account_number' }, 4] }, 4] },
+              null,
+            ],
+          },
+          amount_kobo: 1,
+          fee_kobo: 1,
+          // bridgepayShareOfFee
+          revenue_kobo: { $ifNull: ['$fee_breakdown.bridgepay_fee_kobo', { $ifNull: ['$fee_kobo', 0] }] },
+          status: { $toLower: '$status' },
+          done: { $eq: ['$status', WithdrawalStatus.COMPLETED] },
+          reference: 1,
+          narration: { $literal: null },
+          created_at: 1,
+        },
+      },
+    ];
+
+    type Row = {
+      _id: Types.ObjectId;
+      merchant_id: string;
+      direction: 'in' | 'out';
+      kind: string;
+      counterparty: string | null;
+      bank: string | null;
+      account_last4: string | null;
+      amount_kobo: number;
+      fee_kobo: number;
+      revenue_kobo: number;
+      status: string;
+      reference: string;
+      narration: string | null;
+      created_at: Date;
+    };
+    type Totals = { count: number; done: number; volume: number; revenue: number };
+
+    const source =
+      q.direction === 'out'
+        ? { model: this.withdrawalModel, pipeline: transfers }
+        : { model: this.donationModel, pipeline: gifts };
+    const union =
+      q.direction === undefined
+        ? [{ $unionWith: { coll: this.withdrawalModel.collection.name, pipeline: transfers } }]
+        : [];
+    const [facet] = await (source.model as Model<unknown>).aggregate<{
+      rows: Row[];
+      totals: Totals[];
+    }>([
+      ...source.pipeline,
+      ...union,
+      { $sort: { created_at: -1, _id: -1 } },
+      {
+        $facet: {
+          rows: [{ $skip: (page - 1) * limit }, { $limit: limit }, { $project: { done: 0 } }],
+          totals: [
+            {
+              $group: {
+                _id: null,
+                count: { $sum: 1 },
+                done: { $sum: { $cond: ['$done', 1, 0] } },
+                volume: { $sum: { $cond: ['$done', '$amount_kobo', 0] } },
+                revenue: { $sum: { $cond: ['$done', '$revenue_kobo', 0] } },
+              },
+            },
+          ],
+        },
+      },
+    ]);
+    const rows = facet?.rows ?? [];
+    const totals = facet?.totals[0] ?? { count: 0, done: 0, volume: 0, revenue: 0 };
+
+    // BridgePay's part of link payments sits on the payment, not the gift.
+    let linkRevenue = 0;
+    if (q.direction !== 'out') {
+      const [link] = await this.payLinkModel.aggregate<{ kobo: number }>([
+        { $match: { ...inRange, status: PayLinkPaymentStatus.COMPLETED } },
+        { $group: { _id: null, kobo: { $sum: { $ifNull: ['$bridgepay_kobo', 0] } } } },
+      ]);
+      linkRevenue = link?.kobo ?? 0;
+    }
+
+    const ids = [...new Set(rows.map((r) => String(r.merchant_id)))].filter((id) =>
+      Types.ObjectId.isValid(id),
+    );
+    const merchants = await this.merchantModel
+      .find({ _id: { $in: ids } })
+      .select('name')
+      .lean();
+    const names = new Map(merchants.map((m) => [String(m._id), m.name]));
+
+    const totalPages = Math.max(1, Math.ceil(totals.count / limit));
+    return {
+      transactions: rows.map((r) => ({
+        ...r,
+        id: String(r._id),
+        organisation: { id: String(r.merchant_id), name: names.get(String(r.merchant_id)) ?? null },
+      })),
+      metrics: {
+        totalVolumeProcessed: koboToNaira(totals.volume),
+        totalTransactions: totals.count,
+        successfulTransactions: totals.done,
+        balance: 0,
+        revenueGenerated: koboToNaira(totals.revenue + linkRevenue),
+      },
+      meta: {
+        totalDocs: totals.count,
+        limit,
+        totalPages,
+        page,
+        pagingCounter: (page - 1) * limit + 1,
+        hasPrevPage: page > 1,
+        hasNextPage: page < totalPages,
+        prevPage: page > 1 ? page - 1 : null,
+        nextPage: page < totalPages ? page + 1 : null,
+      },
+    };
+  }
 
   /**
    * The giving programme at a glance for the admin dashboard: organisations

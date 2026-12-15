@@ -33,6 +33,7 @@ import {
 } from '../dtos/collection-account.dto';
 import { DeclineClosureDto } from '../dtos/account-closure.dto';
 import {
+  AdminBusinessTransactionsQueryDto,
   AdminMerchantsQueryDto,
   ApproveMerchantDto,
   RepairLedgerDto,
@@ -41,6 +42,7 @@ import {
   SuspendMerchantDto,
 } from '../dtos/ledger.dto';
 import { MonthQueryDto } from '../dtos/purposes.dto';
+import { canSeeRevenue } from '@common/utils/revenue-visibility';
 
 /** Operations review of organisations (MER-03). */
 @ApiTags('Admin Merchants')
@@ -101,6 +103,28 @@ export class AdminMerchantsController {
   @ResponseMessage('Giving overview retrieved')
   async overview(@Query() query: MonthQueryDto) {
     return this.adminMerchantsService.overview(query.month);
+  }
+
+  // Declared before ':id' so "transactions" is never read as an organisation id.
+  @Get('transactions')
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE, UserRole.FINANCE_ANALYST)
+  @ApiOperation({
+    summary:
+      'Every organisation’s payments received and transfers sent (Business App transactions), newest first, with totals',
+  })
+  @ResponseMessage('Business transactions retrieved')
+  async platformTransactions(
+    @Query() query: AdminBusinessTransactionsQueryDto,
+    @CurrentUser() staff: { roles?: UserRole[] },
+  ) {
+    const result = await this.adminMerchantsService.platformTransactions(query);
+    if (canSeeRevenue(staff?.roles)) return result;
+    // Customer Support: the money in and out, not BridgePay's share of it.
+    return {
+      ...result,
+      transactions: result.transactions.map((t) => ({ ...t, revenue_kobo: null })),
+      metrics: { ...result.metrics, revenueGenerated: null },
+    };
   }
 
   @Post('ops-alerts/summary')
@@ -170,6 +194,8 @@ export class AdminMerchantsController {
   }
 
   @Get(':id/transactions')
+  // Read-only: support looks up a business's payments to solve its problem.
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)
   @ApiOperation({
     summary:
       'One organisation’s payments received and transfers sent for a month (?month=YYYY-MM, default this month)',
