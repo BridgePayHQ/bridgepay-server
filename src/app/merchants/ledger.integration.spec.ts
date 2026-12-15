@@ -176,8 +176,8 @@ describe('Merchant ledger (integration)', () => {
   const config: Record<string, string> = {
     SAFEHAVEN_BANK_CODE: BRIDGEPAY_BANK_CODE,
     SAFEHAVEN_MOCK_ENABLED: 'false',
-    MERCHANT_FEE_SWEEP_ENABLED: 'false',
-    SAFEHAVEN_REVENUE_ACCOUNT: '0119999999',
+    // Set only inside the fee sweep tests: without it nothing is swept.
+    SAFEHAVEN_REVENUE_ACCOUNT: '',
   };
 
   beforeAll(async () => {
@@ -774,7 +774,7 @@ describe('Merchant ledger (integration)', () => {
         },
         code: link.code,
         instant_account: false,
-        instant_fee: { bps: 170, min_kobo: 1_000, max_kobo: 20_000 },
+        instant_fee: { bps: 120, min_kobo: 0, max_kobo: 100_000, flat_kobo: 0 },
       });
       expect(JSON.stringify(page)).not.toContain('5000000');
     });
@@ -1827,10 +1827,11 @@ describe('Merchant ledger (integration)', () => {
       sweeps = moduleRef.get(MerchantFeeSweepService);
     });
     beforeEach(() => {
-      config.MERCHANT_FEE_SWEEP_ENABLED = 'true';
+      config.SAFEHAVEN_REVENUE_ACCOUNT = '0119999999';
     });
     afterEach(() => {
-      config.MERCHANT_FEE_SWEEP_ENABLED = 'false';
+      config.SAFEHAVEN_REVENUE_ACCOUNT = '';
+      config.SAFEHAVEN_MOCK_ENABLED = 'false';
     });
     const holds = (naira: number) =>
       accounts.getAccount.mockResolvedValue({ accountBalance: naira });
@@ -1874,13 +1875,69 @@ describe('Merchant ledger (integration)', () => {
       }
       holds(GIFTS * 1_000);
 
+      accounts.getAccount.mockClear();
       expect(await sweeps.sweepOne(merchant._id.toString())).toMatchObject({
         swept: false,
+        reason: 'nothing to sweep',
       });
+      expect(transfers.transfer).not.toHaveBeenCalled();
+      // Owing nothing, SafeHaven is not even asked for the balance.
+      expect(accounts.getAccount).not.toHaveBeenCalled();
+    });
+
+    it('sweeps a gift’s BridgePay fee as soon as it is credited', async () => {
+      await giveSeventy('sweep-event');
+      holds(70_000);
+      transfers.nameEnquiry.mockResolvedValue({
+        sessionId: 'sess-rev',
+        accountName: 'BRIDGEPAY REVENUE',
+      });
+      transfers.transfer.mockResolvedValue({
+        status: 'Completed',
+        sessionId: 'sess-sweep-event',
+      });
+
+      await sweeps.onFeeEarned({
+        merchant_id: merchant._id.toString(),
+        source_reference: 'BPD-TEST',
+      });
+
+      expect(transfers.transfer).toHaveBeenCalledTimes(1);
+      expect(transfers.transfer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          beneficiaryAccountNumber: '0119999999',
+          amount: EARNED / 100,
+          narration: 'BridgePay fee for BPD-TEST',
+        }),
+      );
+    });
+
+    it('backfills every organisation still owed, once, and never twice', async () => {
+      // Fees the old daily sweep had not yet taken at the switch-over.
+      await giveSeventy('sweep-backfill');
+      holds(70_000);
+      transfers.nameEnquiry.mockResolvedValue({
+        sessionId: 'sess-rev',
+        accountName: 'BRIDGEPAY REVENUE',
+      });
+      transfers.transfer.mockResolvedValue({
+        status: 'Completed',
+        sessionId: 'sess-sweep-backfill',
+      });
+
+      await Promise.all([sweeps.sweepAll(), sweeps.sweepAll()]);
+      expect(transfers.transfer).toHaveBeenCalledTimes(1);
+      expect(transfers.transfer).toHaveBeenCalledWith(
+        expect.objectContaining({ amount: EARNED / 100 }),
+      );
+
+      holds(TO_PURPOSES / 100);
+      transfers.transfer.mockClear();
+      await sweeps.sweepAll();
       expect(transfers.transfer).not.toHaveBeenCalled();
     });
 
-    it('sends one sweep when two start at once (the 02:00 run and an operator)', async () => {
+    it('sends one sweep when two start at once (the backfill and an operator)', async () => {
       await giveSeventy('sweep-race');
       holds(70_000);
       transfers.nameEnquiry.mockResolvedValue({
@@ -2028,17 +2085,19 @@ describe('Merchant ledger (integration)', () => {
       });
     });
 
-    it('does nothing when switched off', async () => {
-      config.MERCHANT_FEE_SWEEP_ENABLED = 'false';
-      try {
-        expect(await sweeps.sweepOne(merchant._id.toString())).toEqual({
-          swept: false,
-          reason: 'sweeping is off',
-        });
-      } finally {
-        config.MERCHANT_FEE_SWEEP_ENABLED = 'true';
-      }
-      // A transfer completing with sweeping off moves nothing either.
+    it('does nothing without a revenue account, or with SafeHaven mocked', async () => {
+      config.SAFEHAVEN_REVENUE_ACCOUNT = '';
+      expect(await sweeps.sweepOne(merchant._id.toString())).toEqual({
+        swept: false,
+        reason: 'sweeping is off',
+      });
+      config.SAFEHAVEN_REVENUE_ACCOUNT = '0119999999';
+      config.SAFEHAVEN_MOCK_ENABLED = 'true';
+      expect(await sweeps.sweepOne(merchant._id.toString())).toEqual({
+        swept: false,
+        reason: 'sweeping is off',
+      });
+      expect(transfers.transfer).not.toHaveBeenCalled();
     });
   });
 
@@ -2318,7 +2377,7 @@ describe('Merchant ledger (integration)', () => {
       expect(transfers.transfer).toHaveBeenCalledTimes(1);
     });
 
-    it('prices from the sheet: interbank by tier, BridgePay to BridgePay free up to ₦1,000', async () => {
+    it('prices from the sheet: interbank by amount, BridgePay to BridgePay free up to ₦5,000', async () => {
       await fund(general._id, 1_000_000);
 
       const interbank = await quoteFor(50_000);
@@ -2338,12 +2397,12 @@ describe('Merchant ledger (integration)', () => {
         bank_code: BRIDGEPAY_BANK_CODE,
         account_number: '2000000009',
       };
-      const small = await quoteFor(100_000, toBridgePay);
+      const small = await quoteFor(500_000, toBridgePay);
       expect(small.fee_kobo).toBe(0);
-      expect(small.total_debit_kobo).toBe(100_000);
+      expect(small.total_debit_kobo).toBe(500_000);
 
-      const large = await quoteFor(100_001, toBridgePay);
-      expect(large.fee_kobo).toBe(500);
+      const large = await quoteFor(500_001, toBridgePay);
+      expect(large.fee_kobo).toBe(1_000);
       expect(large.fee_breakdown).toMatchObject({
         internal: true,
         tier: null,

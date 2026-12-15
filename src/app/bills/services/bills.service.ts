@@ -5,6 +5,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { PricingService } from '../../pricing/pricing.service';
 import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
@@ -52,14 +53,12 @@ import {
   customerNumberProblem,
 } from '../bills.util';
 import { PayBillDto, VerifyBillDto } from '../dtos/bills.dto';
-import { SettingsService } from '../../master/settings/services/settings.service';
 import {
-  BILL_COMMISSION_SPLIT_KEY,
   cashbackPercent,
   commissionFromTerms,
   expectedCommission,
   customerShareFor,
-  readSplit,
+  splitFromSchedule,
   splitCommission,
   type BillCommissionSplit,
 } from '../bill-commission';
@@ -134,7 +133,7 @@ export class BillsService {
     private readonly safeHavenAuditLog: SafeHavenAuditLogService,
     private readonly savingsLedger: SavingsLedgerService,
     private readonly settlement: BillSettlementService,
-    private readonly settingsService: SettingsService,
+    private readonly pricing: PricingService,
   ) {}
 
   // ─── Catalogue ────────────────────────────────────────────────────────────
@@ -241,13 +240,9 @@ export class BillsService {
     };
   }
 
+  /** The split in force (the Pricing page's Bills section). */
   private async commissionSplit(): Promise<BillCommissionSplit> {
-    try {
-      const setting = await this.settingsService.getSettingByKey(BILL_COMMISSION_SPLIT_KEY);
-      return readSplit(setting.value);
-    } catch {
-      return readSplit(null);
-    }
+    return Promise.resolve(splitFromSchedule(this.pricing.current().schedule.bills));
   }
 
   /** The providers for a kind of bill, as the app sees them. */

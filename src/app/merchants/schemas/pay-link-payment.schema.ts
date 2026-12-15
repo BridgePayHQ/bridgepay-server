@@ -24,6 +24,22 @@ export enum PayLinkPaymentStatus {
   NEEDS_REVIEW = 'needs_review',
 }
 
+/**
+ * BridgePay's part of a payment (`bridgepay_kobo`) on its way from the
+ * collection account to the revenue account. Null: not started (or nothing
+ * to move).
+ */
+export enum PayLinkRevenueStatus {
+  /** Recorded and requested (or about to be); no final answer yet. */
+  SENDING = 'sending',
+  /** In the revenue account. */
+  COMPLETED = 'completed',
+  /** Refused outright: nothing moved; tried again at `revenue_next_at`. */
+  FAILED = 'failed',
+  /** No final answer in 24 hours, or refused too often: a person checks. */
+  NEEDS_REVIEW = 'needs_review',
+}
+
 /** What a person did about a payment in review. */
 export enum PayLinkReviewAction {
   /** SafeHaven showed the last attempt had gone through after all. */
@@ -148,7 +164,8 @@ export class PayLinkPayment {
 
   /**
    * BridgePay's part: what is left of the payer's fee after SafeHaven's
-   * charge. It stays in the collection account.
+   * charge. Once the payment is forwarded it is moved from the collection
+   * account to the revenue account (the `revenue_*` fields below).
    */
   @Prop({ type: Number, default: null, validate: WHOLE_KOBO })
   bridgepay_kobo: number | null;
@@ -199,6 +216,45 @@ export class PayLinkPayment {
   @Prop({ default: false })
   settled_by_hand: boolean;
 
+  // ─── BridgePay's part, to the revenue account ─────────────────────────────
+
+  @Prop({
+    type: String,
+    enum: Object.values(PayLinkRevenueStatus),
+    default: null,
+    index: true,
+  })
+  revenue_status: PayLinkRevenueStatus | null;
+
+  /**
+   * BPL-REV-<ulid>: the paymentReference of the current attempt, recorded
+   * before it is requested. A refused attempt is retried under a new one.
+   */
+  @Prop({ type: String })
+  revenue_reference?: string;
+
+  @Prop({ type: [String], default: [] })
+  previous_revenue_references: string[];
+
+  @Prop({ type: String, default: null })
+  revenue_session_id: string | null;
+
+  @Prop({ default: 0 })
+  revenue_attempts: number;
+
+  @Prop({ type: Date, default: null })
+  revenue_started_at: Date | null;
+
+  /** When a refused attempt may be tried again; null means now. */
+  @Prop({ type: Date, default: null })
+  revenue_next_at: Date | null;
+
+  @Prop({ type: Date, default: null })
+  revenue_swept_at: Date | null;
+
+  @Prop({ type: String, default: null })
+  revenue_failure_reason: string | null;
+
   /** Every answer a person gave while this was in review, oldest first. */
   @Prop({
     type: [
@@ -233,6 +289,13 @@ PayLinkPaymentSchema.index(
   {
     unique: true,
     partialFilterExpression: { forward_reference: { $type: 'string' } },
+  },
+);
+PayLinkPaymentSchema.index(
+  { revenue_reference: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { revenue_reference: { $type: 'string' } },
   },
 );
 PayLinkPaymentSchema.index({ status: 1, expires_at: 1 });

@@ -2,6 +2,7 @@
  * Start-up sync of default settings: new keys are created, a placeholder
  * default still untouched is replaced, and anything an admin set is kept.
  */
+import { DEFAULT_SCHEDULE } from '../../../pricing/pricing-schedule';
 import { SettingsService } from './settings.service';
 import { DEFAULT_BILL_COMMISSION_SPLIT } from '../../../bills/bill-commission';
 
@@ -20,7 +21,10 @@ describe('SettingsService.syncSettings', () => {
       return Promise.resolve({});
     }),
   };
-  const service = new SettingsService(model as unknown as Args[0]);
+  const service = new SettingsService(
+    model as unknown as Args[0],
+    { current: () => ({ version: 1, schedule: DEFAULT_SCHEDULE }) } as unknown as Args[1],
+  );
 
   beforeEach(() => {
     stored.clear();

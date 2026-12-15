@@ -6,6 +6,10 @@ import {
 } from './schemas/pricing-version.schema';
 import { PricingService } from './pricing.service';
 import {
+  Setting,
+  SettingSchema,
+} from '../master/settings/schemas/setting.schema';
+import {
   AdminPricingController,
   PricingController,
 } from './pricing.controller';
@@ -19,6 +23,7 @@ import {
   imports: [
     MongooseModule.forFeature([
       { name: PricingVersion.name, schema: PricingVersionSchema },
+      { name: Setting.name, schema: SettingSchema },
     ]),
   ],
   controllers: [AdminPricingController, PricingController],

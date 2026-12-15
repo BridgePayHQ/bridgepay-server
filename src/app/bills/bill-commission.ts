@@ -1,4 +1,5 @@
 import type { VasCommission } from '@common/http/safehaven/resources/vas/vas.resource';
+import type { PricingSchedule } from '../pricing/pricing-schedule';
 
 /**
  * How a bill's commission is shared between the customer (cashback) and
@@ -146,4 +147,27 @@ export function splitCommission(
   // The epsilon keeps 150 × 2/3 at 100, not 99.999….
   const cashbackKobo = Math.floor(c * clampShare(customerShare, 0) + 1e-9);
   return { cashbackKobo, bridgepayKobo: c - cashbackKobo };
+}
+
+/**
+ * The split from the fee schedule (the Pricing page's Bills section), which
+ * replaced the `bill_commission_split` setting on 15 Dec 2026. Off while
+ * bills are marked coming soon or cashback is switched off.
+ */
+export function splitFromSchedule(bills: PricingSchedule['bills']): BillCommissionSplit {
+  const overrides: Record<string, number> = {};
+  const expected_rates: Record<string, number> = {};
+  for (const [type, c] of Object.entries(bills.categories)) {
+    overrides[type] = c.customer_share_bps / 10_000;
+    if (c.expected_commission_bps > 0) expected_rates[type] = c.expected_commission_bps / 100;
+  }
+  for (const [key, bps] of Object.entries(bills.provider_overrides ?? {})) {
+    overrides[key.toLowerCase()] = bps / 10_000;
+  }
+  return readSplit({
+    enabled: bills.status === 'active' && bills.cashback_enabled,
+    customer_share: bills.default_customer_share_bps / 10_000,
+    overrides,
+    expected_rates,
+  });
 }

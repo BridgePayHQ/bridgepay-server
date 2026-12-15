@@ -48,3 +48,36 @@ export function bridgepayShareOfFee(w: {
 }): number {
   return w.fee_breakdown?.bridgepay_fee_kobo ?? w.fee_kobo;
 }
+
+/**
+ * BridgePay's part of one gift's fee. Since the inflow pricing, the bank
+ * partner's charge is the whole fee (`charged_by_bank`) and BridgePay's part
+ * is `bridgepay_fee_kobo` (0 today); older gifts' fees were all BridgePay's.
+ * Mirrors the sum in MerchantFeeSweepService.earned.
+ */
+export function bridgepayShareOfGift(d: {
+  fee_kobo: number;
+  fee_breakdown?: {
+    charged_by_bank?: boolean;
+    bridgepay_fee_kobo?: number;
+  } | null;
+}): number {
+  return d.fee_breakdown?.charged_by_bank === true
+    ? (d.fee_breakdown.bridgepay_fee_kobo ?? 0)
+    : d.fee_kobo;
+}
+
+/**
+ * Fired once an organisation has earned BridgePay a fee that now sits in
+ * its sub-account (a credited gift carrying one), so MerchantFeeSweepService
+ * sweeps it to the revenue account at once instead of at its next backfill.
+ * Completed transfers call MerchantFeeSweepService.sweepAfterTransfer
+ * directly.
+ */
+export const MERCHANT_FEE_EARNED_EVENT = 'fees.merchant.earned';
+
+export interface MerchantFeeEarnedPayload {
+  merchant_id: string;
+  /** What earned it (a gift's BPD- reference): on the revenue statement. */
+  source_reference: string;
+}

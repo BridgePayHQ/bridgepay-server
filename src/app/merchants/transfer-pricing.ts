@@ -99,6 +99,23 @@ export function bankChargeEstimate(
   return { fee_kobo: band.fee_kobo, vat_kobo: band.vat_kobo };
 }
 
+/**
+ * The stamp duty SafeHaven is expected to take on a transfer, from the
+ * schedule's `stamp_duty` (₦50 from ₦10,000 by default): only to another
+ * bank, never BridgePay to BridgePay. An estimate for display: it is not part
+ * of `priceTransfer`'s fee, and what SafeHaven actually took is read from its
+ * answer (safehaven_charges on the withdrawal).
+ */
+export function stampDutyEstimateKobo(
+  amountKobo: number,
+  schedule: PricingSchedule = DEFAULT_SCHEDULE,
+  options: { internal?: boolean } = {},
+): number {
+  if (options.internal) return 0;
+  const { from_kobo, fee_kobo } = schedule.stamp_duty;
+  return amountKobo >= from_kobo ? fee_kobo : 0;
+}
+
 export function priceTransfer(
   amountKobo: number,
   options: { internal: boolean; tier: TransferPricingTier },

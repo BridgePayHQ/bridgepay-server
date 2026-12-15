@@ -218,6 +218,7 @@ export class MerchantLedgerRecoveryService {
         w,
         statusFromQuery(result),
         'status query',
+        result,
       );
       if (outcome === 'pending') await w.save();
     } catch (err) {

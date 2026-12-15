@@ -15,7 +15,6 @@ import { WalletsModule } from '../wallets/wallets.module';
 import { SafeHavenModule } from '@common/http/safehaven/safehaven.module';
 import { ReferralService } from './services/referral.service';
 import { CommissionService } from './services/commission.service';
-import { ReferralTermsMigration } from './services/referral-terms.migration';
 import { ReferralListener } from './listeners/referral.listener';
 import { ReferralController } from './controllers/referral.controller';
 import { Merchant, MerchantSchema } from '../merchants/schemas/merchant.schema';
@@ -45,7 +44,6 @@ import { AdminReferralCodesController } from './controllers/admin-referral-codes
     ReferralService,
     CommissionService,
     ReferralListener,
-    ReferralTermsMigration,
   ],
   exports: [ReferralService, CommissionService],
 })

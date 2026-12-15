@@ -101,6 +101,10 @@ import { PurposesController } from './controllers/purposes.controller';
 import { PayLinksController } from './controllers/pay-links.controller';
 import { PurposeShareService } from './services/purpose-share.service';
 import { PayLinkPaymentsService } from './services/pay-link-payments.service';
+import {
+  Setting,
+  SettingSchema,
+} from '../master/settings/schemas/setting.schema';
 import { AdminPayLinksController } from './controllers/admin-pay-links.controller';
 import {
   PayLinkPayment,
@@ -163,6 +167,8 @@ import { MerchantReferralsController } from './controllers/merchant-referrals.co
       { name: Assistant.name, schema: AssistantSchema },
       { name: Transaction.name, schema: TransactionSchema },
       { name: PayLinkPayment.name, schema: PayLinkPaymentSchema },
+      // pay_link_revenue_from: which pay link fees go to the revenue account.
+      { name: Setting.name, schema: SettingSchema },
       // Customer sweeps SafeHaven never settled (ops alerts).
       { name: ConsumerFeeSweep.name, schema: ConsumerFeeSweepSchema },
       { name: SavingsPenaltySweep.name, schema: SavingsPenaltySweepSchema },

@@ -5,6 +5,7 @@
  *    a second payment;
  *  - nothing is paid until the transfer's fee has been collected.
  */
+import { DEFAULT_SCHEDULE } from '../pricing/pricing-schedule';
 import { BadRequestException } from '@nestjs/common';
 import { ProviderException } from '@common/exceptions/provider.exception';
 import { CommissionService } from './services/commission.service';
@@ -197,6 +198,7 @@ describe('referral commission payout', () => {
       } as unknown as ListenerArgs[0],
       {} as ListenerArgs[1],
       commission as unknown as ListenerArgs[2],
+      { current: () => ({ version: 1, schedule: DEFAULT_SCHEDULE }) } as unknown as ListenerArgs[3],
     );
     const payload = {
       user_id: 'referee',

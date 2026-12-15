@@ -1,6 +1,10 @@
 import { HttpStatus, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { koboToNaira } from '@common/utils/money.util';
-import { EventEmitter2 } from '@nestjs/event-emitter';
+import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
+import {
+  FEE_COLLECTED_EVENT,
+  type FeeCollectedPayload,
+} from '../fee-sweep.events';
 import {
   ReferralEvents,
   type ReferralTransactionCompletedPayload,
@@ -141,6 +145,32 @@ export class ConsumerFeeSweepService {
       return;
     }
     await this.send(sweep);
+  }
+
+  /**
+   * Revenue on a bill or a gift: swept the moment it is final, like a
+   * transfer's fee. The 10-minute run only catches what this missed.
+   */
+  @OnEvent(FEE_COLLECTED_EVENT, { async: true })
+  async onFeeCollected(payload: FeeCollectedPayload): Promise<void> {
+    try {
+      if (!Types.ObjectId.isValid(payload.transaction_id)) return;
+      const tx = await this.transactionModel
+        .findOne({
+          _id: payload.transaction_id,
+          mode: TransactionMode.DEBIT,
+          status: TransactionStatus.COMPLETED,
+          'meta.fee_sweep_tracked': true,
+        })
+        .select('_id user_id reference fee_kobo meta.bill_bridgepay_share_kobo')
+        .lean<SweepSource>();
+      if (tx) await this.sweepForTransaction(tx);
+    } catch (err) {
+      this.logger.error(
+        `Could not sweep the fee on ${payload.transaction_id} at once; the backfill will retry`,
+        err,
+      );
+    }
   }
 
   // ─── Scheduled ────────────────────────────────────────────────────────────

@@ -1,6 +1,9 @@
 import { nairaToKobo } from '@common/utils/money.util';
 import { bankChargeEstimate } from '../merchants/transfer-pricing';
-import type { PricingSchedule } from '../pricing/pricing-schedule';
+import {
+  DEFAULT_SCHEDULE,
+  type PricingSchedule,
+} from '../pricing/pricing-schedule';
 import { TransactionType } from '../transactions/schemas/transaction.schema';
 
 /**
@@ -26,17 +29,18 @@ export function estimateSafeHavenChargeKobo(
   return charge.fee_kobo + charge.vat_kobo;
 }
 
-/** CBN stamp duty on a bank transfer: ₦50 from ₦10,000 upward, none below. */
-export const STAMP_DUTY_FROM_KOBO = 1_000_000;
-export const STAMP_DUTY_KOBO = 5_000;
-
-/** Stamp duty estimate for a transfer (interbank only; book transfers carry none). */
+/**
+ * Stamp duty estimate for a transfer (interbank only; book transfers carry
+ * none): the schedule's `stamp_duty` (the sheet: ₦50 from ₦10,000 upward).
+ */
 export function stampDutyEstimateKobo(
   type: TransactionType,
   amountKobo: number,
+  schedule: PricingSchedule = DEFAULT_SCHEDULE,
 ): number {
   if (type !== TransactionType.BANK_TRANSFER) return 0;
-  return amountKobo >= STAMP_DUTY_FROM_KOBO ? STAMP_DUTY_KOBO : 0;
+  const duty = schedule.stamp_duty;
+  return amountKobo >= duty.from_kobo ? duty.fee_kobo : 0;
 }
 
 export interface SafeHavenCharges {

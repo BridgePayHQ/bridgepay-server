@@ -3,6 +3,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  OnModuleInit,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
@@ -13,12 +14,17 @@ import { ulid } from 'ulid';
 import { CustomException } from '@common/exceptions/custom.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
+import {
+  Setting,
+  SettingDocument,
+} from '../../master/settings/schemas/setting.schema';
 import { Merchant, MerchantDocument } from '../schemas/merchant.schema';
 import {
   PAY_LINK_PAID,
   PayLinkPayment,
   PayLinkPaymentDocument,
   PayLinkPaymentStatus,
+  PayLinkRevenueStatus,
   PayLinkReviewAction,
 } from '../schemas/pay-link-payment.schema';
 import {
@@ -34,7 +40,9 @@ import {
   sharePayLinkPayment,
 } from '../pay-link-payment';
 import { classifyProviderFailure } from '../provider-outcome';
+import { isSafeHavenMocked } from '../safehaven-mock';
 import { DonationsService } from './donations.service';
+import { PricingService } from '../../pricing/pricing.service';
 import { PurposeShareService } from './purpose-share.service';
 import { REVIEW_AFTER_MS } from '../../../common/constants/time';
 
@@ -62,7 +70,11 @@ const VIRTUAL_ACCOUNT_BANK = 'Safe Haven MFB';
 /**
  * Payments made to a share link's own, temporary account number
  * (pay-link-payment.ts): makes the account, notices the money, sends it on
- * to the organisation and has it booked into the pocket.
+ * to the organisation and has it booked into the pocket, then moves
+ * BridgePay's part of the payer's fee (`bridgepay_kobo`) from the collection
+ * account to the revenue account (SAFEHAVEN_REVENUE_ACCOUNT), the same way:
+ * recorded first, a refusal retried under a new reference, no answer asked
+ * about and never re-sent.
  *
  * Money is only ever moved on SafeHaven's word, never a webhook's (they
  * are not signed): what arrived is read from SafeHaven, and the booking
@@ -71,21 +83,39 @@ const VIRTUAL_ACCOUNT_BANK = 'Safe Haven MFB';
  * once. A forward is recorded before it is requested; a refusal is
  * retried under a new reference; no answer is asked about, never re-sent.
  */
+/** Setting holding `{ from: ISO date }`: see revenueCutoff. */
+export const PAY_LINK_REVENUE_FROM_KEY = 'pay_link_revenue_from';
+
 @Injectable()
-export class PayLinkPaymentsService {
+export class PayLinkPaymentsService implements OnModuleInit {
   private readonly logger = new Logger(PayLinkPaymentsService.name);
   private running = false;
+  private warnedNoRevenueAccount = false;
 
   constructor(
     @InjectModel(PayLinkPayment.name)
     private readonly paymentModel: PaginateModel<PayLinkPaymentDocument>,
     @InjectModel(Merchant.name)
     private readonly merchantModel: Model<MerchantDocument>,
+    @InjectModel(Setting.name)
+    private readonly settingModel: Model<SettingDocument>,
     private readonly configService: ConfigService,
     private readonly safeHavenService: SafeHavenService,
     private readonly share: PurposeShareService,
     private readonly donations: DonationsService,
+    private readonly pricing: PricingService,
   ) {}
+
+  /** Records the revenue cutoff at start-up, before any payment is forwarded. */
+  async onModuleInit(): Promise<void> {
+    try {
+      await this.revenueCutoff();
+    } catch (err) {
+      this.logger.warn(
+        `Could not record ${PAY_LINK_REVENUE_FROM_KEY}; it is recorded on the next run: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
 
   // ─── Settings ─────────────────────────────────────────────────────────────
 
@@ -94,6 +124,44 @@ export class PayLinkPaymentsService {
     return (
       this.configService.get<string>('SAFEHAVEN_COLLECTION_ACCOUNT') ?? ''
     ).trim();
+  }
+
+  /** BridgePay's revenue account; null (and nothing moved) when not set. */
+  private revenueAccount(): string | null {
+    const account = (
+      this.configService.get<string>('SAFEHAVEN_REVENUE_ACCOUNT') ?? ''
+    ).trim();
+    return account || null;
+  }
+
+  /**
+   * Only payments forwarded on or after this are moved to the revenue
+   * account. Older ones are left where they are, in case BridgePay's part
+   * was already moved by hand. Recorded once, at the first start-up with
+   * this code (so: when it shipped), in the `pay_link_revenue_from` setting; set an
+   * earlier `value.from` there to catch older payments up on purpose (read
+   * on every run, so a change applies without a restart).
+   */
+  private async revenueCutoff(): Promise<Date> {
+    const setting = await this.settingModel.findOneAndUpdate(
+      { key: PAY_LINK_REVENUE_FROM_KEY },
+      {
+        $setOnInsert: {
+          key: PAY_LINK_REVENUE_FROM_KEY,
+          value: { from: new Date().toISOString() },
+        },
+      },
+      { upsert: true, new: true },
+    );
+    const from = new Date(String(setting.value?.from ?? ''));
+    if (Number.isNaN(from.getTime())) {
+      // A bad hand edit: move nothing older than now rather than everything.
+      this.logger.warn(
+        `Setting ${PAY_LINK_REVENUE_FROM_KEY} has no valid value.from; only payments forwarded from now are moved`,
+      );
+      return new Date();
+    }
+    return from;
   }
 
   private bankCode(): string {
@@ -130,7 +198,7 @@ export class PayLinkPaymentsService {
     }
     const amount = amountKobo as number;
     // The payer bears the cost: they transfer the amount plus this.
-    const payerFee = payLinkFeeKobo(amount);
+    const payerFee = payLinkFeeKobo(amount, this.pricing.current().schedule);
     const merchantId = merchant._id.toString();
     const open = await this.paymentModel.countDocuments({
       merchant_id: merchantId,
@@ -523,6 +591,8 @@ export class PayLinkPaymentsService {
         );
       }
       await this.book(payment);
+      // The organisation has its money: BridgePay's part goes to revenue now.
+      if (done.modifiedCount === 1) await this.sweepRevenueById(payment._id);
     } else if (FORWARD_DEAD.includes(s)) {
       await this.forwardRefused(payment, `SafeHaven reported ${status}`);
     }
@@ -616,6 +686,291 @@ export class PayLinkPaymentsService {
     }
   }
 
+  // ─── BridgePay's part, to the revenue account ─────────────────────────────
+
+  private async sweepRevenueById(id: unknown): Promise<void> {
+    const payment = await this.paymentModel.findById(id);
+    if (payment) await this.sweepRevenue(payment);
+  }
+
+  /**
+   * Moves BridgePay's part of a forwarded payment from the collection
+   * account to the revenue account. Only once the organisation has been
+   * paid (COMPLETED), and only one caller gets each attempt. Recorded
+   * (`revenue_reference`, SENDING) before the bank is asked. Never throws.
+   */
+  async sweepRevenue(
+    payment: PayLinkPaymentDocument,
+    now = new Date(),
+  ): Promise<void> {
+    const revenue = this.revenueAccount();
+    const collection = this.collectionAccount();
+    if (!revenue || !collection || isSafeHavenMocked(this.configService)) {
+      return;
+    }
+    const reference = `BPL-REV-${ulid()}`;
+    let claimed: PayLinkPaymentDocument | null;
+    try {
+      claimed = await this.paymentModel.findOneAndUpdate(
+        {
+          _id: payment._id,
+          status: PayLinkPaymentStatus.COMPLETED,
+          bridgepay_kobo: { $gt: 0 },
+          forwarded_at: { $gte: await this.revenueCutoff() },
+          // null also matches payments from before these fields existed.
+          revenue_status: { $in: [null, PayLinkRevenueStatus.FAILED] },
+          $or: [
+            { revenue_next_at: null },
+            { revenue_next_at: { $exists: false } },
+            { revenue_next_at: { $lte: now } },
+          ],
+        },
+        [
+          {
+            $set: {
+              revenue_status: PayLinkRevenueStatus.SENDING,
+              previous_revenue_references: {
+                $cond: [
+                  { $eq: [{ $type: '$revenue_reference' }, 'string'] },
+                  {
+                    $concatArrays: [
+                      { $ifNull: ['$previous_revenue_references', []] },
+                      ['$revenue_reference'],
+                    ],
+                  },
+                  { $ifNull: ['$previous_revenue_references', []] },
+                ],
+              },
+              revenue_reference: reference,
+              revenue_session_id: null,
+              revenue_attempts: {
+                $add: [{ $ifNull: ['$revenue_attempts', 0] }, 1],
+              },
+              revenue_started_at: '$$NOW',
+              revenue_next_at: null,
+              revenue_failure_reason: null,
+            },
+          },
+        ],
+        { new: true },
+      );
+    } catch (err) {
+      this.logger.error(
+        `Pay link payment ${payment.reference}: could not record the revenue move; the next run retries`,
+        err,
+      );
+      return;
+    }
+    if (!claimed) return;
+    const amountKobo = claimed.bridgepay_kobo ?? 0;
+
+    let requested = false;
+    try {
+      const bankCode = this.bankCode();
+      const enquiry = await this.safeHavenService.transfers().nameEnquiry({
+        bankCode,
+        accountNumber: revenue,
+      });
+      requested = true;
+      const response = await this.safeHavenService.transfers().transfer({
+        nameEnquiryReference: enquiry.sessionId,
+        debitAccountNumber: collection,
+        beneficiaryBankCode: bankCode,
+        beneficiaryAccountNumber: revenue,
+        beneficiaryAccountName: enquiry.accountName,
+        amount: amountKobo / 100,
+        // On the revenue account's statement: which payment it came from.
+        narration: `BridgePay fee for ${claimed.reference}`,
+        paymentReference: reference,
+        saveBeneficiary: false,
+      });
+      await this.paymentModel.updateOne(
+        { _id: claimed._id, revenue_reference: reference },
+        { $set: { revenue_session_id: response.sessionId ?? null } },
+      );
+      claimed.revenue_session_id = response.sessionId ?? null;
+      await this.applyRevenueStatus(claimed, response.status ?? 'pending');
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      // The name enquiry failing, or a definite refusal: nothing moved.
+      if (!requested || classifyProviderFailure(err) !== 'unknown') {
+        await this.revenueRefused(claimed, reason);
+      } else {
+        // It may have gone through: never re-sent, only asked about.
+        await this.paymentModel.updateOne(
+          {
+            _id: claimed._id,
+            revenue_reference: reference,
+            revenue_status: PayLinkRevenueStatus.SENDING,
+          },
+          {
+            $set: {
+              revenue_failure_reason: `No answer: ${reason}`.slice(0, 300),
+            },
+          },
+        );
+        this.logger.error(
+          `Pay link payment ${claimed.reference}: revenue move ${reference} got no definite answer (${reason}); SafeHaven will be asked`,
+        );
+      }
+    }
+  }
+
+  private async applyRevenueStatus(
+    payment: PayLinkPaymentDocument,
+    status: string,
+  ): Promise<void> {
+    const s = status.toLowerCase();
+    if (s === 'completed') {
+      const done = await this.paymentModel.updateOne(
+        {
+          _id: payment._id,
+          revenue_reference: payment.revenue_reference,
+          revenue_status: {
+            $in: [
+              PayLinkRevenueStatus.SENDING,
+              PayLinkRevenueStatus.NEEDS_REVIEW,
+            ],
+          },
+        },
+        {
+          $set: {
+            revenue_status: PayLinkRevenueStatus.COMPLETED,
+            revenue_swept_at: new Date(),
+            revenue_failure_reason: null,
+          },
+        },
+      );
+      if (done.modifiedCount === 1) {
+        this.logger.log(
+          `Pay link payment ${payment.reference}: ${payment.bridgepay_kobo} kobo moved to the revenue account as ${payment.revenue_reference}`,
+        );
+      }
+    } else if (FORWARD_DEAD.includes(s)) {
+      await this.revenueRefused(payment, `SafeHaven reported ${status}`);
+    }
+  }
+
+  /** Nothing moved: try again later, or hand over after too many refusals. */
+  private async revenueRefused(
+    payment: PayLinkPaymentDocument,
+    reason: string,
+  ): Promise<void> {
+    const tooMany = payment.revenue_attempts >= PAY_LINK_MAX_FORWARD_ATTEMPTS;
+    await this.paymentModel.updateOne(
+      {
+        _id: payment._id,
+        revenue_reference: payment.revenue_reference,
+        revenue_status: PayLinkRevenueStatus.SENDING,
+      },
+      {
+        $set: {
+          revenue_status: tooMany
+            ? PayLinkRevenueStatus.NEEDS_REVIEW
+            : PayLinkRevenueStatus.FAILED,
+          revenue_next_at: tooMany
+            ? null
+            : nextForwardAt(payment.revenue_attempts),
+          revenue_failure_reason: (tooMany
+            ? `Refused ${payment.revenue_attempts} times: ${reason}`
+            : reason
+          ).slice(0, 300),
+        },
+      },
+    );
+    const log = `Pay link payment ${payment.reference}: revenue move refused (${reason})`;
+    if (tooMany) {
+      this.logger.error(
+        `${log}; ${payment.bridgepay_kobo ?? 0} kobo stays in the collection account for a person to move`,
+      );
+    } else {
+      this.logger.warn(`${log}; will retry`);
+    }
+  }
+
+  /**
+   * Every forwarded payment whose BridgePay part has not reached the revenue
+   * account (never tried, or refused and due again), forwarded on or after
+   * the cutoff (see revenueCutoff): older ones are never moved automatically.
+   */
+  private async sweepRevenueDue(now: Date): Promise<void> {
+    if (!this.revenueAccount()) {
+      if (!this.warnedNoRevenueAccount) {
+        this.warnedNoRevenueAccount = true;
+        this.logger.warn(
+          'SAFEHAVEN_REVENUE_ACCOUNT is not set; pay link fees stay in the collection account until it is',
+        );
+      }
+      return;
+    }
+    const due = await this.paymentModel
+      .find({
+        status: PayLinkPaymentStatus.COMPLETED,
+        bridgepay_kobo: { $gt: 0 },
+        forwarded_at: { $gte: await this.revenueCutoff() },
+        revenue_status: { $in: [null, PayLinkRevenueStatus.FAILED] },
+        $or: [
+          { revenue_next_at: null },
+          { revenue_next_at: { $exists: false } },
+          { revenue_next_at: { $lte: now } },
+        ],
+      })
+      .sort({ forwarded_at: 1 })
+      .limit(BATCH);
+    for (const payment of due) await this.sweepRevenue(payment, now);
+  }
+
+  /** Revenue moves SafeHaven hasn't given a final answer on. */
+  private async chaseRevenue(now: Date): Promise<void> {
+    const open = await this.paymentModel
+      .find({
+        revenue_status: PayLinkRevenueStatus.SENDING,
+        revenue_started_at: {
+          $lt: new Date(now.getTime() - FORWARD_QUERY_AFTER_MS),
+        },
+      })
+      .limit(BATCH);
+    for (const payment of open) {
+      const age = now.getTime() - (payment.revenue_started_at?.getTime() ?? 0);
+      try {
+        const answer = await this.safeHavenService
+          .transfers()
+          .getStatus(
+            payment.revenue_session_id
+              ? { sessionId: payment.revenue_session_id }
+              : { paymentReference: payment.revenue_reference },
+          );
+        await this.applyRevenueStatus(payment, answer.status ?? 'pending');
+      } catch (err) {
+        // "Unable to locate record" proves nothing: it may yet appear.
+        this.logger.warn(
+          `Pay link payment ${payment.reference}: revenue status query failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+      if (age > FORWARD_REVIEW_AFTER_MS) {
+        const held = await this.paymentModel.updateOne(
+          {
+            _id: payment._id,
+            revenue_reference: payment.revenue_reference,
+            revenue_status: PayLinkRevenueStatus.SENDING,
+          },
+          {
+            $set: {
+              revenue_status: PayLinkRevenueStatus.NEEDS_REVIEW,
+              revenue_failure_reason:
+                'No final answer from SafeHaven on the revenue move within 24 hours',
+            },
+          },
+        );
+        if (held.modifiedCount === 1) {
+          this.logger.error(
+            `Pay link payment ${payment.reference}: revenue move ${payment.revenue_reference} needs a person: check the collection account's statement`,
+          );
+        }
+      }
+    }
+  }
+
   // ─── Scheduled ────────────────────────────────────────────────────────────
 
   /** Catches whatever a webhook or a crash left undone. */
@@ -629,6 +984,8 @@ export class PayLinkPaymentsService {
       await this.forwardReceived(now);
       await this.chaseForwarding(now);
       await this.bookCompleted();
+      await this.sweepRevenueDue(now);
+      await this.chaseRevenue(now);
     } catch (err) {
       this.logger.error('Pay link payments run failed', err);
     } finally {
@@ -993,7 +1350,11 @@ export class PayLinkPaymentsService {
       /** Paid through links and now in the organisations' accounts, ever: the amounts, without fees. */
       collected_kobo: collected[0]?.kobo ?? 0,
       collected_count: collected[0]?.count ?? 0,
-      /** BridgePay's fees from link payments, ever: in the collection account. */
+      /**
+       * BridgePay's fees from link payments, ever. Each is moved from the
+       * collection account to the revenue account once its payment is
+       * forwarded (see each payment's revenue_status).
+       */
       earned_kobo: earned[0]?.kobo ?? 0,
       earned_count: earned[0]?.count ?? 0,
       /** Organisations' money still in the collection account. */
@@ -1017,6 +1378,11 @@ export class PayLinkPaymentsService {
         payer_fee_kobo: p.payer_fee_kobo ?? 0,
         /** BridgePay's part of that fee, after SafeHaven's charge. */
         bridgepay_kobo: p.bridgepay_kobo ?? null,
+        /** That part's move to the revenue account: null until started. */
+        revenue_status: p.revenue_status ?? null,
+        revenue_reference: p.revenue_reference ?? null,
+        revenue_failure_reason: p.revenue_failure_reason ?? null,
+        revenue_swept_at: p.revenue_swept_at?.toISOString() ?? null,
         payer_name: p.payer_name,
         account_number: p.va_account_number,
         session_id: p.session_id ?? null,

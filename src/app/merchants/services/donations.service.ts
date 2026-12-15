@@ -43,6 +43,12 @@ import {
   PayLinkPaymentDocument,
 } from '../schemas/pay-link-payment.schema';
 import { STATEMENT_MAX_PAGES, STATEMENT_PAGE_SIZE } from '../credit-verification';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import {
+  MERCHANT_FEE_EARNED_EVENT,
+  bridgepayShareOfGift,
+  type MerchantFeeEarnedPayload,
+} from '../fee-sweep';
 
 const PAGE_SIZE = 20;
 /** Prefix a payer can put in a transfer narration to target a purpose: "BPP:<purposeId>". */
@@ -95,6 +101,7 @@ export class DonationsService {
     private readonly safeHavenService: SafeHavenService,
     @InjectModel(PayLinkPayment.name)
     private readonly payLinkPaymentModel: Model<PayLinkPaymentDocument>,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
 
   // ─── Writes ───────────────────────────────────────────────────────────────
@@ -189,6 +196,7 @@ export class DonationsService {
     this.logger.log(
       `Donation ${donation.reference}: ${input.amountKobo} kobo to purpose ${purpose.name} (merchant ${input.merchantId})`,
     );
+    this.announceFee(donation);
     const terms = await this.termsFor(input.merchantId);
     this.notifications.notify({
       merchantId: input.merchantId,
@@ -203,6 +211,27 @@ export class DonationsService {
       referenceId: donation._id.toString(),
     });
     return donation;
+  }
+
+  /**
+   * A credited gift carrying a BridgePay fee: MerchantFeeSweepService sweeps
+   * it to the revenue account now (it listens asynchronously, so this never
+   * waits on, or fails with, the sweep). Inflows carry no BridgePay fee under
+   * today's pricing, so this fires only if that changes.
+   */
+  private announceFee(donation: DonationDocument): void {
+    try {
+      if (bridgepayShareOfGift(donation) <= 0) return;
+      this.eventEmitter.emit(MERCHANT_FEE_EARNED_EVENT, {
+        merchant_id: donation.merchant_id,
+        source_reference: donation.reference,
+      } satisfies MerchantFeeEarnedPayload);
+    } catch (err) {
+      this.logger.warn(
+        `Could not announce the fee on ${donation.reference}; the fee sweep backfill will take it`,
+        err,
+      );
+    }
   }
 
   /**

@@ -27,6 +27,7 @@ import {
   Withdrawal,
   WithdrawalBeneficiary,
   WithdrawalDocument,
+  type WithdrawalSafeHavenCharges,
   WithdrawalKind,
   WithdrawalQuote,
   WithdrawalQuoteDocument,
@@ -38,10 +39,15 @@ import { MerchantNotificationsService } from './merchant-notifications.service';
 import { MerchantTransferLimitsService } from './merchant-transfer-limits.service';
 import { MerchantNotificationType } from '../schemas/merchant-notification.schema';
 import { assertRole, CAN_MOVE_MONEY } from '../merchant-roles';
-import { classifyProviderFailure, statusFromQuery } from '../provider-outcome';
+import {
+  classifyProviderFailure,
+  safeHavenChargesKobo,
+  statusFromQuery,
+} from '../provider-outcome';
 import {
   priceTransfer,
   pricingTierForLevel,
+  stampDutyEstimateKobo,
   type TransferFeeBreakdown,
 } from '../transfer-pricing';
 import { PricingService } from '../../pricing/pricing.service';
@@ -236,6 +242,15 @@ export class WithdrawalsService {
       amount_kobo: dto.amount_kobo,
       fee_kobo: feeKobo,
       total_debit_kobo: totalKobo,
+      /**
+       * Estimate of the stamp duty SafeHaven takes on top (interbank only):
+       * for display, not part of fee_kobo or total_debit_kobo.
+       */
+      stamp_duty_kobo: stampDutyEstimateKobo(
+        dto.amount_kobo,
+        this.pricing.current().schedule,
+        { internal: feeBreakdown.internal },
+      ),
       beneficiary: {
         bank_name: beneficiary.bank_name,
         account_name: beneficiary.account_name,
@@ -453,6 +468,7 @@ export class WithdrawalsService {
         withdrawal,
         statusFromQuery(confirmed),
         'status query',
+        confirmed,
       );
     } catch (err) {
       // The status job asks again; nothing changes on an unconfirmed claim.
@@ -462,14 +478,20 @@ export class WithdrawalsService {
     }
   }
 
-  /** Completes or fails-and-refunds from a SafeHaven status, once. */
+  /**
+   * Completes or fails-and-refunds from a SafeHaven status, once. `answer`
+   * is SafeHaven's full answer (a status query's), whose charges are kept
+   * for the receipt.
+   */
   async applyProviderStatus(
     withdrawal: WithdrawalDocument,
     status: string,
     source: 'webhook' | 'status query' | 'operations',
+    answer?: unknown,
   ): Promise<'completed' | 'failed' | 'pending'> {
     const s = status.toLowerCase();
     if (s === 'completed') {
+      await this.recordCharges(withdrawal, answer);
       await this.complete(withdrawal);
       this.logger.log(
         `Withdrawal ${withdrawal.reference} completed via ${source}`,
@@ -676,6 +698,9 @@ export class WithdrawalsService {
       // an operations review are keyed by.
       withdrawal.provider_reference = response.reference ?? null;
       withdrawal.provider_session_id = response.sessionId ?? null;
+      // SafeHaven's own fee, VAT and stamp duty, for the receipt.
+      withdrawal.safehaven_charges =
+        safeHavenChargesKobo(response) ?? withdrawal.safehaven_charges ?? null;
       await withdrawal.save();
       if (response.status === 'Completed') {
         await this.complete(withdrawal);
@@ -957,6 +982,31 @@ export class WithdrawalsService {
     return isSafeHavenMocked(this.configService);
   }
 
+  /**
+   * Keeps what SafeHaven says it charged (fee, VAT, stamp duty) for the
+   * receipt. An answer without them leaves what was saved. Never throws:
+   * a receipt detail must not stop a transfer from settling.
+   */
+  private async recordCharges(
+    withdrawal: WithdrawalDocument,
+    answer: unknown,
+  ): Promise<void> {
+    const charges = safeHavenChargesKobo(answer);
+    if (!charges) return;
+    try {
+      await this.withdrawalModel.updateOne(
+        { _id: withdrawal._id },
+        { $set: { safehaven_charges: charges } },
+      );
+      withdrawal.safehaven_charges = charges;
+    } catch (err) {
+      this.logger.warn(
+        `Could not save SafeHaven's charges on ${withdrawal.reference}`,
+        err,
+      );
+    }
+  }
+
   private toSettlementView(merchant: MerchantDocument) {
     const account = merchant.settlement_account;
     if (!account)
@@ -988,6 +1038,7 @@ export class WithdrawalsService {
       _id: unknown;
       kind?: WithdrawalKind;
       fee_breakdown?: TransferFeeBreakdown | null;
+      safehaven_charges?: WithdrawalSafeHavenCharges | null;
     },
     purpose?: Pick<Purpose, 'name' | 'icon' | 'color'> | null,
   ) {
@@ -1008,6 +1059,11 @@ export class WithdrawalsService {
       amount_kobo: w.amount_kobo,
       fee_kobo: w.fee_kobo,
       fee_breakdown: w.fee_breakdown ?? null,
+      /**
+       * What SafeHaven actually charged (fee, VAT, stamp duty, kobo), for
+       * the receipt; null until SafeHaven's answer carried them.
+       */
+      safehaven_charges: w.safehaven_charges ?? null,
       status: w.status.toLowerCase(),
       reference: w.reference,
       created_at: w.created_at.toISOString(),

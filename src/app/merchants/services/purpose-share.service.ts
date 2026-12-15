@@ -25,7 +25,8 @@ import {
   DonationSource,
 } from '../schemas/donation.schema';
 import { bucketTerms } from '../organisation-terms';
-import { PAY_LINK_FEE } from '../pay-link-payment';
+import { payLinkFeeTerms, type PayLinkFee } from '../pay-link-payment';
+import { PricingService } from '../../pricing/pricing.service';
 import {
   isShareToken,
   newShareCode,
@@ -58,9 +59,9 @@ export interface PublicPayLink {
   /**
    * The fee the payer pays on top when paying that way, so the page can
    * show it before asking for an account number. `bps` is hundredths of a
-   * percent.
+   * percent; `max_kobo` null means no cap. Set on the Pricing page.
    */
-  instant_fee: { bps: number; min_kobo: number; max_kobo: number };
+  instant_fee: PayLinkFee;
 }
 
 /**
@@ -108,6 +109,7 @@ export class PurposeShareService {
     private readonly donationModel: Model<DonationDocument>,
     private readonly merchantsService: MerchantsService,
     private readonly configService: ConfigService,
+    private readonly pricing: PricingService,
   ) {}
 
   /** The link for one of the organisation's pockets. Any of its staff may share it. */
@@ -235,7 +237,7 @@ export class PurposeShareService {
         Boolean(
           this.configService.get<string>('SAFEHAVEN_COLLECTION_ACCOUNT')?.trim(),
         ),
-      instant_fee: { ...PAY_LINK_FEE },
+      instant_fee: payLinkFeeTerms(this.pricing.current().schedule),
     };
   }
 

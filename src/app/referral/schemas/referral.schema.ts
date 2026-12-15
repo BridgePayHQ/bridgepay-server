@@ -73,13 +73,24 @@ export class Referral {
   @Prop({ type: Date, required: false, nullable: true, default: null })
   activated_at: Date | null;
 
-  /** activated_at + 6 months — rate steps down after this (referral-terms.ts). */
+  /** When the rate steps down: fixed at the start from the Pricing page (referral-terms.ts). */
   @Prop({ type: Date, required: false, nullable: true, default: null })
   step_down_at: Date | null;
 
-  /** activated_at + 12 months — commissions stop after this. */
+  /** When commissions stop: fixed at the start from the Pricing page. */
   @Prop({ type: Date, required: false, nullable: true, default: null })
   expires_at: Date | null;
+
+  /**
+   * The rates fixed when it started (fractions: 0.1 = 10%), so a later
+   * price change applies to new referrals only. Null on referrals started
+   * before 15 Dec 2026: they keep 10% then 5%.
+   */
+  @Prop({ type: Number, default: null })
+  first_rate: number | null;
+
+  @Prop({ type: Number, default: null })
+  second_rate: number | null;
 
   /** Running total of all commissions credited to the referrer (in kobo). */
   @Prop({ required: true, default: 0 })

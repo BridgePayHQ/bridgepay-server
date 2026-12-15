@@ -23,14 +23,16 @@ import {
   MerchantFeeSweepDocument,
 } from '../schemas/merchant-fee-sweep.schema';
 import {
+  MERCHANT_FEE_EARNED_EVENT,
   MIN_SWEEP_KOBO,
   bridgepayShareOfFee,
   sweepableKobo,
+  type MerchantFeeEarnedPayload,
 } from '../fee-sweep';
 import { classifyProviderFailure, statusFromQuery } from '../provider-outcome';
 import { isSafeHavenMocked } from '../safehaven-mock';
 import { statusQueryKey } from '../status-query-key';
-import { EventEmitter2 } from '@nestjs/event-emitter';
+import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import {
   ReferralEvents,
   type MerchantFeesCollectedPayload,
@@ -62,14 +64,20 @@ export type SweepOutcome =
 
 /**
  * Moves BridgePay's earned fees out of each organisation's SafeHaven
- * sub-account into BridgePay's revenue account (SAFEHAVEN_REVENUE_ACCOUNT),
- * once a day. Off unless MERCHANT_FEE_SWEEP_ENABLED is "true", so a deploy
- * never starts moving money unannounced. See fee-sweep.ts for how much is
- * taken: never more than BridgePay earned, never more than is spare.
+ * sub-account into BridgePay's revenue account (SAFEHAVEN_REVENUE_ACCOUNT)
+ * the moment they are earned: after each completed transfer or payout
+ * (sweepAfterTransfer) and after each credited gift that carries a BridgePay
+ * fee (MERCHANT_FEE_EARNED_EVENT). Every 10 minutes a backfill (sweepAll)
+ * retries whatever those missed, so nothing waits for a daily run. Always on
+ * when SAFEHAVEN_REVENUE_ACCOUNT is set; never with SafeHaven mocked. See
+ * fee-sweep.ts for how much is taken: never more than BridgePay earned,
+ * never more than is spare.
  */
 @Injectable()
 export class MerchantFeeSweepService {
   private readonly logger = new Logger(MerchantFeeSweepService.name);
+  /** One backfill at a time in this process; the per-merchant lock guards the rest. */
+  private backfilling = false;
 
   constructor(
     private readonly eventEmitter: EventEmitter2,
@@ -89,28 +97,42 @@ export class MerchantFeeSweepService {
 
   // ─── Scheduled ────────────────────────────────────────────────────────────
 
-  /** 02:00 in Lagos, when few transfers are on their way. */
-  @Cron('0 0 2 * * *', { timeZone: 'Africa/Lagos' })
+  /**
+   * Retry and backfill: every 10 minutes, each organisation still owing
+   * BridgePay fees is swept (an instant sweep that was skipped or refused,
+   * and, on the first run after switching to instant sweeps, everything the
+   * old daily sweep had not yet taken). Organisations owing nothing are
+   * passed over without asking SafeHaven for their balance. The
+   * per-organisation lock in sweepOne keeps this and an instant sweep from
+   * ever sizing the same fees twice.
+   */
+  @Cron(CronExpression.EVERY_10_MINUTES)
   async sweepAll(): Promise<void> {
+    if (this.backfilling) return;
     const revenueAccount = this.revenueAccount();
     if (!revenueAccount) return;
-    const merchants = await this.merchantModel
-      .find({
-        status: MerchantStatus.ACTIVE,
-        safehaven_id: { $ne: null },
-        account_number: { $ne: null },
-      })
-      .select('_id')
-      .lean();
-    for (const m of merchants) {
-      try {
-        await this.sweepOne(m._id.toString());
-      } catch (err) {
-        this.logger.error(
-          `Fee sweep failed for merchant ${m._id.toString()}`,
-          err,
-        );
+    this.backfilling = true;
+    try {
+      const merchants = await this.merchantModel
+        .find({
+          status: MerchantStatus.ACTIVE,
+          safehaven_id: { $ne: null },
+          account_number: { $ne: null },
+        })
+        .select('_id')
+        .lean();
+      for (const m of merchants) {
+        try {
+          await this.sweepOne(m._id.toString());
+        } catch (err) {
+          this.logger.error(
+            `Fee sweep failed for merchant ${m._id.toString()}`,
+            err,
+          );
+        }
       }
+    } finally {
+      this.backfilling = false;
     }
   }
 
@@ -164,12 +186,9 @@ export class MerchantFeeSweepService {
 
   /**
    * A transfer or payout just completed: move BridgePay's fees to the revenue
-   * account now, not at the 02:00 run, so each fee can be
-   * traced on the revenue statement ("BridgePay fee for BPW-…"). Takes what
-   * BridgePay is owed by the organisation (this fee, and any earlier one not
-   * yet moved), never more than is spare; the daily run catches up anything
-   * this misses (sweeping switched off, a sweep still open, SafeHaven busy).
-   * Never throws: the transfer is done whatever happens here.
+   * account now, so each fee can be traced on the revenue statement
+   * ("BridgePay fee for BPW-…"). Never throws: the transfer is done whatever
+   * happens here.
    */
   async sweepAfterTransfer(withdrawal: {
     merchant_id: string;
@@ -178,18 +197,39 @@ export class MerchantFeeSweepService {
     fee_breakdown?: { bridgepay_fee_kobo?: number } | null;
   }): Promise<void> {
     if (bridgepayShareOfFee(withdrawal) <= 0) return;
+    await this.sweepNow(withdrawal.merchant_id, withdrawal.reference);
+  }
+
+  /**
+   * A gift carrying a BridgePay fee was credited (DonationsService.record):
+   * the fee is in the organisation's sub-account, so it is swept now.
+   */
+  @OnEvent(MERCHANT_FEE_EARNED_EVENT, { async: true })
+  async onFeeEarned(payload: MerchantFeeEarnedPayload): Promise<void> {
+    if (!payload?.merchant_id) return;
+    await this.sweepNow(payload.merchant_id, payload.source_reference);
+  }
+
+  /**
+   * Sweeps what BridgePay is owed by the organisation (the fee just earned,
+   * and any earlier one not yet moved), never more than is spare. Anything
+   * this misses (a sweep still open, SafeHaven busy, a refusal) the 10-minute
+   * backfill retries. Never throws.
+   */
+  private async sweepNow(
+    merchantId: string,
+    sourceReference: string | null,
+  ): Promise<void> {
     try {
-      const outcome = await this.sweepOne(withdrawal.merchant_id, {
-        sourceReference: withdrawal.reference,
-      });
+      const outcome = await this.sweepOne(merchantId, { sourceReference });
       if (!outcome.swept && outcome.reason !== 'sweeping is off') {
         this.logger.log(
-          `Fee for ${withdrawal.reference} not swept yet (${outcome.reason}); the daily run will`,
+          `Fee for ${sourceReference ?? merchantId} not swept yet (${outcome.reason}); the backfill will retry`,
         );
       }
     } catch (err) {
       this.logger.error(
-        `Fee sweep after ${withdrawal.reference} failed; the daily run will retry`,
+        `Fee sweep after ${sourceReference ?? merchantId} failed; the backfill will retry`,
         err,
       );
     }
@@ -199,9 +239,10 @@ export class MerchantFeeSweepService {
 
   /**
    * Sizes and sends one organisation's sweep, if there is one to send. One
-   * at a time per organisation: the 02:00 run, an operator's "sweep now"
-   * and a second click all race for the same lock, and only the holder
-   * sizes and sends (two would size the same fees and take them twice).
+   * at a time per organisation: an instant sweep, the 10-minute backfill, an
+   * operator's "sweep now" and a second click all race for the same lock,
+   * and only the holder sizes and sends (two would size the same fees and
+   * take them twice).
    */
   async sweepOne(
     merchantId: string,
@@ -264,14 +305,26 @@ export class MerchantFeeSweepService {
       return { swept: false, reason: 'money is moving between pockets' };
     }
 
-    const [account, purposesKobo, inFlightKobo, earnedKobo, sweptKobo] =
-      await Promise.all([
-        this.safeHavenService.accounts().getAccount(merchant.safehaven_id),
-        this.sumPurposes(merchantId),
-        this.sumInFlight(merchantId),
-        this.earned(merchantId),
-        this.swept(merchantId),
-      ]);
+    // Owing nothing: no need to ask SafeHaven for the balance (the backfill
+    // passes over every organisation every 10 minutes).
+    const [earnedKobo, sweptKobo] = await Promise.all([
+      this.earned(merchantId),
+      this.swept(merchantId),
+    ]);
+    const owedKobo = earnedKobo - sweptKobo;
+    if (owedKobo <= 0 || owedKobo < (options.minimumKobo ?? MIN_SWEEP_KOBO)) {
+      return {
+        swept: false,
+        reason: 'nothing to sweep',
+        amount_kobo: Math.max(0, owedKobo),
+      };
+    }
+
+    const [account, purposesKobo, inFlightKobo] = await Promise.all([
+      this.safeHavenService.accounts().getAccount(merchant.safehaven_id),
+      this.sumPurposes(merchantId),
+      this.sumInFlight(merchantId),
+    ]);
     const amountKobo = sweepableKobo({
       accountBalanceKobo: Math.round((account.accountBalance ?? 0) * 100),
       purposesKobo,
@@ -520,20 +573,23 @@ export class MerchantFeeSweepService {
     }
   }
 
+  /**
+   * Always on, except with SafeHaven mocked (local runs and tests that
+   * mock it): a mocked transfer would "complete" without money moving.
+   */
   private isEnabled(): boolean {
-    return (
-      this.configService.get<string>('MERCHANT_FEE_SWEEP_ENABLED') === 'true' &&
-      !isSafeHavenMocked(this.configService)
-    );
+    return !isSafeHavenMocked(this.configService);
   }
 
-  /** The revenue account, or null when sweeping is off or not set up. */
+  /** The revenue account, or null when mocked or SAFEHAVEN_REVENUE_ACCOUNT is not set. */
   private revenueAccount(): string | null {
     if (!this.isEnabled()) return null;
-    const account = this.configService.get<string>('SAFEHAVEN_REVENUE_ACCOUNT');
+    const account = this.configService
+      .get<string>('SAFEHAVEN_REVENUE_ACCOUNT')
+      ?.trim();
     if (!account) {
       this.logger.warn(
-        'MERCHANT_FEE_SWEEP_ENABLED is on but SAFEHAVEN_REVENUE_ACCOUNT is not set; nothing swept',
+        'SAFEHAVEN_REVENUE_ACCOUNT is not set; organisation fees are not swept',
       );
       return null;
     }

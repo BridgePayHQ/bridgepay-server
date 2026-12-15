@@ -54,7 +54,8 @@ interface CustomerTotals {
  * What BridgePay's fees have brought into the revenue account, for the
  * admin revenue page. Read-only: collecting is done by
  * ConsumerFeeSweepService (after each customer transfer) and
- * MerchantFeeSweepService (organisations, 02:00).
+ * MerchantFeeSweepService (organisations, as each fee is earned, with a
+ * 10-minute backfill).
  */
 @Injectable()
 export class RevenueReportService {

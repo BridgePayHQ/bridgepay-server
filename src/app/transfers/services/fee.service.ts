@@ -92,11 +92,12 @@ export class FeeService {
     if (type !== TransactionType.BANK_TRANSFER) {
       return { fee_kobo: 0, vat_kobo: 0, stamp_duty_kobo: 0 };
     }
-    const charge = bankChargeEstimate(amountKobo, this.live().schedule);
+    const { schedule } = this.live();
+    const charge = bankChargeEstimate(amountKobo, schedule);
     return {
       fee_kobo: charge.fee_kobo,
       vat_kobo: charge.vat_kobo,
-      stamp_duty_kobo: stampDutyEstimateKobo(type, amountKobo),
+      stamp_duty_kobo: stampDutyEstimateKobo(type, amountKobo, schedule),
     };
   }
 

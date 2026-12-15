@@ -25,6 +25,8 @@ export interface PricingActor {
 @Schema({
   collection: 'pricing_versions',
   timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' },
+  // Keep empty objects (no provider overrides yet) as they were approved.
+  minimize: false,
 })
 export class PricingVersion {
   /** 1, 2, 3… */

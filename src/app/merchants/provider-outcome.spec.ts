@@ -4,6 +4,7 @@ import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import {
   UnconfirmedTransferError,
   classifyProviderFailure,
+  safeHavenChargesKobo,
   statusFromQuery,
 } from './provider-outcome';
 
@@ -126,5 +127,24 @@ describe('statusFromQuery', () => {
     expect(statusFromQuery({ responseCode: '25' })).toBe('pending');
     expect(statusFromQuery({})).toBe('pending');
     expect(statusFromQuery(null)).toBe('pending');
+  });
+});
+
+describe('safeHavenChargesKobo', () => {
+  it('reads SafeHaven’s fee, VAT and stamp duty from its answer, in kobo', () => {
+    expect(
+      safeHavenChargesKobo({
+        status: 'Completed',
+        fees: 10,
+        vat: 0.75,
+        stampDuty: '50',
+      }),
+    ).toEqual({ fee_kobo: 1_000, vat_kobo: 75, stamp_duty_kobo: 5_000 });
+  });
+
+  it('is null when the answer carries none of them', () => {
+    expect(safeHavenChargesKobo({ status: 'Completed' })).toBeNull();
+    expect(safeHavenChargesKobo(null)).toBeNull();
+    expect(safeHavenChargesKobo('Completed')).toBeNull();
   });
 });

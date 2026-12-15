@@ -5,7 +5,7 @@ import type { Model } from 'mongoose';
 import { PricingService } from './pricing.service';
 import {
   DEFAULT_SCHEDULE,
-  HARD_LIMITS,
+  LEGACY_SECTIONS,
   validateSchedule,
   type PricingSchedule,
 } from './pricing-schedule';
@@ -15,6 +15,7 @@ import {
   PricingVersionStatus,
   type PricingVersionDocument,
 } from './schemas/pricing-version.schema';
+import { Setting, SettingSchema } from '../master/settings/schemas/setting.schema';
 import { giftFeeKobo, priceTransfer, TransferPricingTier } from '../merchants/transfer-pricing';
 
 const PROPOSER = { id: 'admin-1', email: 'ada@bridgepay.com.ng' };
@@ -40,6 +41,7 @@ describe('PricingService (integration)', () => {
         MongooseModule.forRoot(mongod.getUri('bridgepay_pricing_test')),
         MongooseModule.forFeature([
           { name: PricingVersion.name, schema: PricingVersionSchema },
+          { name: Setting.name, schema: SettingSchema },
         ]),
       ],
       providers: [PricingService],
@@ -100,7 +102,7 @@ describe('PricingService (integration)', () => {
     });
     const before = pricing.current();
     expect(
-      priceTransfer(1_000_000, { internal: false, tier: TransferPricingTier.TIER_1 }, before.schedule)
+      priceTransfer(500_000, { internal: false, tier: TransferPricingTier.TIER_1 }, before.schedule)
         .bridgepay_fee_kobo,
     ).toBe(500);
 
@@ -108,7 +110,7 @@ describe('PricingService (integration)', () => {
     const after = pricing.current();
     expect(after.version).toBe(2);
     expect(
-      priceTransfer(1_000_000, { internal: false, tier: TransferPricingTier.TIER_1 }, after.schedule)
+      priceTransfer(500_000, { internal: false, tier: TransferPricingTier.TIER_1 }, after.schedule)
         .bridgepay_fee_kobo,
     ).toBe(700);
   });
@@ -152,7 +154,7 @@ describe('PricingService (integration)', () => {
 
   it('refuses a schedule that is not valid, saying what is wrong', async () => {
     const bad = raisedTier1();
-    bad.interbank_bridgepay_fee.tier_1[0].fee_kobo = 500_000; // ₦5,000 typed for ₦5
+    bad.interbank_bridgepay_fee.tier_1[0].fee_kobo = -500; // a minus sign typed in
     await expect(
       pricing.propose(PROPOSER, { schedule: bad, note: 'Typo' }),
     ).rejects.toThrow(/not valid/);
@@ -189,6 +191,40 @@ describe('PricingService (integration)', () => {
     );
   });
 
+  it('prices an older version\'s missing sections as they were, and proposes the sheet once', async () => {
+    await versions.deleteMany({});
+    // A database priced before 15 Dec 2026: only the old sections.
+    const old = {
+      interbank_bridgepay_fee: DEFAULT_SCHEDULE.interbank_bridgepay_fee,
+      bank_charge_estimate: DEFAULT_SCHEDULE.bank_charge_estimate,
+      book_transfer: { free_up_to_kobo: 1_000_00, fee_kobo: 5_00 },
+      gift: { rate_bps: 100, cap_kobo: 200_00 },
+    };
+    await versions.create({
+      version: 1,
+      status: PricingVersionStatus.APPROVED,
+      schedule: old,
+      effective_from: new Date(0),
+      proposed_by: { id: 'system', email: null },
+    });
+    await pricing.onModuleInit();
+    const live = pricing.current().schedule;
+    expect(pricing.current().version).toBe(1);
+    expect(live.payment_links.ngn_transfer).toEqual(LEGACY_SECTIONS.payment_links.ngn_transfer);
+    expect(live.referral).toEqual(LEGACY_SECTIONS.referral);
+    expect(live.gift).toEqual({ status: 'active', rate_bps: 100, cap_kobo: 200_00 });
+
+    const pending = await versions.find({ status: PricingVersionStatus.PENDING }).lean();
+    expect(pending).toHaveLength(1);
+    expect(pending[0].proposed_by).toMatchObject({ id: 'system' });
+    expect(pending[0].schedule).toEqual(DEFAULT_SCHEDULE);
+
+    // Rejected, it is not proposed again on the next start.
+    await pricing.reject(APPROVER, String(pending[0]._id), 'Not yet');
+    await pricing.onModuleInit();
+    expect(await versions.countDocuments({ status: PricingVersionStatus.PENDING })).toBe(0);
+  });
+
   it('changes a limit only once a second admin approves it', async () => {
     const s = structuredClone(DEFAULT_SCHEDULE);
     s.transfer_limits.tier_2.daily_kobo = 2_000_000_00; // ₦2M
@@ -214,37 +250,44 @@ describe('validateSchedule', () => {
 
   it('needs every amount priced and bands in order', () => {
     const s = structuredClone(DEFAULT_SCHEDULE);
-    s.interbank_bridgepay_fee.tier_3[4].up_to_kobo = 30_000_000_00;
+    s.interbank_bridgepay_fee.tier_3[6].up_to_kobo = 30_000_000_00;
     s.bank_charge_estimate[1].up_to_kobo = 10;
     const errors = validateSchedule(s).join(' ');
     expect(errors).toMatch(/tier_3: the last band must have no top/);
     expect(errors).toMatch(/bank_charge_estimate\[1\]: "up to" must be/);
   });
 
-  it('holds every fee under its hard ceiling', () => {
+  it('has no ceilings: any price a Super Admin approves goes', () => {
     const s = structuredClone(DEFAULT_SCHEDULE);
-    s.gift.rate_bps = HARD_LIMITS.gift_rate_bps + 1;
-    s.book_transfer.fee_kobo = HARD_LIMITS.book_fee_kobo + 1;
-    s.bank_charge_estimate[0].vat_kobo = 500; // more than 7.5% of ₦10
+    s.gift.rate_bps = 500;
+    s.gift.cap_kobo = 10_000_00;
+    s.book_transfer.fee_kobo = 100_00;
+    s.interbank_bridgepay_fee.tier_3[6].fee_kobo = 500_00;
+    s.transfer_limits.tier_3.single_kobo = 50_000_000_00;
+    s.transfer_limits.tier_3.daily_kobo = 100_000_000_00;
+    expect(validateSchedule(s)).toEqual([]);
+  });
+
+  it('refuses only what cannot be worked out', () => {
+    const s = structuredClone(DEFAULT_SCHEDULE);
+    s.gift.rate_bps = 10_001; // over 100%
+    s.book_transfer.fee_kobo = -1;
+    s.payment_links.ngn_transfer.cap_minor = 5;
+    s.payment_links.ngn_transfer.min_minor = 10;
+    s.payment_assistant.tiers[4].max = 2_000;
+    s.bills.categories.cable.customer_share_bps = 12_000;
+    s.referral.ends_after_months = 6;
+    s.transfer_limits.tier_1.single_kobo = s.transfer_limits.tier_1.daily_kobo + 1;
+    s.transfer_limits.tier_0.daily_kobo = 0; // 0 is never "no limit"
     const errors = validateSchedule(s).join(' ');
     expect(errors).toMatch(/gift.rate_bps/);
     expect(errors).toMatch(/book_transfer.fee_kobo/);
-    expect(errors).toMatch(/bank_charge_estimate\[0\]: VAT/);
-  });
-
-  it('holds transfer limits under the platform ceiling, and sane', () => {
-    const s = structuredClone(DEFAULT_SCHEDULE);
-    s.transfer_limits.tier_3.single_kobo = HARD_LIMITS.personal_single_kobo + 1;
-    s.transfer_limits.tier_3.daily_kobo = HARD_LIMITS.personal_daily_kobo + 1;
-    s.transfer_limits.tier_1.single_kobo = s.transfer_limits.tier_1.daily_kobo + 1;
-    s.transfer_limits.tier_0.daily_kobo = 0; // 0 is never "no limit"
-    s.transfer_limits.business_3.single_kobo = HARD_LIMITS.business_single_kobo + 1;
-    const errors = validateSchedule(s).join(' ');
-    expect(errors).toMatch(/transfer_limits.tier_3.single_kobo/);
-    expect(errors).toMatch(/transfer_limits.tier_3.daily_kobo/);
+    expect(errors).toMatch(/payment_links.ngn_transfer: the cap can't be below/);
+    expect(errors).toMatch(/payment_assistant.tiers: the last tier must have no top/);
+    expect(errors).toMatch(/bills.categories.cable.customer_share_bps/);
+    expect(errors).toMatch(/referral: whole months/);
     expect(errors).toMatch(/transfer_limits.tier_1: one transfer can't be more/);
     expect(errors).toMatch(/transfer_limits.tier_0.daily_kobo/);
-    expect(errors).toMatch(/transfer_limits.business_3.single_kobo/);
   });
 
   it('matches the PRD limits for personal tiers', () => {
@@ -257,6 +300,6 @@ describe('validateSchedule', () => {
 
   it('works the gift fee from basis points', () => {
     expect(giftFeeKobo(500_000)).toBe(5_000); // 1% of ₦5,000
-    expect(giftFeeKobo(100_000_000)).toBe(20_000); // capped at ₦200
+    expect(giftFeeKobo(100_000_000)).toBe(50_000); // capped at ₦500
   });
 });

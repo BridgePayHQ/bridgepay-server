@@ -207,6 +207,8 @@ describe('WithdrawalsService', () => {
       // Tier 1, ₦1,000: ₦10 bank fee + ₦0.75 VAT + ₦5 BridgePay fee.
       expect(quote.fee_kobo).toBe(1575);
       expect(quote.total_debit_kobo).toBe(101575);
+      // Below ₦10,000: no stamp duty expected.
+      expect(quote.stamp_duty_kobo).toBe(0);
       const [saved] = quoteModel.create.mock.calls[0] as [
         { fee_breakdown: Record<string, unknown> },
       ];
@@ -222,6 +224,20 @@ describe('WithdrawalsService', () => {
         account_last4: '6789',
         verified: true,
       });
+    });
+
+    it('shows the stamp duty SafeHaven is expected to take, outside the fee', async () => {
+      purposeModel.findOne.mockResolvedValue({
+        _id: purposeId,
+        name: 'General',
+        balance_kobo: 5_000_000,
+      });
+      const quote = await service.quote('staff', {
+        ...input,
+        amount_kobo: 1_000_000,
+      });
+      expect(quote.stamp_duty_kobo).toBe(5_000);
+      expect(quote.total_debit_kobo).toBe(1_000_000 + quote.fee_kobo);
     });
 
     it('counts the fee when checking the available balance', async () => {
@@ -343,6 +359,32 @@ describe('WithdrawalsService', () => {
       expect(result.reference).toMatch(/^BPW-/);
     });
 
+    it('keeps SafeHaven’s actual charges from its answer for the receipt', async () => {
+      config.SAFEHAVEN_MOCK_ENABLED = 'false';
+      quoteModel.findOne.mockResolvedValue(freshQuote());
+      transfers.nameEnquiry.mockResolvedValue({
+        sessionId: 'sess',
+        accountName: 'GRACE CHAPEL LAGOS',
+      });
+      transfers.transfer.mockResolvedValue({
+        status: 'Completed',
+        sessionId: 'sess-out',
+        reference: 'SH-1',
+        fees: 10,
+        vat: 0.75,
+        stampDuty: 50,
+      });
+
+      const result = await service.create('staff', dto, 'idem-charges');
+
+      expect(result.status).toBe('completed');
+      expect(result.safehaven_charges).toEqual({
+        fee_kobo: 1_000,
+        vat_kobo: 75,
+        stamp_duty_kobo: 5_000,
+      });
+    });
+
     it('refunds the purpose and fails the withdrawal when the bank refuses the transfer', async () => {
       config.SAFEHAVEN_MOCK_ENABLED = 'false';
       quoteModel.findOne.mockResolvedValue(freshQuote());
@@ -370,6 +412,44 @@ describe('WithdrawalsService', () => {
       expect(audit.log).toHaveBeenCalledWith(
         expect.objectContaining({ outcome: 'failed' }),
       );
+    });
+  });
+
+  describe('applyProviderStatus', () => {
+    it('saves the charges a status query reports when it completes a payout', async () => {
+      const withdrawal = doc({
+        _id: new Types.ObjectId(),
+        merchant_id: merchantId.toString(),
+        amount_kobo: 100000,
+        beneficiary: { bank_name: 'GTBank', account_number: '0123456789' },
+        reference: 'BPW-Q',
+        purpose_id: purposeId.toString(),
+        status: WithdrawalStatus.PROCESSING,
+        total_debit_kobo: 101500,
+        safehaven_charges: null,
+      });
+
+      await service.applyProviderStatus(
+        withdrawal as unknown as Parameters<typeof service.applyProviderStatus>[0],
+        'Completed',
+        'status query',
+        {
+        status: 'Completed',
+        fees: 10,
+        vat: 0.75,
+        stampDuty: 0,
+        },
+      );
+
+      expect(withdrawalModel.updateOne).toHaveBeenCalledWith(
+        { _id: withdrawal._id },
+        {
+          $set: {
+            safehaven_charges: { fee_kobo: 1_000, vat_kobo: 75, stamp_duty_kobo: 0 },
+          },
+        },
+      );
+      expect(withdrawal.status).toBe(WithdrawalStatus.COMPLETED);
     });
   });
 

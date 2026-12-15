@@ -1,23 +1,23 @@
 import { TierLevel } from '../master/kyc/schemas/tier.schema';
+import type { PricingSchedule } from '../pricing/pricing-schedule';
 
 /**
  * Referral commission, from BridgePay's pricing sheet ("REFERRAL COMMISSION
  * SHEET"): a share of BridgePay's fee on the referred account's interbank
  * transfers, for referred individual and business accounts alike.
  *
- * - 10% for the first 6 months after the referral starts (the referee's
- *   first transfer), then 5% until 12 months, then nothing.
+ * - The rates and months are the Pricing page's `referral` section (the
+ *   sheet of 15 Dec 2026: 10% for months 1–12, then 5% until month 24),
+ *   fixed on a referral when it starts (the referee's first transfer). A
+ *   price change applies to new referrals only.
  * - Only while the referred user is Tier 2 or 3 ("COMMISSION system only
  *   triggers for tier 2 and 3 users").
  *
- * These terms apply to every referral, including ones that started under
- * the earlier terms (12 + 12 months, 15% / 7% for institutions):
- * ReferralTermsMigration moves their dates on start-up.
+ * Referrals started before then keep the terms they started on: 10% for 6
+ * months, then 5% until 12 (their dates are already stored).
  */
 export const HOT_RATE = 0.1;
 export const LOYALTY_RATE = 0.05;
-export const STEP_DOWN_AFTER_MONTHS = 6;
-export const EXPIRES_AFTER_MONTHS = 12;
 
 const EARNING_TIERS = new Set<TierLevel>([
   TierLevel.TIER_2,
@@ -47,12 +47,20 @@ export function addMonths(from: Date, months: number): Date {
   return d;
 }
 
-export function referralDates(activatedAt: Date): {
+/** A new referral's terms, fixed from the schedule in force when it starts. */
+export function referralTerms(
+  activatedAt: Date,
+  terms: PricingSchedule['referral'],
+): {
   step_down_at: Date;
   expires_at: Date;
+  first_rate: number;
+  second_rate: number;
 } {
   return {
-    step_down_at: addMonths(activatedAt, STEP_DOWN_AFTER_MONTHS),
-    expires_at: addMonths(activatedAt, EXPIRES_AFTER_MONTHS),
+    step_down_at: addMonths(activatedAt, terms.first_months),
+    expires_at: addMonths(activatedAt, terms.ends_after_months),
+    first_rate: terms.first_rate_bps / 10_000,
+    second_rate: terms.second_rate_bps / 10_000,
   };
 }

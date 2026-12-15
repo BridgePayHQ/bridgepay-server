@@ -324,7 +324,7 @@ export class AdminMerchantsController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      "Sweep this organisation's earned fees to the revenue account now (normally daily at 02:00)",
+      "Sweep this organisation's earned fees to the revenue account now (normally swept as each fee is earned, with a 10-minute backfill)",
   })
   @ResponseMessage('Fee sweep run')
   async sweepFees(@Param('id') id: string) {

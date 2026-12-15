@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { Types } from 'mongoose';
 import { PayLinkPayment } from '../schemas/pay-link-payment.schema';
 import { DonationsService } from './donations.service';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { MerchantsService } from './merchants.service';
 import { MerchantActivityService } from './merchant-activity.service';
 import { MerchantNotificationsService } from './merchant-notifications.service';
@@ -85,6 +86,7 @@ describe('DonationsService', () => {
       end: new Date('2026-09-30T23:00:00Z'),
     })),
   };
+  const events = { emit: jest.fn() };
   let service: DonationsService;
 
   beforeEach(async () => {
@@ -131,6 +133,7 @@ describe('DonationsService', () => {
           provide: getModelToken(PayLinkPayment.name),
           useValue: { findOne: () => ({ lean: () => Promise.resolve(null) }) },
         },
+        { provide: EventEmitter2, useValue: events },
       ],
     }).compile();
     service = moduleRef.get(DonationsService);
@@ -174,6 +177,11 @@ describe('DonationsService', () => {
       });
       expect(large.fee_kobo).toBe(0);
       expect(large.net_kobo).toBe(100_000_000);
+    });
+
+    it('asks for no instant fee sweep when a credit earns BridgePay nothing', async () => {
+      await service.record({ ...base, bankChargeKobo: 1_000 });
+      expect(events.emit).not.toHaveBeenCalled();
     });
 
     it('falls back to General when the purpose is missing or unknown', async () => {

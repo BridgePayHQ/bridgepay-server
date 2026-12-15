@@ -65,12 +65,12 @@ This is `WithdrawalsService` (`withdrawals.service.ts`), used for both settlemen
 
 ### BridgePay's cut: the fee sweep
 
-`MerchantFeeSweepService` runs daily at 02:00 Lagos time, only when `MERCHANT_FEE_SWEEP_ENABLED=true`. It moves `min(owed, spare)` to `SAFEHAVEN_REVENUE_ACCOUNT`, where:
+`MerchantFeeSweepService` sweeps as soon as a fee is earned (a transfer or payout completes, or a gift carrying a BridgePay fee is credited), with a 10-minute backfill that retries anything missed. Always on when `SAFEHAVEN_REVENUE_ACCOUNT` is set (never with SafeHaven mocked). It moves `min(owed, spare)` to `SAFEHAVEN_REVENUE_ACCOUNT`, where:
 
 - `owed  = fees earned − fees already swept`
 - `spare = SafeHaven balance − Σ pockets − payouts in flight`
 
-So it never takes more than BridgePay earned, and never more than is actually spare. It skips while a move is in flight and doesn't bother below ₦1,000. **This is the only code that reads the real SafeHaven balance of a business account.**
+So it never takes more than BridgePay earned, and never more than is actually spare. It skips while a move is in flight, and doesn't ask SafeHaven for the balance when nothing is owed. No minimum. **This is the only code that reads the real SafeHaven balance of a business account.**
 
 ### Recovery and reconciliation
 

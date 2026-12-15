@@ -2,7 +2,14 @@ import {
   BILL_COMMISSION_SPLIT_KEY,
   isPlaceholderSplit,
 } from '../../../bills/bill-commission';
-import { Injectable, OnModuleInit, Logger, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  OnModuleInit,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
+import { PricingService } from '../../../pricing/pricing.service';
 
 export interface FeeTier {
   min: number;
@@ -21,12 +28,29 @@ const PLACEHOLDER_DEFAULTS: Record<string, ((value: unknown) => boolean) | undef
   [BILL_COMMISSION_SPLIT_KEY]: isPlaceholderSplit,
 };
 
+/**
+ * Fees that moved to the fee schedule (15 Dec 2026): changed only on the
+ * Pricing page, with a Super Admin's approval. Their old settings are kept,
+ * read once to price versions approved before then.
+ */
+const PRICED_KEYS = new Set([
+  'payment_request_fees',
+  'assistant_commission_rate',
+  BILL_COMMISSION_SPLIT_KEY,
+]);
+
+const movedToPricing = () =>
+  new ConflictException(
+    'Fees are set on the Pricing page now, and take effect once a Super Admin approves them.',
+  );
+
 @Injectable()
 export class SettingsService implements OnModuleInit {
   private readonly logger = new Logger(SettingsService.name);
 
   constructor(
     @InjectModel(Setting.name) private readonly settingModel: Model<SettingDocument>,
+    private readonly pricing: PricingService,
   ) {}
 
   async onModuleInit() {
@@ -101,6 +125,7 @@ export class SettingsService implements OnModuleInit {
   }
 
   async updateSetting(key: string, value: Record<string, any>): Promise<Setting> {
+    if (PRICED_KEYS.has(key)) throw movedToPricing();
     const updatedSetting = await this.settingModel.findOneAndUpdate(
       { key },
       { $set: { value } },
@@ -122,36 +147,27 @@ export class SettingsService implements OnModuleInit {
     return this.updateSetting('manual_rates', value);
   }
 
-  async getPaymentRequestFees(): Promise<FeeTier[]> {
-    const setting = await this.getSettingByKey('payment_request_fees');
-    return setting.value as FeeTier[];
+  /** The Payment Assistant fee tiers in force (the Pricing page). */
+  getPaymentRequestFees(): Promise<FeeTier[]> {
+    return Promise.resolve(
+      this.pricing.current().schedule.payment_assistant.tiers,
+    );
   }
 
-  async updatePaymentRequestFees(tiers: FeeTier[]): Promise<Setting> {
-    const updated = await this.settingModel.findOneAndUpdate(
-      { key: 'payment_request_fees' },
-      { $set: { value: tiers } },
-      { new: true, runValidators: true },
-    ).exec();
-    if (!updated) {
-      throw new NotFoundException('Setting with key payment_request_fees not found');
-    }
-    return updated;
+  updatePaymentRequestFees(): Promise<Setting> {
+    return Promise.reject(movedToPricing());
   }
 
-  async getAssistantCommissionRate(): Promise<number> {
-    try {
-      const setting = await this.getSettingByKey('assistant_commission_rate');
-      const value = setting.value as { rate?: number };
-      const rate = typeof value?.rate === 'number' ? value.rate : 0.25;
-      return Math.min(1, Math.max(0, rate));
-    } catch {
-      return 0.25;
-    }
+  /** The assistant's share of the service fee (0–1), from the Pricing page. */
+  getAssistantCommissionRate(): Promise<number> {
+    return Promise.resolve(
+      this.pricing.current().schedule.payment_assistant
+        .assistant_commission_bps / 10_000,
+    );
   }
 
-  async updateAssistantCommissionRate(rate: number): Promise<Setting> {
-    return this.updateSetting('assistant_commission_rate', { rate });
+  updateAssistantCommissionRate(): Promise<Setting> {
+    return Promise.reject(movedToPricing());
   }
 
   async fetchOpenMarketRates(): Promise<Record<string, number>> {

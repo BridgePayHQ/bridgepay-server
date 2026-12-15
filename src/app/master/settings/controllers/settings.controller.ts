@@ -69,7 +69,8 @@ export class SettingsController {
   async updatePaymentRequestFees(
     @Body() dto: UpdatePaymentRequestFeesDto,
   ) {
-    return this.settingsService.updatePaymentRequestFees(dto.value);
+    void dto;
+    return this.settingsService.updatePaymentRequestFees();
   }
 
   @Get('assistant-commission')
@@ -89,7 +90,8 @@ export class SettingsController {
   @ApiOperation({ summary: 'Update assistant commission rate (0–1 decimal)' })
   @ResponseMessage('Assistant commission rate updated successfully')
   async updateAssistantCommissionRate(@Body() dto: UpdateAssistantCommissionDto) {
-    return this.settingsService.updateAssistantCommissionRate(dto.rate);
+    void dto;
+    return this.settingsService.updateAssistantCommissionRate();
   }
 
   @Get(':key')

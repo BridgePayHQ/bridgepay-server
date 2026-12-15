@@ -31,7 +31,11 @@ import {
   ResolveTransferRecipientDto,
 } from '../dtos/transfers.dto';
 import { MOCK_BANKS } from '../mock-banks';
-import { priceTransfer, pricingTierForLevel } from '../transfer-pricing';
+import {
+  priceTransfer,
+  pricingTierForLevel,
+  stampDutyEstimateKobo,
+} from '../transfer-pricing';
 import { PricingService } from '../../pricing/pricing.service';
 import { logoFor } from '../bank-logos';
 import { assertRole, CAN_MOVE_MONEY } from '../merchant-roles';
@@ -206,6 +210,13 @@ export class MerchantTransfersService {
       fee_kobo: feeKobo,
       fee_breakdown: feeBreakdown,
       total_debit_kobo: totalKobo,
+      /**
+       * Estimate of the stamp duty SafeHaven takes on top (interbank only):
+       * for display, not part of fee_kobo or total_debit_kobo.
+       */
+      stamp_duty_kobo: stampDutyEstimateKobo(dto.amount_kobo, schedule, {
+        internal,
+      }),
       beneficiary: {
         bank_name: beneficiary.bank_name,
         account_name: beneficiary.account_name,

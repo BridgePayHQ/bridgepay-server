@@ -1,4 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import {
+  FEE_COLLECTED_EVENT,
+  type FeeCollectedPayload,
+} from '../../transfers/fee-sweep.events';
+import { PricingService } from '../../pricing/pricing.service';
 import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { Cron, CronExpression } from '@nestjs/schedule';
@@ -20,11 +26,9 @@ import {
   nextStatusCheckAt,
 } from '../../merchants/services/merchant-ledger-recovery.service';
 import { isPrepaid, readVasOutcome } from '../bills.util';
-import { SettingsService } from '../../master/settings/services/settings.service';
 import {
-  BILL_COMMISSION_SPLIT_KEY,
   customerShareFor,
-  readSplit,
+  splitFromSchedule,
   splitCommission,
   type BillCommissionSplit,
 } from '../bill-commission';
@@ -56,7 +60,8 @@ export class BillSettlementService {
     private readonly ledger: WalletLedgerService,
     private readonly safeHavenService: SafeHavenService,
     private readonly notificationService: NotificationService,
-    private readonly settingsService: SettingsService,
+    private readonly pricing: PricingService,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
 
   /** Acts on a SafeHaven answer. A pending answer changes nothing. */
@@ -115,6 +120,12 @@ export class BillSettlementService {
         },
       },
     );
+    // BridgePay's share goes to the revenue account now.
+    if (bridgepayKobo > 0) {
+      this.eventEmitter.emit(FEE_COLLECTED_EVENT, {
+        transaction_id: String(tx._id),
+      } satisfies FeeCollectedPayload);
+    }
     if (amounts && amounts.commissionKobo > 0) {
       this.logger.log(
         `Bill ${tx.reference}: SafeHaven debited ${formatKobo(amounts.debitedKobo)} for ${formatKobo(tx.amount)}; commission ${formatKobo(amounts.commissionKobo)} = cashback ${formatKobo(cashbackKobo)} + BridgePay ${formatKobo(bridgepayKobo)}`,
@@ -191,13 +202,9 @@ export class BillSettlementService {
     return splitCommission(commissionKobo, share);
   }
 
+  /** The split in force (the Pricing page's Bills section). */
   private async commissionSplit(): Promise<BillCommissionSplit> {
-    try {
-      const setting = await this.settingsService.getSettingByKey(BILL_COMMISSION_SPLIT_KEY);
-      return readSplit(setting.value);
-    } catch {
-      return readSplit(null);
-    }
+    return Promise.resolve(splitFromSchedule(this.pricing.current().schedule.bills));
   }
 
   /** Only for a payment that certainly did not take the customer's money. */

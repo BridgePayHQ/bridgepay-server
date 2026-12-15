@@ -1,4 +1,5 @@
 import { Test } from '@nestjs/testing';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { ConfigService } from '@nestjs/config';
 import { getModelToken } from '@nestjs/mongoose';
 import { NotFoundException } from '@nestjs/common';
@@ -83,6 +84,7 @@ describe('GivingService: who donors can find and give to', () => {
       providers: [
         pricingStubProvider,
         GivingService,
+        { provide: EventEmitter2, useValue: { emit: jest.fn() } },
         { provide: getModelToken(User.name), useValue: userModel },
         { provide: getModelToken(Account.name), useValue: accountModel },
         {
@@ -344,11 +346,11 @@ describe('GivingService: who donors can find and give to', () => {
       );
     });
 
-    it('caps the donor’s fee at ₦200', () => {
+    it('caps the donor’s fee at ₦500', () => {
       expect(service.giftFee(10_000_000)).toEqual({
         amount_kobo: 10_000_000,
-        fee_kobo: 20_000,
-        total_kobo: 10_020_000,
+        fee_kobo: 50_000,
+        total_kobo: 10_050_000,
         pricing_version: 1,
       });
     });

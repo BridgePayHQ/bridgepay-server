@@ -37,7 +37,8 @@ import {
 } from './schemas/referral-earning.schema';
 import { ReferralService } from './services/referral.service';
 import { CommissionService } from './services/commission.service';
-import { referralDates } from './referral-terms';
+import { referralTerms } from './referral-terms';
+import { DEFAULT_SCHEDULE } from '../pricing/pricing-schedule';
 
 describe('Business referrals (integration)', () => {
   let mongod: MongoMemoryServer;
@@ -229,7 +230,7 @@ describe('Business referrals (integration)', () => {
         referral_code: 'x',
         status: ReferralStatus.ACTIVE,
         activated_at: started,
-        ...referralDates(started),
+        ...referralTerms(started, DEFAULT_SCHEDULE.referral),
       });
     const transfer = async (
       merchantId: string,

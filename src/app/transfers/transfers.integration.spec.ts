@@ -81,8 +81,11 @@ jest.setTimeout(120_000);
 
 const PIN = '1234';
 const naira = (n: number) => Math.round(n * 100);
-/** Tier 1 bank transfer ≤ ₦1M: BridgePay fee ₦5; book transfer: ₦5. */
-const BP_FEE = naira(5);
+/**
+ * BridgePay's fee on the transfers below (the 15 Dec 2026 sheet): ₦10 on a
+ * ₦10,000 bank transfer, and ₦10 on a ₦6,000 book transfer (free to ₦5,000).
+ */
+const BP_FEE = naira(10);
 /** SafeHaven NIP charge estimate (≤ ₦1M): ₦10 + ₦0.75 VAT. */
 const SH_HOLD = 1_075;
 const REVENUE = '0000000001';
@@ -527,8 +530,8 @@ describe('Consumer transfers (integration)', () => {
 
     const t = await pendingTransfer(userId, 70_000, { type: 'bank' });
     mockUserTransfer(() => Promise.resolve({ status: 'Completed', fees: 10, vat: 0.75 }));
-    // Tier 1, ₦50,001 – ₦200,000: BridgePay's fee is ₦10 (pricing sheet).
-    const needed = naira(70_000) + naira(10) + SH_HOLD;
+    // ₦50,001 – ₦200,000: BridgePay's fee is ₦20 (pricing sheet, 15 Dec 2026).
+    const needed = naira(70_000) + naira(20) + SH_HOLD;
     const err = await confirm(userId, t).catch((e: BaseException) => e);
     expect((err as BaseException).errorCode).toBe(ErrorCodes.INSUFFICIENT_FUNDS);
     expect((err as BaseException).details).toEqual({
@@ -589,7 +592,7 @@ describe('Consumer transfers (integration)', () => {
   it('book transfer: the recipient is credited once (by a sync), with the BPT-CR record written first', async () => {
     const sender = await makeUser(20_000);
     const recipient = await makeUser(0);
-    const t = await pendingTransfer(sender.userId, 3_000, {
+    const t = await pendingTransfer(sender.userId, 6_000, {
       type: 'book',
       recipientId: recipient.userId,
       accountNumber: recipient.accountNumber,
@@ -597,25 +600,25 @@ describe('Consumer transfers (integration)', () => {
     mockUserTransfer(() => Promise.resolve({ status: 'Completed', fees: 0 }));
     const res = await confirm(sender.userId, t);
     expect(res.status).toBe(TransactionStatus.COMPLETED);
-    expect(await balance(recipient.userId)).toBe(naira(3_000));
-    expect(await balance(sender.userId)).toBe(naira(20_000) - naira(3_000) - BP_FEE);
+    expect(await balance(recipient.userId)).toBe(naira(6_000));
+    expect(await balance(sender.userId)).toBe(naira(20_000) - naira(6_000) - BP_FEE);
     const credit = await txModel
       .findOne({ reference: t.reference.replace('BPT-DR-', 'BPT-CR-') })
       .lean();
     expect(credit?.status).toBe(TransactionStatus.COMPLETED);
-    expect(credit?.balance).toBe(naira(3_000));
+    expect(credit?.balance).toBe(naira(6_000));
 
     // Finalising again (a replay) credits nobody.
     await txModel.updateOne({ _id: t._id }, { $set: { 'meta.settlement': 'open' } });
     await settlement.finalise(t._id, null);
-    expect(await balance(recipient.userId)).toBe(naira(3_000));
-    expect(await balance(sender.userId)).toBe(naira(20_000) - naira(3_000) - BP_FEE);
+    expect(await balance(recipient.userId)).toBe(naira(6_000));
+    expect(await balance(sender.userId)).toBe(naira(20_000) - naira(6_000) - BP_FEE);
   });
 
   it('book transfer: a credit webhook arriving mid-transfer does not double-credit or release', async () => {
     const sender = await makeUser(20_000);
     const recipient = await makeUser(0);
-    const t = await pendingTransfer(sender.userId, 3_000, {
+    const t = await pendingTransfer(sender.userId, 6_000, {
       type: 'book',
       recipientId: recipient.userId,
       accountNumber: recipient.accountNumber,
@@ -626,7 +629,7 @@ describe('Consumer transfers (integration)', () => {
       shMove(null, recipient.accountNumber, 0);
       await txModel.create({
         user_id: recipient.userId,
-        amount: naira(3_000),
+        amount: naira(6_000),
         currency_code: 'NGN',
         reference: p.paymentReference.replace('BPT-DR-', 'BPT-CR-'),
         type: TransactionType.BANK_TRANSFER,
@@ -639,14 +642,14 @@ describe('Consumer transfers (integration)', () => {
     const res = await confirm(sender.userId, t);
     expect(res.status).toBe(TransactionStatus.COMPLETED);
     await walletLedger.syncMaster(recipient.userId);
-    expect(await balance(recipient.userId)).toBe(naira(3_000));
-    expect(await balance(sender.userId)).toBe(naira(20_000) - naira(3_000) - BP_FEE);
+    expect(await balance(recipient.userId)).toBe(naira(6_000));
+    expect(await balance(sender.userId)).toBe(naira(20_000) - naira(6_000) - BP_FEE);
   });
 
   it('book transfer with no definite answer: nobody is credited until SafeHaven confirms', async () => {
     const sender = await makeUser(20_000);
     const recipient = await makeUser(0);
-    const t = await pendingTransfer(sender.userId, 3_000, {
+    const t = await pendingTransfer(sender.userId, 6_000, {
       type: 'book',
       recipientId: recipient.userId,
       accountNumber: recipient.accountNumber,
@@ -655,15 +658,15 @@ describe('Consumer transfers (integration)', () => {
     const res = await confirm(sender.userId, t);
     expect(res.status).toBe(TransactionStatus.PROCESSING);
     expect(await balance(recipient.userId)).toBe(0);
-    expect(await balance(sender.userId)).toBe(naira(20_000) - naira(3_000) - BP_FEE);
+    expect(await balance(sender.userId)).toBe(naira(20_000) - naira(6_000) - BP_FEE);
 
-    shMove(sender.accountNumber, recipient.accountNumber, naira(3_000));
+    shMove(sender.accountNumber, recipient.accountNumber, naira(6_000));
     sh.getStatus.mockResolvedValueOnce({ status: 'Completed', fees: 0 });
     await settlement.recoverProcessing(later(60));
     expect(sh.getStatus).toHaveBeenCalledWith({ paymentReference: t.reference });
-    expect(await balance(recipient.userId)).toBe(naira(3_000));
+    expect(await balance(recipient.userId)).toBe(naira(6_000));
     expect((await tx(t._id)).status).toBe(TransactionStatus.COMPLETED);
-    expect(await balance(sender.userId)).toBe(naira(20_000) - naira(3_000) - BP_FEE);
+    expect(await balance(sender.userId)).toBe(naira(20_000) - naira(6_000) - BP_FEE);
   });
 
   // ─── Lost answers on live SafeHaven (12 Nov 2026) ────────────────────────

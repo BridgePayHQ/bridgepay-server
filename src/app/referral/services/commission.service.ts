@@ -89,9 +89,13 @@ export class CommissionService {
       referral.step_down_at != null && now >= referral.step_down_at;
 
     // One rate for every referrer (the sheet has no institution rate).
+    // The rates fixed when it started; 10% / 5% for referrals before them.
     return isSteppedDown
-      ? { rate: LOYALTY_RATE, period: CommissionPeriod.LOYALTY }
-      : { rate: HOT_RATE, period: CommissionPeriod.HOT };
+      ? {
+          rate: referral.second_rate ?? LOYALTY_RATE,
+          period: CommissionPeriod.LOYALTY,
+        }
+      : { rate: referral.first_rate ?? HOT_RATE, period: CommissionPeriod.HOT };
   }
 
   /**

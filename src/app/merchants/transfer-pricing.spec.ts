@@ -4,7 +4,9 @@ import {
   giftFeeKobo,
   priceTransfer,
   pricingTierForLevel,
+  stampDutyEstimateKobo,
 } from './transfer-pricing';
+import { DEFAULT_SCHEDULE } from '../pricing/pricing-schedule';
 
 const NAIRA = 100;
 const { TIER_1, TIER_2, TIER_3 } = TransferPricingTier;
@@ -28,8 +30,8 @@ describe('transfer pricing (the pricing sheet)', () => {
     });
   });
 
-  describe('interbank, Tier 1', () => {
-    it('₦1 – ₦50,000: ₦10 + ₦0.75 VAT + ₦5 = ₦15.75', () => {
+  describe('interbank: the same price for every tier, by amount', () => {
+    it('₦1 – ₦5,000: ₦10 + ₦0.75 VAT + ₦5 = ₦15.75', () => {
       expect(interbank(1, TIER_1)).toEqual({
         tier: TIER_1,
         internal: false,
@@ -38,90 +40,50 @@ describe('transfer pricing (the pricing sheet)', () => {
         bridgepay_fee_kobo: 500,
         total_kobo: 1_575,
       });
-      expect(total(10_000, TIER_1)).toBe(1_575);
-      expect(total(10_001, TIER_1)).toBe(1_575);
-      expect(total(50_000, TIER_1)).toBe(1_575);
+      expect(total(5_000, TIER_1)).toBe(1_575);
     });
 
-    it('₦50,001 – ₦200,000: ₦20.75', () => {
-      expect(total(50_001, TIER_1)).toBe(2_075);
-      expect(total(200_000, TIER_1)).toBe(2_075);
-    });
-  });
-
-  describe('interbank, Tier 2', () => {
-    it('₦1 – ₦10,000: ₦15.75', () => {
-      expect(total(1, TIER_2)).toBe(1_575);
-      expect(total(10_000, TIER_2)).toBe(1_575);
-    });
-
-    it('₦10,001 – ₦50,000: ₦20.75', () => {
-      expect(total(10_001, TIER_2)).toBe(2_075);
-      expect(total(50_000, TIER_2)).toBe(2_075);
-    });
-
-    it('₦50,001 – ₦1M: ₦25.75', () => {
-      expect(total(50_001, TIER_2)).toBe(2_575);
-      expect(total(1_000_000, TIER_2)).toBe(2_575);
-    });
-  });
-
-  describe('interbank, Tier 3', () => {
-    it('₦15.75, ₦20.75 and ₦25.75 up to ₦1M', () => {
-      expect(total(10_000, TIER_3)).toBe(1_575);
-      expect(total(10_001, TIER_3)).toBe(2_075);
-      expect(total(50_000, TIER_3)).toBe(2_075);
-      expect(total(50_001, TIER_3)).toBe(2_575);
-      // The sheet's "₦50,001 – ₦100,000" row, confirmed as up to ₦1M.
-      expect(total(500_000, TIER_3)).toBe(2_575);
-      expect(total(1_000_000, TIER_3)).toBe(2_575);
+    const rows: [number, number, number][] = [
+      // [from, to, total in kobo]
+      [5_001, 10_000, 2_075],
+      [10_001, 50_000, 2_575],
+      [50_001, 200_000, 3_075],
+      [200_001, 1_000_000, 3_575],
+      [1_000_001, 2_500_000, 2_500 + 188 + 3_900],
+      [2_500_001, 25_000_000, 5_000 + 375 + 4_700],
+    ];
+    it.each(rows)('₦%s – ₦%s: %s kobo', (from, to, kobo) => {
+      for (const tier of [TIER_1, TIER_2, TIER_3]) {
+        expect(total(from, tier)).toBe(kobo);
+        expect(total(to, tier)).toBe(kobo);
+      }
     });
 
-    it('₦1M – ₦2.5M: ₦25 + ₦1.88 VAT + ₦25 = ₦51.88', () => {
-      expect(interbank(1_000_001, TIER_3)).toMatchObject({
-        bank_fee_kobo: 2_500,
-        vat_kobo: 188,
-        bridgepay_fee_kobo: 2_500,
-        total_kobo: 5_188,
-      });
-      expect(total(2_500_000, TIER_3)).toBe(5_188);
-    });
-
-    it('₦2.5M – ₦25M: ₦50 + ₦3.75 VAT + ₦30 = ₦83.75', () => {
-      expect(interbank(2_500_001, TIER_3)).toMatchObject({
-        bank_fee_kobo: 5_000,
-        vat_kobo: 375,
-        bridgepay_fee_kobo: 3_000,
-        total_kobo: 8_375,
-      });
-      expect(total(25_000_000, TIER_3)).toBe(8_375);
-    });
-  });
-
-  describe('above a tier’s own rows', () => {
-    it('falls through to Tier 3’s row for the amount', () => {
-      expect(bridgepayInterbankFeeKobo(TIER_1, 300_000 * NAIRA)).toBe(1_500);
-      expect(bridgepayInterbankFeeKobo(TIER_2, 2_000_000 * NAIRA)).toBe(2_500);
+    it('BridgePay’s own part: ₦5, ₦10, ₦15, ₦20, ₦25, ₦39, ₦47', () => {
+      const fees = [1, 5_001, 10_001, 50_001, 200_001, 1_000_001, 30_000_000].map(
+        (n) => bridgepayInterbankFeeKobo(TIER_2, n * NAIRA) / NAIRA,
+      );
+      expect(fees).toEqual([5, 10, 15, 20, 25, 39, 47]);
     });
   });
 
   describe('BridgePay to BridgePay', () => {
-    it('is free up to ₦1,000', () => {
+    it('is free up to ₦5,000', () => {
       expect(
-        priceTransfer(1_000 * NAIRA, { internal: true, tier: TIER_3 }).total_kobo,
+        priceTransfer(5_000 * NAIRA, { internal: true, tier: TIER_3 }).total_kobo,
       ).toBe(0);
     });
 
-    it('is ₦5 above ₦1,000, with no bank fee or VAT', () => {
+    it('is ₦10 above ₦5,000, with no bank fee or VAT', () => {
       expect(
-        priceTransfer(1_000 * NAIRA + 1, { internal: true, tier: TIER_1 }),
+        priceTransfer(5_000 * NAIRA + 1, { internal: true, tier: TIER_1 }),
       ).toEqual({
         tier: null,
         internal: true,
         bank_fee_kobo: 0,
         vat_kobo: 0,
-        bridgepay_fee_kobo: 500,
-        total_kobo: 500,
+        bridgepay_fee_kobo: 1_000,
+        total_kobo: 1_000,
       });
     });
   });
@@ -132,13 +94,38 @@ describe('transfer pricing (the pricing sheet)', () => {
       expect(giftFeeKobo(15_000 * NAIRA)).toBe(15_000);
     });
 
-    it('is capped at ₦200', () => {
-      expect(giftFeeKobo(20_000 * NAIRA)).toBe(20_000);
-      expect(giftFeeKobo(1_000_000 * NAIRA)).toBe(20_000);
+    it('is capped at ₦500', () => {
+      expect(giftFeeKobo(50_000 * NAIRA)).toBe(50_000);
+      expect(giftFeeKobo(1_000_000 * NAIRA)).toBe(50_000);
     });
 
     it('rounds to the kobo', () => {
       expect(giftFeeKobo(155)).toBe(2);
+    });
+  });
+
+  describe('stamp duty estimate (display only)', () => {
+    it('is ₦50 from ₦10,000 upward, none below, to another bank', () => {
+      expect(stampDutyEstimateKobo(9_999 * NAIRA)).toBe(0);
+      expect(stampDutyEstimateKobo(10_000 * NAIRA)).toBe(50 * NAIRA);
+      expect(stampDutyEstimateKobo(500_000 * NAIRA)).toBe(50 * NAIRA);
+    });
+
+    it('is never charged BridgePay to BridgePay', () => {
+      expect(
+        stampDutyEstimateKobo(500_000 * NAIRA, DEFAULT_SCHEDULE, {
+          internal: true,
+        }),
+      ).toBe(0);
+    });
+
+    it('follows the schedule', () => {
+      const schedule = {
+        ...DEFAULT_SCHEDULE,
+        stamp_duty: { from_kobo: 5_000 * NAIRA, fee_kobo: 75 * NAIRA },
+      };
+      expect(stampDutyEstimateKobo(4_999 * NAIRA, schedule)).toBe(0);
+      expect(stampDutyEstimateKobo(5_000 * NAIRA, schedule)).toBe(75 * NAIRA);
     });
   });
 });

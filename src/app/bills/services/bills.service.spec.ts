@@ -23,8 +23,55 @@ import {
   isPlaceholderSplit,
   expectedCommission,
   readSplit,
+  splitFromSchedule,
   splitCommission,
 } from '../bill-commission';
+
+import type { PricingSchedule } from '../../pricing/pricing-schedule';
+import { DEFAULT_SCHEDULE } from '../../pricing/pricing-schedule';
+
+/**
+ * The Bills section of the fee schedule, from a value shaped like the old
+ * `bill_commission_split` setting, so each test can say what is in force.
+ */
+function billsPricing() {
+  let value: Record<string, unknown> = { enabled: false };
+  const bills = (): PricingSchedule['bills'] => {
+    const share = typeof value.customer_share === 'number' ? value.customer_share : 0.5;
+    const overrides = (value.overrides ?? {}) as Record<string, number>;
+    const expected = (value.expected_rates ?? {}) as Record<string, number>;
+    const bps = (n: number) => Math.round(n * 10_000);
+    return {
+      status: 'active',
+      cashback_enabled: value.enabled === true,
+      default_customer_share_bps: bps(share),
+      categories: Object.fromEntries(
+        (['airtime', 'data', 'cable', 'electricity'] as const).map((c) => [
+          c,
+          {
+            expected_commission_bps: Math.round((expected[c] ?? 0) * 100),
+            customer_share_bps: bps(overrides[c] ?? share),
+          },
+        ]),
+      ) as PricingSchedule['bills']['categories'],
+      provider_overrides: Object.fromEntries(
+        Object.entries(overrides)
+          .filter(([k]) => k.includes(':'))
+          .map(([k, v]) => [k, bps(v)]),
+      ),
+    };
+  };
+  return {
+    settings: {
+      getSettingByKey: {
+        mockResolvedValue: (v: { value: Record<string, unknown> }) => {
+          value = v.value;
+        },
+      },
+    },
+    pricing: { current: () => ({ version: 1, schedule: { bills: bills() } }) },
+  };
+}
 
 type Args = ConstructorParameters<typeof BillsService>;
 type SettlementArgs = ConstructorParameters<typeof BillSettlementService>;
@@ -102,7 +149,7 @@ describe('BillsService.pay', () => {
   const audit = { log: jest.fn() };
   const savings = { insufficientFunds: jest.fn() };
   const settlement = { apply: jest.fn(), fail: jest.fn() };
-  const settings = { getSettingByKey: jest.fn() };
+  const { settings, pricing } = billsPricing();
 
   const service = new BillsService(
     userModel as unknown as Args[0],
@@ -116,7 +163,7 @@ describe('BillsService.pay', () => {
     audit as unknown as Args[8],
     savings as unknown as Args[9],
     settlement as unknown as Args[10],
-    settings as unknown as Args[11],
+    pricing as unknown as Args[11],
   );
 
   const electricity: PayBillDto = {
@@ -393,14 +440,16 @@ describe('BillSettlementService', () => {
   const ledger = { capture: jest.fn(), release: jest.fn() };
   const vas = { transaction: jest.fn(), transactions: jest.fn() };
   const notifications = { enqueueNotification: jest.fn() };
-  const settings = { getSettingByKey: jest.fn() };
+  const { settings, pricing } = billsPricing();
+  const events = { emit: jest.fn() };
   const service = new BillSettlementService(
     transactionModel as unknown as SettlementArgs[0],
     config as unknown as SettlementArgs[1],
     ledger as unknown as SettlementArgs[2],
     { vas: () => vas } as unknown as SettlementArgs[3],
     notifications as unknown as SettlementArgs[4],
-    settings as unknown as SettlementArgs[5],
+    pricing as unknown as SettlementArgs[5],
+    events as unknown as SettlementArgs[6],
   );
   // No waiting between the two reads of SafeHaven's list.
   Object.assign(service, { amountsRetryMs: 0 });
@@ -644,17 +693,17 @@ describe('bill commission split', () => {
     expect(splitCommission(100, 1)).toEqual({ cashbackKobo: 100, bridgepayKobo: 0 });
   });
 
-  it('follows the pricing sheet', () => {
-    const sheet = readSplit(DEFAULT_BILL_COMMISSION_SPLIT);
+  it('follows the pricing sheet (15 Dec 2026)', () => {
+    const sheet = splitFromSchedule(DEFAULT_SCHEDULE.bills);
     expect(sheet.enabled).toBe(true);
     const split = (type: string, faceKobo: number, commissionKobo: number) =>
       splitCommission(commissionKobo, customerShareFor(sheet, type, 'MTN'));
-    // ₦50 of airtime, 3% (₦1.50): 2% back (₦1), 1% BridgePay (₦0.50).
-    expect(split('airtime', 5_000, 150)).toEqual({ cashbackKobo: 100, bridgepayKobo: 50 });
-    // ₦1,000 of data: ₦30 = ₦20 + ₦10.
-    expect(split('data', 100_000, 3_000)).toEqual({ cashbackKobo: 2_000, bridgepayKobo: 1_000 });
-    // ₦10,000 of cable TV, 1.5% (₦150): 0.8% (₦80) back, 0.7% (₦70) BridgePay.
-    expect(split('cable', 1_000_000, 15_000)).toEqual({ cashbackKobo: 8_000, bridgepayKobo: 7_000 });
+    // ₦50 of airtime, 3% (₦1.50): 1.5% back, 1.5% BridgePay.
+    expect(split('airtime', 5_000, 150)).toEqual({ cashbackKobo: 75, bridgepayKobo: 75 });
+    // ₦1,000 of data: ₦30 = ₦15 + ₦15.
+    expect(split('data', 100_000, 3_000)).toEqual({ cashbackKobo: 1_500, bridgepayKobo: 1_500 });
+    // ₦10,000 of cable TV, 1.5% (₦150): 0.7% (₦70) back, 0.8% (₦80) BridgePay.
+    expect(split('cable', 1_000_000, 15_000)).toEqual({ cashbackKobo: 7_000, bridgepayKobo: 8_000 });
     // ₦10,000 of electricity at 1.3% (₦130): half each.
     expect(split('electricity', 1_000_000, 13_000)).toEqual({ cashbackKobo: 6_500, bridgepayKobo: 6_500 });
     // The confirm screen's estimate when SafeHaven publishes no terms.
@@ -663,12 +712,21 @@ describe('bill commission split', () => {
   });
 
   it('tells the app the cashback percent, and spots the old placeholder setting', () => {
-    const sheet = readSplit(DEFAULT_BILL_COMMISSION_SPLIT);
-    // Airtime 3% × 2/3 = 2%; cable 1.5% × 8/15 = 0.8%.
-    expect(cashbackPercent(sheet, 'airtime', 'MTN', null)).toBe(2);
-    expect(cashbackPercent(sheet, 'cable', 'DSTV', null)).toBe(0.8);
+    const sheet = splitFromSchedule(DEFAULT_SCHEDULE.bills);
+    // Airtime 3% × 1/2 = 1.5%; cable 1.5% × 7/15 = 0.7%.
+    expect(cashbackPercent(sheet, 'airtime', 'MTN', null)).toBe(1.5);
+    expect(cashbackPercent(sheet, 'cable', 'DSTV', null)).toBe(0.7);
     // SafeHaven's published rate wins over the sheet's.
-    expect(cashbackPercent(sheet, 'airtime', 'MTN', { percentageAmount: 3.5 })).toBe(2.33);
+    expect(cashbackPercent(sheet, 'airtime', 'MTN', { percentageAmount: 3.5 })).toBe(1.75);
+    // Coming soon, or cashback off: none.
+    expect(
+      cashbackPercent(
+        splitFromSchedule({ ...DEFAULT_SCHEDULE.bills, status: 'coming_soon' }),
+        'airtime',
+        'MTN',
+        null,
+      ),
+    ).toBe(0);
     expect(cashbackPercent(readSplit({ enabled: false }), 'airtime', 'MTN', null)).toBe(0);
 
     // As MongoDB held it (Mongoose drops the empty overrides), and as shipped.

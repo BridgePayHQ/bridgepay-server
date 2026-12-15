@@ -1,4 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes, createHash } from 'crypto';
+import { PricingService } from '../../pricing/pricing.service';
+import type { AssistantFeeTier } from '../../pricing/pricing-schedule';
 import { koboToNaira, nairaToKobo } from '@common/utils/money.util';
 import { withMaskedIdentity } from '@common/utils/mask-identity.util';
 import {
@@ -46,7 +48,7 @@ import {
 } from '../../wallets/services/transfer-lookup.service';
 import { isSafeHavenMocked } from '../../merchants/safehaven-mock';
 import { chargesFromAnswer } from '../../transfers/safehaven-charges';
-import { SettingsService, FeeTier } from '../../master/settings/services/settings.service';
+import { SettingsService } from '../../master/settings/services/settings.service';
 import { NotificationService } from '../../notifications/notification.service';
 import { NotificationActivityType } from '../../notifications/schemas/notification.schema';
 import {
@@ -144,6 +146,7 @@ export class PaymentRequestsService {
     private readonly mailService: MailService,
     private readonly safeHavenService: SafeHavenService,
     private readonly settingsService: SettingsService,
+    private readonly pricing: PricingService,
     private readonly notificationService: NotificationService,
     private readonly safeHavenAuditLog: SafeHavenAuditLogService,
     private readonly configService: ConfigService,
@@ -191,19 +194,14 @@ export class PaymentRequestsService {
 
     const equivalentNgn = Math.round(dto.target_amount * fxRate * 100) / 100;
 
-    let serviceFeeNgn: number;
-    try {
-      const feeTiers = await this.settingsService.getPaymentRequestFees();
-      const usdEquivalent = dto.target_amount * (fxRate / usdRate);
-      const feeInUsd = this.calculateServiceFee(usdEquivalent, feeTiers);
-      serviceFeeNgn = Math.round(feeInUsd * usdRate * 100) / 100;
-    } catch {
-      this.logger.warn('Failed to load fee tiers, falling back to 1% of USD equivalent');
-      const usdEquivalent = dto.target_amount * (fxRate / usdRate);
-      serviceFeeNgn = Math.round(usdEquivalent * 0.01 * usdRate * 100) / 100;
-    }
+    // The Pricing page's Payment Assistant section: the fee tiers and VAT.
+    const assistantPricing = this.pricing.current().schedule.payment_assistant;
+    const usdEquivalent = dto.target_amount * (fxRate / usdRate);
+    const feeInUsd = this.calculateServiceFee(usdEquivalent, assistantPricing.tiers);
+    const serviceFeeNgn = Math.round(feeInUsd * usdRate * 100) / 100;
 
-    const vatNgn = Math.round(serviceFeeNgn * 0.075 * 100) / 100;
+    const vatNgn =
+      Math.round(serviceFeeNgn * (assistantPricing.vat_bps / 10_000) * 100) / 100;
 
     const encryptedCredentials =
       !dto.is_checkout_session && dto.password
@@ -940,7 +938,8 @@ export class PaymentRequestsService {
     requestId: string,
     dto: CompletePaymentRequestDto,
   ) {
-    const commissionRate = await this.settingsService.getAssistantCommissionRate();
+    const commissionRate =
+      this.pricing.current().schedule.payment_assistant.assistant_commission_bps / 10_000;
     const pr = await this.paymentRequestModel.findOne({
       _id: requestId,
       assigned_assistant_id: assistantId,
@@ -2608,7 +2607,7 @@ export class PaymentRequestsService {
 
   // ── Credential encryption ──────────────────────────────────────────────────
 
-  private calculateServiceFee(usdAmount: number, tiers: FeeTier[]): number {
+  private calculateServiceFee(usdAmount: number, tiers: AssistantFeeTier[]): number {
     const tier = tiers.find(
       (t) => usdAmount >= t.min && (t.max === null || usdAmount <= t.max),
     );

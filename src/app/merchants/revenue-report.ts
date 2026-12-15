@@ -16,7 +16,7 @@ export interface RevenuePeriod {
   /** BridgePay's share of the commission on airtime, data and other bills. */
   bills_kobo: number;
   bills_count: number;
-  /** Fees swept from organisations' accounts (the 02:00 run). */
+  /** Fees swept from organisations' accounts (MerchantFeeSweepService). */
   business_kobo: number;
   business_count: number;
   total_kobo: number;

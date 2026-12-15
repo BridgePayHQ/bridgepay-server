@@ -1,4 +1,8 @@
-import { bridgepayShareOfFee, sweepableKobo } from './fee-sweep';
+import {
+  bridgepayShareOfFee,
+  bridgepayShareOfGift,
+  sweepableKobo,
+} from './fee-sweep';
 
 describe('sweepableKobo', () => {
   // The sandbox organisation on 1 Oct 2026: ₦509.50 at SafeHaven, ₦348.75
@@ -42,5 +46,23 @@ describe('bridgepayShareOfFee', () => {
       1_500,
     );
     expect(bridgepayShareOfFee({ fee_kobo: 2_500 })).toBe(2_500);
+  });
+});
+
+describe('bridgepayShareOfGift', () => {
+  it('is nothing of a bank’s own charge on money received', () => {
+    expect(
+      bridgepayShareOfGift({
+        fee_kobo: 1_000,
+        fee_breakdown: { charged_by_bank: true, bridgepay_fee_kobo: 0 },
+      }),
+    ).toBe(0);
+  });
+
+  it('is the whole fee on gifts booked before the inflow pricing', () => {
+    expect(bridgepayShareOfGift({ fee_kobo: 1_575 })).toBe(1_575);
+    expect(
+      bridgepayShareOfGift({ fee_kobo: 1_575, fee_breakdown: null }),
+    ).toBe(1_575);
   });
 });

@@ -16,7 +16,8 @@ import type {
 } from '../events/referral.events';
 import { ReferralEvents } from '../events/referral.events';
 import { ReferralService } from '../services/referral.service';
-import { referralDates } from '../referral-terms';
+import { referralTerms } from '../referral-terms';
+import { PricingService } from '../../pricing/pricing.service';
 
 @Injectable()
 export class ReferralListener {
@@ -27,6 +28,7 @@ export class ReferralListener {
     private readonly referralModel: Model<ReferralDocument>,
     private readonly referralService: ReferralService,
     private readonly commissionService: CommissionService,
+    private readonly pricing: PricingService,
   ) {}
 
   @OnEvent(ReferralEvents.CODE_APPLIED, { async: true })
@@ -95,12 +97,17 @@ export class ReferralListener {
 
       // Activate on first transaction
       if (referral.status === ReferralStatus.PENDING) {
-        // 10% for 6 months, then 5% until 12 (referral-terms.ts).
-        const dates = referralDates(now);
+        // The terms in force now, fixed for this referral (referral-terms.ts).
+        const terms = referralTerms(
+          now,
+          this.pricing.current().schedule.referral,
+        );
         referral.status = ReferralStatus.ACTIVE;
         referral.activated_at = now;
-        referral.step_down_at = dates.step_down_at;
-        referral.expires_at = dates.expires_at;
+        referral.step_down_at = terms.step_down_at;
+        referral.expires_at = terms.expires_at;
+        referral.first_rate = terms.first_rate;
+        referral.second_rate = terms.second_rate;
         await referral.save();
 
         this.logger.log(

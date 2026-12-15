@@ -1,4 +1,9 @@
 import { verifyTransactionPin } from '@common/utils/transaction-pin-attempts';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import {
+  FEE_COLLECTED_EVENT,
+  type FeeCollectedPayload,
+} from '../../transfers/fee-sweep.events';
 import { feeToKobo, formatKobo, koboToNaira } from '@common/utils/money.util';
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -90,6 +95,7 @@ export class GivingService {
     private readonly notificationService: NotificationService,
     private readonly donationsService: DonationsService,
     private readonly savingsLedger: SavingsLedgerService,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
 
   // ─── Discovery ────────────────────────────────────────────────────────────
@@ -425,6 +431,12 @@ export class GivingService {
     }
     tx.meta = { ...tx.meta, donation_reference: donation.reference };
     await tx.save();
+    // The donor's fee goes to the revenue account now.
+    if (feeKobo > 0) {
+      this.eventEmitter.emit(FEE_COLLECTED_EVENT, {
+        transaction_id: tx._id.toString(),
+      } satisfies FeeCollectedPayload);
+    }
 
     void this.notificationService.enqueueNotification({
       receiver_id: userId,

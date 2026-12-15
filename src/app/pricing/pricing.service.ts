@@ -12,12 +12,21 @@ import { Model, Types } from 'mongoose';
 import { ValidationException } from '@common/exceptions/validation.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import {
+  BILL_CATEGORIES,
   DEFAULT_SCHEDULE,
+  LEGACY_SECTIONS,
+  isLegacySchedule,
   normaliseSchedule,
   validateSchedule,
   withLimits,
+  type AssistantFeeTier,
+  type LaterSections,
   type PricingSchedule,
 } from './pricing-schedule';
+import {
+  Setting,
+  SettingDocument,
+} from '../master/settings/schemas/setting.schema';
 import {
   PricingVersion,
   PricingVersionDocument,
@@ -58,16 +67,22 @@ export class PricingService implements OnModuleInit, OnModuleDestroy {
     schedule: PricingSchedule;
   }[] = [];
   private timer: NodeJS.Timeout | null = null;
+  /** What a version approved before the 15 Dec 2026 sections was charging for them. */
+  private legacy: LaterSections = LEGACY_SECTIONS;
 
   constructor(
     @InjectModel(PricingVersion.name)
     private readonly versionModel: Model<PricingVersionDocument>,
+    @InjectModel(Setting.name)
+    private readonly settingModel: Model<SettingDocument>,
   ) {}
 
   async onModuleInit(): Promise<void> {
     try {
+      this.legacy = await this.legacyFromSettings();
       await this.seed();
       await this.refresh();
+      await this.proposeSheet();
     } catch (err) {
       this.logger.error(
         'Could not load pricing; using the code defaults until it can be read',
@@ -102,7 +117,7 @@ export class PricingService implements OnModuleInit, OnModuleDestroy {
       .lean();
     const loaded: typeof this.approved = [];
     for (const d of docs) {
-      const schedule = withLimits(d.schedule) as PricingSchedule;
+      const schedule = withLimits(d.schedule, this.legacy) as PricingSchedule;
       const errors = validateSchedule(schedule);
       if (errors.length > 0) {
         // Validated before approval, so this means a hand-edited record.
@@ -132,7 +147,7 @@ export class PricingService implements OnModuleInit, OnModuleDestroy {
         status: PricingVersionStatus.APPROVED,
         schedule: DEFAULT_SCHEDULE,
         effective_from: new Date(0),
-        note: 'Seeded from the pricing sheet (28 Nov 2026).',
+        note: 'Seeded from the pricing sheet (15 Dec 2026).',
         proposed_by: { id: 'system', email: null },
         decided_by: { id: 'system', email: null },
         decided_at: new Date(),
@@ -140,6 +155,119 @@ export class PricingService implements OnModuleInit, OnModuleDestroy {
       this.logger.log('Seeded pricing version 1 from the code defaults');
     } catch (err) {
       // Another server seeded it first.
+      if ((err as { code?: number })?.code !== 11000) throw err;
+    }
+  }
+
+  /**
+   * Bills and the Payment Assistant were priced in settings before they
+   * joined the schedule. A version approved before then keeps charging what
+   * those settings said, until a version with its own figures is approved.
+   */
+  private async legacyFromSettings(): Promise<LaterSections> {
+    const legacy = structuredClone(LEGACY_SECTIONS);
+    const docs = await this.settingModel
+      .find({
+        key: {
+          $in: [
+            'payment_request_fees',
+            'assistant_commission_rate',
+            'bill_commission_split',
+          ],
+        },
+      })
+      .lean();
+    const byKey = new Map(docs.map((d) => [d.key, d.value as unknown]));
+
+    const tiers = byKey.get('payment_request_fees');
+    if (Array.isArray(tiers) && tiers.length > 0) {
+      legacy.payment_assistant.tiers = (tiers as AssistantFeeTier[]).map(
+        (t) => ({
+          min: Number(t.min),
+          max: t.max === null || t.max === undefined ? null : Number(t.max),
+          type: t.type === 'flat' ? 'flat' : 'percent',
+          fee: Number(t.fee),
+        }),
+      );
+    }
+    const commission = (byKey.get('assistant_commission_rate') ?? {}) as {
+      rate?: unknown;
+    };
+    if (typeof commission.rate === 'number' && Number.isFinite(commission.rate)) {
+      legacy.payment_assistant.assistant_commission_bps = Math.round(
+        Math.min(1, Math.max(0, commission.rate)) * 10_000,
+      );
+    }
+    const split = byKey.get('bill_commission_split') as
+      | {
+          enabled?: unknown;
+          customer_share?: unknown;
+          overrides?: Record<string, unknown>;
+          expected_rates?: Record<string, unknown>;
+        }
+      | undefined;
+    if (split && typeof split === 'object') {
+      const bps = (n: unknown): number | null =>
+        typeof n === 'number' && Number.isFinite(n)
+          ? Math.round(Math.min(1, Math.max(0, n)) * 10_000)
+          : null;
+      const bills = legacy.bills;
+      bills.cashback_enabled = split.enabled === true;
+      bills.default_customer_share_bps =
+        bps(split.customer_share) ?? bills.default_customer_share_bps;
+      const overrides = Object.fromEntries(
+        Object.entries(split.overrides ?? {}).map(([k, v]) => [
+          k.toLowerCase(),
+          bps(v),
+        ]),
+      );
+      for (const c of BILL_CATEGORIES) {
+        const share = overrides[c];
+        bills.categories[c].customer_share_bps =
+          share ?? bills.default_customer_share_bps;
+        const pct = split.expected_rates?.[c];
+        if (typeof pct === 'number' && Number.isFinite(pct) && pct > 0)
+          bills.categories[c].expected_commission_bps = Math.round(pct * 100);
+      }
+      bills.provider_overrides = Object.fromEntries(
+        Object.entries(overrides).filter(
+          (e): e is [string, number] => e[0].includes(':') && e[1] !== null,
+        ),
+      );
+    }
+    return validateSchedule({ ...DEFAULT_SCHEDULE, ...legacy }).length === 0
+      ? legacy
+      : LEGACY_SECTIONS;
+  }
+
+  /**
+   * Once, on a database priced before the 15 Dec 2026 sheet: proposes the
+   * sheet, for a Super Admin to approve on the Pricing page. Nothing changes
+   * until they do. Skipped once any version carries the new sections
+   * (approved, rejected or withdrawn), or while something else is pending.
+   */
+  private async proposeSheet(): Promise<void> {
+    const [modern, pending] = await Promise.all([
+      this.versionModel.exists({ 'schedule.payment_assistant': { $exists: true } }),
+      this.versionModel.exists({ status: PricingVersionStatus.PENDING }),
+    ]);
+    if (modern || pending) return;
+    const latest = await this.versionModel
+      .findOne({})
+      .sort({ version: -1 })
+      .lean();
+    try {
+      await this.versionModel.create({
+        version: (latest?.version ?? 0) + 1,
+        status: PricingVersionStatus.PENDING,
+        schedule: normaliseSchedule(DEFAULT_SCHEDULE),
+        effective_from: null,
+        note: 'The pricing sheet of 15 Dec 2026: every product in one place. Approve to put it in force.',
+        proposed_by: { id: 'system', email: null },
+      });
+      this.logger.log('Proposed the 15 Dec 2026 pricing sheet for approval');
+    } catch (err) {
+      // Another server proposed it first.
       if ((err as { code?: number })?.code !== 11000) throw err;
     }
   }
@@ -185,15 +313,10 @@ export class PricingService implements OnModuleInit, OnModuleDestroy {
       note?: string | null;
     },
   ) {
-    // A proposal that leaves the limits out keeps the ones in force.
+    // A proposal that leaves a section out keeps the one in force.
     const proposed =
-      input.schedule &&
-      typeof input.schedule === 'object' &&
-      (input.schedule as Partial<PricingSchedule>).transfer_limits === undefined
-        ? {
-            ...(input.schedule),
-            transfer_limits: this.current().schedule.transfer_limits,
-          }
+      input.schedule && typeof input.schedule === 'object'
+        ? { ...this.current().schedule, ...input.schedule }
         : input.schedule;
     const errors = validateSchedule(proposed);
     if (errors.length > 0) {
@@ -251,7 +374,7 @@ export class PricingService implements OnModuleInit, OnModuleDestroy {
         'A fee change needs a second person: someone else must approve it.',
       );
     }
-    const errors = validateSchedule(withLimits(doc.schedule));
+    const errors = validateSchedule(withLimits(doc.schedule, this.legacy));
     if (errors.length > 0) {
       throw new ValidationException(
         'This fee schedule is not valid.',
@@ -362,7 +485,8 @@ export class PricingService implements OnModuleInit, OnModuleDestroy {
       id: String(d._id),
       version: d.version,
       status: d.status,
-      schedule: withLimits(d.schedule) as PricingSchedule,
+      schedule: withLimits(d.schedule, this.legacy) as PricingSchedule,
+      legacy: isLegacySchedule(d.schedule),
       effective_from: d.effective_from,
       note: d.note,
       proposed_by: d.proposed_by,

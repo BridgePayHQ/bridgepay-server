@@ -1,6 +1,9 @@
 import { BadRequestException } from '@nestjs/common';
 import { ProviderException } from '@common/exceptions/provider.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
+import { nairaToKobo } from '@common/utils/money.util';
+import { chargesFromAnswer } from '../transfers/safehaven-charges';
+import type { WithdrawalSafeHavenCharges } from './schemas/withdrawal.schema';
 
 /**
  * What a failed call to the bank tells us about the money.
@@ -100,4 +103,22 @@ export function statusFromQuery(
   if (answer?.status) return answer.status;
   if (answer?.responseCode === '00') return 'completed';
   return 'pending';
+}
+
+/**
+ * SafeHaven's own charges (fee, VAT, stamp duty) from its answer to a
+ * transfer request or a status query, in kobo; null when the answer carries
+ * none of them. Reads them as the personal app does (chargesFromAnswer).
+ */
+export function safeHavenChargesKobo(
+  answer: unknown,
+): WithdrawalSafeHavenCharges | null {
+  if (!answer || typeof answer !== 'object') return null;
+  const charges = chargesFromAnswer(answer as Record<string, unknown>);
+  if (!charges) return null;
+  return {
+    fee_kobo: nairaToKobo(charges.fees_naira),
+    vat_kobo: nairaToKobo(charges.vat_naira),
+    stamp_duty_kobo: nairaToKobo(charges.stamp_duty_naira),
+  };
 }

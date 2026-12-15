@@ -42,6 +42,13 @@ export enum WithdrawalKind {
   TRANSFER = 'transfer',
 }
 
+/** SafeHaven's own charges on one transfer, in kobo (provider-outcome.ts). */
+export interface WithdrawalSafeHavenCharges {
+  fee_kobo: number;
+  vat_kobo: number;
+  stamp_duty_kobo: number;
+}
+
 /** Snapshot of where the money went, so history survives settlement changes. */
 export interface WithdrawalBeneficiary {
   bank_name: string;
@@ -135,6 +142,15 @@ export class Withdrawal {
   /** How fee_kobo was made up (transfer-pricing.ts); absent on older records. */
   @Prop({ type: Object, required: false, default: null })
   fee_breakdown?: TransferFeeBreakdown | null;
+
+  /**
+   * What SafeHaven actually charged on this transfer (its fee, VAT on it and
+   * stamp duty), read from its answer to the transfer request or a status
+   * query, for the receipt. SafeHaven takes these from the sub-account
+   * itself. Null until an answer carries them (and on older records).
+   */
+  @Prop({ type: Object, required: false, default: null })
+  safehaven_charges: WithdrawalSafeHavenCharges | null;
 
   /** The client's X-Idempotency-Key: the same key never pays out twice (BKD-03). */
   @Prop({ required: true, unique: true, index: true })

@@ -15,27 +15,52 @@
  * is BridgePay's, and stays in the collection account.
  */
 
+import {
+  DEFAULT_SCHEDULE,
+  type PricingSchedule,
+} from '../pricing/pricing-schedule';
+
 /** Whole naira only: SafeHaven takes the expected amount as an integer. */
 export const PAY_LINK_MIN_KOBO = 100; // ₦1: any whole naira amount
 export const PAY_LINK_MAX_KOBO = 500_000_000; // ₦5,000,000
 
 /**
- * The fee the payer pays on top of the amount: 1.7%, at least ₦10 and at
- * most ₦200. It covers SafeHaven's charge on the payment (0.5%, at most
- * ₦50); the rest is BridgePay's. The floor keeps a small payment from
- * costing more in SafeHaven's charge than it brings in.
+ * The fee the payer pays on top of the amount: the Pricing page's
+ * `payment_links.ngn_transfer` (the sheet: 1.2%, at most ₦1,000). SafeHaven
+ * takes its own charge out of what arrives; what is left of the fee is
+ * BridgePay's.
  */
-export const PAY_LINK_FEE = {
-  /** Hundredths of a percent: 170 = 1.7%. */
-  bps: 170,
-  min_kobo: 1_000,
-  max_kobo: 20_000,
-} as const;
+export interface PayLinkFee {
+  /** Hundredths of a percent: 120 = 1.2%. */
+  bps: number;
+  min_kobo: number;
+  /** Null = no cap. */
+  max_kobo: number | null;
+  flat_kobo: number;
+}
+
+export function payLinkFeeTerms(
+  schedule: PricingSchedule = DEFAULT_SCHEDULE,
+): PayLinkFee {
+  const p = schedule.payment_links.ngn_transfer;
+  return {
+    bps: p.rate_bps,
+    min_kobo: p.min_minor,
+    max_kobo: p.cap_minor,
+    flat_kobo: p.flat_minor,
+  };
+}
 
 /** The fee on a payment of `amountKobo`, in whole naira (rounded up). */
-export function payLinkFeeKobo(amountKobo: number): number {
-  const percent = Math.ceil((amountKobo * PAY_LINK_FEE.bps) / 1_000_000) * 100;
-  return Math.min(PAY_LINK_FEE.max_kobo, Math.max(PAY_LINK_FEE.min_kobo, percent));
+export function payLinkFeeKobo(
+  amountKobo: number,
+  schedule: PricingSchedule = DEFAULT_SCHEDULE,
+): number {
+  const terms = payLinkFeeTerms(schedule);
+  const percent =
+    Math.ceil((amountKobo * terms.bps) / 1_000_000) * 100 + terms.flat_kobo;
+  const atLeast = Math.max(terms.min_kobo, percent);
+  return terms.max_kobo === null ? atLeast : Math.min(terms.max_kobo, atLeast);
 }
 
 /**

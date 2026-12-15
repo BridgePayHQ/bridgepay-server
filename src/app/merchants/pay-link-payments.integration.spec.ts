@@ -24,13 +24,25 @@ import {
   PayLinkPaymentDocument,
   PayLinkPaymentSchema,
   PayLinkPaymentStatus,
+  PayLinkRevenueStatus,
 } from './schemas/pay-link-payment.schema';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { PricingService } from '../pricing/pricing.service';
+import { DEFAULT_SCHEDULE, LEGACY_SECTIONS } from '../pricing/pricing-schedule';
 import { DonationsService } from './services/donations.service';
 import { MerchantsService } from './services/merchants.service';
 import { MerchantActivityService } from './services/merchant-activity.service';
 import { MerchantNotificationsService } from './services/merchant-notifications.service';
 import { PurposeShareService } from './services/purpose-share.service';
-import { PayLinkPaymentsService } from './services/pay-link-payments.service';
+import {
+  PAY_LINK_REVENUE_FROM_KEY,
+  PayLinkPaymentsService,
+} from './services/pay-link-payments.service';
+import {
+  Setting,
+  SettingDocument,
+  SettingSchema,
+} from '../master/settings/schemas/setting.schema';
 import {
   nextForwardAt,
   payLinkAmountProblem,
@@ -39,7 +51,25 @@ import {
   sharePayLinkPayment,
 } from './pay-link-payment';
 
+// Starting MongoDB in memory can take longer than Jest's default 5 seconds.
+jest.setTimeout(60_000);
+
 const STAFF_ID = new Types.ObjectId().toString();
+const REVENUE_ACCOUNT = '0119999999';
+/** The fee these tests were written for: 1.7%, at least ₦10, at most ₦200. */
+const LINK_SCHEDULE = {
+  ...DEFAULT_SCHEDULE,
+  payment_links: {
+    ...DEFAULT_SCHEDULE.payment_links,
+    ngn_transfer: {
+      ...DEFAULT_SCHEDULE.payment_links.ngn_transfer,
+      rate_bps: 170,
+      min_minor: 1_000,
+      cap_minor: 20_000,
+      flat_minor: 0,
+    },
+  },
+};
 const BUSINESS_ACCOUNT = '5013269986';
 const COLLECTION_ACCOUNT = '0117305401';
 /** SafeHaven's charge on a payment into a temporary account, in kobo. */
@@ -96,19 +126,27 @@ describe('pay link payment rules', () => {
     expect(readReceivedPayment(null, expected)).toBeNull();
   });
 
-  it('charges the payer 1.7% on top, in whole naira, at least ₦10 and at most ₦200', () => {
-    expect(payLinkFeeKobo(100)).toBe(1_000); // ₦1: the floor is ₦10
-    expect(payLinkFeeKobo(10_000)).toBe(1_000); // ₦100: 1.7% is ₦1.70, the floor is ₦10
-    expect(payLinkFeeKobo(50_000)).toBe(1_000); // ₦500: ₦8.50, still the floor
-    expect(payLinkFeeKobo(100_000)).toBe(1_700); // ₦1,000: ₦17
-    expect(payLinkFeeKobo(500_000)).toBe(8_500); // ₦5,000: ₦85
-    expect(payLinkFeeKobo(123_400)).toBe(2_100); // ₦1,234: ₦20.98, rounded up to ₦21
-    expect(payLinkFeeKobo(1_176_400)).toBe(20_000); // ₦11,764: ₦199.99, rounded up to ₦200
-    expect(payLinkFeeKobo(1_200_000)).toBe(20_000); // ₦12,000: the cap
-    expect(payLinkFeeKobo(500_000_000)).toBe(20_000); // ₦5,000,000: the cap
+  it('charges the payer the sheet’s 1.2% on top, in whole naira, at most ₦1,000', () => {
+    expect(payLinkFeeKobo(100)).toBe(100); // ₦1: 1.2 kobo, rounded up to ₦1
+    expect(payLinkFeeKobo(10_000)).toBe(200); // ₦100: ₦1.20, rounded up to ₦2
+    expect(payLinkFeeKobo(100_000)).toBe(1_200); // ₦1,000: ₦12
+    expect(payLinkFeeKobo(123_400)).toBe(1_500); // ₦1,234: ₦14.81, rounded up to ₦15
+    expect(payLinkFeeKobo(8_333_300)).toBe(100_000); // ₦83,333: ₦999.996, rounded up to ₦1,000
+    expect(payLinkFeeKobo(10_000_000)).toBe(100_000); // ₦100,000: the cap
+    expect(payLinkFeeKobo(500_000_000)).toBe(100_000); // ₦5,000,000: the cap
     for (const amount of [10_000, 123_400, 999_900, 500_000_000]) {
       expect(payLinkFeeKobo(amount) % 100).toBe(0);
     }
+  });
+
+  it('keeps the earlier 1.7% (₦10 – ₦200) for a version approved before the sheet', () => {
+    const before = {
+      ...DEFAULT_SCHEDULE,
+      payment_links: LEGACY_SECTIONS.payment_links,
+    };
+    expect(payLinkFeeKobo(100, before)).toBe(1_000); // the floor is ₦10
+    expect(payLinkFeeKobo(123_400, before)).toBe(2_100); // ₦20.98 → ₦21
+    expect(payLinkFeeKobo(1_200_000, before)).toBe(20_000); // the cap
   });
 
   it('gives the organisation its amount in full and BridgePay the rest of the fee', () => {
@@ -150,6 +188,7 @@ describe('Pay link payments (integration)', () => {
   let purposeModel: Model<PurposeDocument>;
   let donationModel: Model<DonationDocument>;
   let paymentModel: Model<PayLinkPaymentDocument>;
+  let settingModel: Model<SettingDocument>;
 
   let merchant: MerchantDocument;
   let general: PurposeDocument;
@@ -243,6 +282,7 @@ describe('Pay link payments (integration)', () => {
             schema: MerchantPendingCreditSchema,
           },
           { name: PayLinkPayment.name, schema: PayLinkPaymentSchema },
+          { name: Setting.name, schema: SettingSchema },
         ]),
       ],
       providers: [
@@ -260,6 +300,11 @@ describe('Pay link payments (integration)', () => {
           },
         },
         { provide: MerchantActivityService, useValue: {} },
+        { provide: EventEmitter2, useValue: { emit: jest.fn() } },
+        {
+          provide: PricingService,
+          useValue: { current: () => ({ version: 1, schedule: LINK_SCHEDULE }) },
+        },
         { provide: MerchantNotificationsService, useValue: { notify: jest.fn() } },
         {
           provide: SafeHavenService,
@@ -278,6 +323,9 @@ describe('Pay link payments (integration)', () => {
     purposeModel = moduleRef.get(getModelToken(Purpose.name));
     donationModel = moduleRef.get(getModelToken(Donation.name));
     paymentModel = moduleRef.get(getModelToken(PayLinkPayment.name));
+    settingModel = moduleRef.get(getModelToken(Setting.name));
+    // Records the revenue cutoff, as start-up does.
+    await moduleRef.init();
     await Promise.all(
       [merchantModel, purposeModel, donationModel, paymentModel].map((m) =>
         (m as Model<unknown>).init(),
@@ -297,6 +345,8 @@ describe('Pay link payments (integration)', () => {
     nextAccount = 0;
     config.PAY_LINK_VIRTUAL_ACCOUNTS_ENABLED = 'true';
     config.SAFEHAVEN_COLLECTION_ACCOUNT = COLLECTION_ACCOUNT;
+    // Set only by the revenue tests: without it BridgePay's part stays put.
+    config.SAFEHAVEN_REVENUE_ACCOUNT = '';
     virtualAccounts.create.mockImplementation(
       (input: { externalReference: string; amount: number }) => {
         nextAccount += 1;
@@ -540,6 +590,199 @@ describe('Pay link payments (integration)', () => {
       payer_fee_kobo: FEE,
       bridgepay_kobo: FEE - CHARGE,
       forward_kobo: 500_000,
+    });
+  });
+
+  describe('BridgePay’s part, to the revenue account', () => {
+    beforeEach(() => {
+      config.SAFEHAVEN_REVENUE_ACCOUNT = REVENUE_ACCOUNT;
+      // The forward lands on the business's statement; the revenue move
+      // just completes.
+      transfers.transfer.mockImplementation(
+        (payload: { beneficiaryAccountNumber: string; amount: number; paymentReference: string; narration: string }) =>
+          payload.beneficiaryAccountNumber === REVENUE_ACCOUNT
+            ? Promise.resolve({ status: 'Completed', sessionId: `sess-${payload.paymentReference}` })
+            : completeForward(payload),
+      );
+    });
+    const revenueCalls = () =>
+      (transfers.transfer.mock.calls as [{ beneficiaryAccountNumber: string }][])
+        .map(([c]) => c)
+        .filter((c) => c.beneficiaryAccountNumber === REVENUE_ACCOUNT);
+    const paid = async () => {
+      const payment = await service.create(token, 500_000);
+      const vaId = await vaOf(payment.reference);
+      pay(payment, vaId);
+      await service.handleWebhook({ virtualAccountId: vaId });
+      return payment;
+    };
+
+    it('moves it from the collection account as soon as the organisation is paid, recorded first', async () => {
+      const payment = await paid();
+
+      expect(revenueCalls()).toEqual([
+        expect.objectContaining({
+          debitAccountNumber: COLLECTION_ACCOUNT,
+          beneficiaryAccountNumber: REVENUE_ACCOUNT,
+          amount: (FEE - CHARGE) / 100,
+          narration: `BridgePay fee for ${payment.reference}`,
+          paymentReference: expect.stringMatching(/^BPL-REV-/),
+        }),
+      ]);
+      const after = await record(payment.reference);
+      expect(after).toMatchObject({
+        status: PayLinkPaymentStatus.COMPLETED,
+        revenue_status: PayLinkRevenueStatus.COMPLETED,
+        revenue_attempts: 1,
+      });
+      expect(after.revenue_reference).toMatch(/^BPL-REV-/);
+      expect(after.revenue_swept_at).toBeInstanceOf(Date);
+
+      // Once only, however often the run comes round.
+      await service.runDue();
+      await service.runDue();
+      expect(revenueCalls()).toHaveLength(1);
+    });
+
+    it('moves nothing without a revenue account, then catches up once one is set', async () => {
+      config.SAFEHAVEN_REVENUE_ACCOUNT = '';
+      const payment = await paid();
+      expect(revenueCalls()).toHaveLength(0);
+      expect((await record(payment.reference)).revenue_status).toBeNull();
+
+      config.SAFEHAVEN_REVENUE_ACCOUNT = REVENUE_ACCOUNT;
+      await service.runDue();
+      expect(revenueCalls()).toHaveLength(1);
+      expect((await record(payment.reference)).revenue_status).toBe(
+        PayLinkRevenueStatus.COMPLETED,
+      );
+    });
+
+    /** As a payment from before revenue moves existed looks. */
+    const fromBeforeRevenueMoves = async (reference: string) => {
+      await paymentModel.updateOne(
+        { reference },
+        {
+          $set: { forwarded_at: new Date('2020-01-01T00:00:00Z') },
+          $unset: {
+            revenue_status: '',
+            revenue_reference: '',
+            revenue_attempts: '',
+            revenue_next_at: '',
+            revenue_swept_at: '',
+            previous_revenue_references: '',
+          },
+        },
+      );
+    };
+
+    it('leaves payments forwarded before the cutoff alone (their fee may have been moved by hand)', async () => {
+      const payment = await paid();
+      await fromBeforeRevenueMoves(payment.reference);
+      transfers.transfer.mockClear();
+
+      await service.runDue();
+
+      expect(revenueCalls()).toHaveLength(0);
+      expect((await record(payment.reference)).revenue_status).toBeUndefined();
+      // Recorded once, at start-up.
+      const setting = await settingModel.findOne({ key: PAY_LINK_REVENUE_FROM_KEY });
+      expect(new Date(String(setting!.value.from)).getTime()).toBeLessThanOrEqual(Date.now());
+    });
+
+    it('catches older payments up when the cutoff is set earlier on purpose', async () => {
+      const payment = await paid();
+      await fromBeforeRevenueMoves(payment.reference);
+      transfers.transfer.mockClear();
+      const setting = await settingModel.findOne({ key: PAY_LINK_REVENUE_FROM_KEY });
+      const kept = setting!.value.from as string;
+      await settingModel.updateOne(
+        { key: PAY_LINK_REVENUE_FROM_KEY },
+        { $set: { value: { from: '2019-01-01T00:00:00.000Z' } } },
+      );
+      try {
+        await service.runDue();
+      } finally {
+        await settingModel.updateOne(
+          { key: PAY_LINK_REVENUE_FROM_KEY },
+          { $set: { value: { from: kept } } },
+        );
+      }
+
+      expect(revenueCalls()).toHaveLength(1);
+      expect((await record(payment.reference)).revenue_status).toBe(
+        PayLinkRevenueStatus.COMPLETED,
+      );
+    });
+
+    it('retries a refusal later under a new reference', async () => {
+      transfers.transfer.mockImplementation(
+        (payload: { beneficiaryAccountNumber: string; amount: number; paymentReference: string; narration: string }) =>
+          payload.beneficiaryAccountNumber === REVENUE_ACCOUNT
+            ? Promise.reject(new BadRequestException('Insufficient balance'))
+            : completeForward(payload),
+      );
+      const payment = await paid();
+      const refused = await record(payment.reference);
+      expect(refused).toMatchObject({
+        revenue_status: PayLinkRevenueStatus.FAILED,
+        revenue_attempts: 1,
+      });
+      expect(refused.revenue_next_at!.getTime()).toBeGreaterThan(Date.now());
+
+      // Not before it is due.
+      await service.runDue();
+      expect(revenueCalls()).toHaveLength(1);
+
+      transfers.transfer.mockImplementation((payload: { paymentReference: string }) =>
+        Promise.resolve({ status: 'Completed', sessionId: `sess-${payload.paymentReference}` }),
+      );
+      await service.runDue(new Date(Date.now() + 60 * 60_000));
+      const after = await record(payment.reference);
+      expect(after).toMatchObject({
+        revenue_status: PayLinkRevenueStatus.COMPLETED,
+        revenue_attempts: 2,
+        previous_revenue_references: [refused.revenue_reference],
+      });
+      expect(after.revenue_reference).not.toBe(refused.revenue_reference);
+    });
+
+    it('never re-sends a move that got no answer: asks SafeHaven, then finishes', async () => {
+      transfers.transfer.mockImplementation(
+        (payload: { beneficiaryAccountNumber: string; amount: number; paymentReference: string; narration: string }) =>
+          payload.beneficiaryAccountNumber === REVENUE_ACCOUNT
+            ? Promise.reject(new Error('socket hang up'))
+            : completeForward(payload),
+      );
+      const payment = await paid();
+      expect((await record(payment.reference)).revenue_status).toBe(
+        PayLinkRevenueStatus.SENDING,
+      );
+
+      transfers.getStatus.mockResolvedValue({ status: 'Completed' });
+      await service.runDue(new Date(Date.now() + 5 * 60_000));
+
+      expect(revenueCalls()).toHaveLength(1);
+      expect((await record(payment.reference)).revenue_status).toBe(
+        PayLinkRevenueStatus.COMPLETED,
+      );
+    });
+
+    it('moves nothing for a payment that earned BridgePay nothing', async () => {
+      const payment = await service.create(token, 500_000);
+      const vaId = await vaOf(payment.reference);
+      await paymentModel.updateOne(
+        { reference: payment.reference },
+        { $set: { payer_fee_kobo: 0 } },
+      );
+      pay(payment, vaId, { amount: 5_000 });
+      await service.handleWebhook({ virtualAccountId: vaId });
+      await service.runDue();
+
+      expect(revenueCalls()).toHaveLength(0);
+      expect((await record(payment.reference)).status).toBe(
+        PayLinkPaymentStatus.COMPLETED,
+      );
     });
   });
 
