@@ -478,7 +478,7 @@ export class AdminService {
   }
 
   async getPlatformTransactions(query: PlatformTransactionFiltersDto) {
-    const { section = PlatformTransactionSection.BANK_TRANSFERS, transfer_type, mode, page, limit, sort, from, to, status, currency } = query;
+    const { section = PlatformTransactionSection.BANK_TRANSFERS, transfer_type, mode, bill_type, page, limit, sort, from, to, status, currency } = query;
 
     if (section === PlatformTransactionSection.PAYMENT_REQUESTS) {
       return {
@@ -532,7 +532,15 @@ export class AdminService {
       }
     } else if (section === PlatformTransactionSection.CARD_PAYMENTS) {
       filterQuery.type = TransactionType.CARD;
+    } else if (section === PlatformTransactionSection.BILLS) {
+      filterQuery.type = TransactionType.BILL_PAYMENT;
+      if (bill_type) filterQuery['meta.bill_type'] = bill_type;
     }
+    // Bills carry no fee: BridgePay's revenue is its share of SafeHaven's commission.
+    const revenueExpr =
+      section === PlatformTransactionSection.BILLS
+        ? { $ifNull: ['$meta.bill_bridgepay_share_kobo', 0] }
+        : feeKoboExpr('bridgepay_fee');
 
     const [aggregation, result] = await Promise.all([
       this.transactionModel.aggregate<{ _id: string | null; totalCount: number; successfulCount: number; totalVolume: number; totalRevenue: number }>([
@@ -564,7 +572,7 @@ export class AdminService {
               $sum: {
                 $cond: [
                   { $in: ['$status', [TransactionStatus.COMPLETED, 'successful', 'success']] },
-                  feeKoboExpr('bridgepay_fee'),
+                  revenueExpr,
                   0
                 ]
               }

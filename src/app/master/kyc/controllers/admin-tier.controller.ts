@@ -13,7 +13,7 @@ import { TierService } from '../services/tier.service';
 import { JwtAuthGuard } from '../../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '@common/guards/roles.guard';
 import { Roles, CurrentUser, ResponseMessage } from '@common/decorators';
-import { UserRole } from '@common/enums/roles.enum';
+import { STAFF_ROLES, UserRole } from '@common/enums/roles.enum';
 import { Tier, TierLevel } from '../schemas/tier.schema';
 
 @ApiTags('Admin / KYC Tiers')
@@ -25,6 +25,9 @@ export class AdminTierController {
   constructor(private readonly tierService: TierService) {}
 
   @Get()
+  // Every staff role may read the limits (shown with a customer's tier);
+  // only admins change them.
+  @Roles(...STAFF_ROLES)
   @ApiOperation({ summary: 'List all tiers (Admin)' })
   @ResponseMessage('Tiers retrieved successfully')
   async getAllTiers() {

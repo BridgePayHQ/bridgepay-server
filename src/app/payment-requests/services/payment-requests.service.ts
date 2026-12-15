@@ -12,7 +12,8 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ConfigService } from '@nestjs/config';
-import { Model, FilterQuery } from 'mongoose';
+import { Model, FilterQuery, Types } from 'mongoose';
+import type { PaginateResult } from 'mongoose';
 import { ulid } from 'ulid';
 import { OnEvent } from '@nestjs/event-emitter';
 import { Cron, CronExpression } from '@nestjs/schedule';
@@ -227,6 +228,8 @@ export class PaymentRequestsService {
         fx_rate_used: fxRate,
         equivalent_ngn_amount: equivalentNgn,
         service_fee_ngn: serviceFeeNgn,
+        service_fee_usd: Math.round(feeInUsd * 100) / 100,
+        usd_rate_used: usdRate,
         vat_ngn: vatNgn,
         status: PaymentRequestStatus.PENDING,
       });
@@ -1803,11 +1806,62 @@ export class PaymentRequestsService {
     if (query.assigned_assistant_id) filter.assigned_assistant_id = query.assigned_assistant_id;
     if (query.status) filter.status = query.status;
 
-    return this.paymentRequestModel.paginate(filter, {
+    const result = (await this.paymentRequestModel.paginate(filter, {
       page: query.page ?? 1,
       limit: query.limit ?? 20,
       sort: { [query.sort ?? 'created_at']: -1 },
-    });
+    })) as PaginateResult<PaymentRequestDocument>;
+    const names = await this.customerNames(result.docs.map((d) => d.user_id));
+    return {
+      ...result,
+      docs: result.docs.map((d) => ({
+        ...this.adminView(d),
+        customer_name: names.get(String(d.user_id))?.name ?? null,
+      })),
+    };
+  }
+
+  /** Customers by id: their name (and contact) for the admin screens. */
+  private async customerNames(userIds: string[]) {
+    const ids = [...new Set(userIds.map(String))].filter((id) => Types.ObjectId.isValid(id));
+    const users = await this.userModel
+      .find({ _id: { $in: ids } })
+      .select('firstname lastname email phone')
+      .lean();
+    return new Map(
+      users.map((u) => [
+        String(u._id),
+        {
+          name: [u.firstname, u.lastname].filter(Boolean).join(' ') || null,
+          email: u.email ?? null,
+          phone: u.phone ?? null,
+        },
+      ]),
+    );
+  }
+
+  /**
+   * One request for the admin screens, with the service fee in USD and as a
+   * percentage of the NGN amount. Older requests did not record the USD fee:
+   * it is worked out from the rate when the request is in USD, else null.
+   */
+  private adminView(pr: PaymentRequestDocument) {
+    const view = this.formatResponse(pr);
+    const feeNgn = pr.service_fee_ngn ?? 0;
+    const usdRate =
+      pr.usd_rate_used ?? (pr.target_currency === 'USD' ? pr.fx_rate_used : null);
+    const feeUsd =
+      pr.service_fee_usd ??
+      (usdRate ? Math.round((feeNgn / usdRate) * 100) / 100 : null);
+    return {
+      ...view,
+      service_fee_usd: feeUsd,
+      usd_rate_used: usdRate ?? null,
+      service_fee_percent:
+        pr.equivalent_ngn_amount > 0
+          ? Math.round((feeNgn / pr.equivalent_ngn_amount) * 10_000) / 100
+          : null,
+    };
   }
 
   // ── Admin: Get one ─────────────────────────────────────────────────────────
@@ -1815,7 +1869,12 @@ export class PaymentRequestsService {
   async adminFindOne(requestId: string) {
     const pr = await this.paymentRequestModel.findById(requestId);
     if (!pr) throw new NotFoundException('Payment request not found');
-    return this.formatResponse(pr);
+    const customer = (await this.customerNames([pr.user_id])).get(String(pr.user_id));
+    return {
+      ...this.adminView(pr),
+      /** Who made the request; null if the account no longer exists. */
+      customer: customer ? { id: String(pr.user_id), ...customer } : null,
+    };
   }
 
   // ── Admin: Assign to assistant ────────────────────────────────────────────

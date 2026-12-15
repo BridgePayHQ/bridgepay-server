@@ -227,3 +227,36 @@ export class ReviewDocumentDto {
   @MaxLength(300)
   next_step?: string;
 }
+
+/** Every organisation's payments in and transfers out (admin Transaction History). */
+export class AdminBusinessTransactionsQueryDto {
+  @ApiPropertyOptional({ enum: ['in', 'out'], description: 'Payments received (in) or transfers sent (out); both when omitted' })
+  @IsOptional()
+  @IsIn(['in', 'out'])
+  direction?: 'in' | 'out';
+
+  @ApiPropertyOptional({ example: '2026-12-01', description: 'From this day (inclusive)' })
+  @IsOptional()
+  @IsString()
+  from?: string;
+
+  @ApiPropertyOptional({ example: '2026-12-15', description: 'Up to the end of this day' })
+  @IsOptional()
+  @IsString()
+  to?: string;
+
+  @ApiPropertyOptional({ default: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number = 1;
+
+  @ApiPropertyOptional({ default: 10 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number = 10;
+}

@@ -31,7 +31,8 @@ export class AdminTransfersController {
   ) {}
 
   @Get('transfers/held')
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)
+  // Read-only for support (a customer's stuck transfer); resolving stays with admins.
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE)
   @ApiOperation({
     summary: 'Consumer transfers holding money while SafeHaven’s answer is awaited',
     description: 'PROCESSING bank/book transfers, oldest first. ?needs_review=true for those flagged for a person.',

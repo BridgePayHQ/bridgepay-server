@@ -30,6 +30,9 @@ import {
 } from '../dtos/admin-payment-requests.dto';
 import { ResolveDisputeDto } from '../dtos/assistant-payment-requests.dto';
 import { CurrentUser } from '@common/decorators';
+import { canSeeRevenue } from '@common/utils/revenue-visibility';
+
+type Staff = { roles?: UserRole[] };
 
 @ApiTags('Admin — Payment Requests')
 @ApiBearerAuth()
@@ -44,10 +47,15 @@ export class AdminPaymentRequestsController {
   // ─── Payment Requests ────────────────────────────────────────────────────
 
   @Get()
+  // Read-only for support (finding a customer's request); actions stay with admins.
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.CUSTOMER_SERVICE)
   @ApiOperation({ summary: 'List all payment requests with optional filters' })
   @ResponseMessage('Payment requests retrieved successfully')
-  async findAll(@Query() query: AdminQueryPaymentRequestsDto) {
-    return this.paymentRequestsService.adminFindAll(query);
+  async findAll(@Query() query: AdminQueryPaymentRequestsDto, @CurrentUser() staff: Staff) {
+    const result = await this.paymentRequestsService.adminFindAll(query);
+    if (canSeeRevenue(staff?.roles)) return result;
+    // Customer Support: the assistant's commission (and so BridgePay's net) stays hidden.
+    return { ...result, docs: result.docs.map((d) => ({ ...d, commission_kobo: null })) };
   }
 
   // ─── Payment Assistants ─────────────────────────────────────────────────
@@ -55,11 +63,12 @@ export class AdminPaymentRequestsController {
   // the static segment "assistants" is not swallowed by the dynamic param.
 
   @Get('metrics')
-  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.FINANCE_ANALYST)
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.FINANCE_ANALYST, UserRole.CUSTOMER_SERVICE)
   @ApiOperation({ summary: 'Get payment request metrics (counts by status + total volume)' })
   @ResponseMessage('Payment request metrics retrieved successfully')
-  async getMetrics() {
-    return this.paymentRequestsService.getPaymentRequestMetrics();
+  async getMetrics(@CurrentUser() staff: Staff) {
+    const metrics = await this.paymentRequestsService.getPaymentRequestMetrics();
+    return canSeeRevenue(staff?.roles) ? metrics : { ...metrics, totalRevenueNgn: null };
   }
 
   @Get('assistants/metrics')
@@ -88,6 +97,8 @@ export class AdminPaymentRequestsController {
   }
 
   @Get('assistants/:id')
+  // Support sees who a request is assigned to (read-only).
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.CUSTOMER_SERVICE)
   @ApiOperation({ summary: 'Get a single payment assistant by ID' })
   @ApiParam({ name: 'id', description: 'Payment assistant ID' })
   @ResponseMessage('Payment assistant retrieved successfully')
@@ -125,11 +136,14 @@ export class AdminPaymentRequestsController {
   // ─── Payment Request — single + actions ──────────────────────────────────
 
   @Get(':id')
+  // Read-only for support (finding a customer's request); actions stay with admins.
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.CUSTOMER_SERVICE)
   @ApiOperation({ summary: 'Get a single payment request by ID' })
   @ApiParam({ name: 'id', description: 'Payment request ID' })
   @ResponseMessage('Payment request retrieved successfully')
-  async findOne(@Param('id') id: string) {
-    return this.paymentRequestsService.adminFindOne(id);
+  async findOne(@Param('id') id: string, @CurrentUser() staff: Staff) {
+    const pr = await this.paymentRequestsService.adminFindOne(id);
+    return canSeeRevenue(staff?.roles) ? pr : { ...pr, commission_kobo: null };
   }
 
   @Post(':id/assign')

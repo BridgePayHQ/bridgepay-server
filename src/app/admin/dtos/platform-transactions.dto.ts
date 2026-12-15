@@ -2,11 +2,14 @@ import { IsOptional, IsEnum } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { TransactionFiltersDto } from '../../users/dtos/transactions-filter.dto';
 import { TransactionMode } from '../../transactions/schemas/transaction.schema';
+import { BillType } from '../../bills/bills.util';
 
 export enum PlatformTransactionSection {
   BANK_TRANSFERS = 'bank_transfers',
   PAYMENT_REQUESTS = 'payment_requests',
   CARD_PAYMENTS = 'card_payments',
+  /** Airtime, data, cable TV and electricity paid from the personal app. */
+  BILLS = 'bills',
 }
 
 export enum TransferTypeFilter {
@@ -39,4 +42,12 @@ export class PlatformTransactionFiltersDto extends TransactionFiltersDto {
   @IsOptional()
   @IsEnum(TransactionMode)
   mode?: TransactionMode;
+
+  @ApiPropertyOptional({
+    description: 'Bills only: airtime, data, cable or electricity',
+    enum: BillType,
+  })
+  @IsOptional()
+  @IsEnum(BillType)
+  bill_type?: BillType;
 }
