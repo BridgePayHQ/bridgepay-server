@@ -102,6 +102,13 @@ export class PayLinkPayment {
   @Prop({ default: 0, validate: WHOLE_KOBO })
   payer_fee_kobo: number;
 
+  /**
+   * The part of payer_fee_kobo that is the bank partner's estimated charge
+   * (VAT included); the rest is BridgePay's fee. Absent on older payments.
+   */
+  @Prop({ type: Number, required: false, validate: WHOLE_KOBO })
+  payer_bank_fee_kobo?: number;
+
   @Prop({
     type: String,
     enum: Object.values(PayLinkPaymentStatus),

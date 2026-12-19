@@ -46,7 +46,9 @@ import {
 import {
   nextForwardAt,
   payLinkAmountProblem,
+  payLinkFeeBreakdown,
   payLinkFeeKobo,
+  payLinkServiceFeeKobo,
   readReceivedPayment,
   sharePayLinkPayment,
 } from './pay-link-payment';
@@ -74,8 +76,12 @@ const BUSINESS_ACCOUNT = '5013269986';
 const COLLECTION_ACCOUNT = '0117305401';
 /** SafeHaven's charge on a payment into a temporary account, in kobo. */
 const CHARGE = 500;
-/** The payer's fee on ₦5,000: 1.7% = ₦85. */
-const FEE = 8_500;
+/**
+ * The payer's fee on ₦5,000 (LINK_SCHEDULE): the bank partner's estimate,
+ * 0.5% = ₦25 + 7.5% VAT = ₦26.88, rounded up to ₦27, and BridgePay's 1.7% = ₦85.
+ */
+const BANK_FEE = 2_700;
+const FEE = 8_500 + BANK_FEE;
 
 describe('pay link payment rules', () => {
   it('accepts whole naira from ₦1 to ₦5,000,000', () => {
@@ -126,27 +132,45 @@ describe('pay link payment rules', () => {
     expect(readReceivedPayment(null, expected)).toBeNull();
   });
 
-  it('charges the payer the sheet’s 1.2% on top, in whole naira, at most ₦1,000', () => {
-    expect(payLinkFeeKobo(100)).toBe(100); // ₦1: 1.2 kobo, rounded up to ₦1
-    expect(payLinkFeeKobo(10_000)).toBe(200); // ₦100: ₦1.20, rounded up to ₦2
-    expect(payLinkFeeKobo(100_000)).toBe(1_200); // ₦1,000: ₦12
-    expect(payLinkFeeKobo(123_400)).toBe(1_500); // ₦1,234: ₦14.81, rounded up to ₦15
-    expect(payLinkFeeKobo(8_333_300)).toBe(100_000); // ₦83,333: ₦999.996, rounded up to ₦1,000
-    expect(payLinkFeeKobo(10_000_000)).toBe(100_000); // ₦100,000: the cap
-    expect(payLinkFeeKobo(500_000_000)).toBe(100_000); // ₦5,000,000: the cap
-    for (const amount of [10_000, 123_400, 999_900, 500_000_000]) {
+  it('charges the payer the bank partner’s estimate (VAT in) plus the sheet’s 1.2% (at most ₦1,000), in whole naira', () => {
+    // ₦1: ₦5 + VAT = ₦5.38 → ₦6, and 1.2 kobo → ₦1
+    expect(payLinkFeeBreakdown(100)).toEqual({ bank_fee_kobo: 600, service_fee_kobo: 100, fee_kobo: 700 });
+    expect(payLinkFeeKobo(10_000)).toBe(800); // ₦100: ₦6 + ₦2
+    expect(payLinkFeeKobo(100_000)).toBe(1_800); // ₦1,000: ₦6 + ₦12
+    // ₦1,234: 0.5% = ₦6.17 + VAT = ₦6.63 → ₦7, and ₦14.81 → ₦15
+    expect(payLinkFeeBreakdown(123_400)).toEqual({ bank_fee_kobo: 700, service_fee_kobo: 1_500, fee_kobo: 2_200 });
+    // ₦10,000: 0.5% = ₦50 + VAT = ₦53.75 → ₦54, and ₦120
+    expect(payLinkFeeKobo(1_000_000)).toBe(5_400 + 12_000);
+    // ₦83,333 and up: ₦50 + VAT → ₦54, and BridgePay's cap of ₦1,000
+    expect(payLinkFeeKobo(8_333_300)).toBe(105_400);
+    expect(payLinkFeeKobo(10_000_000)).toBe(105_400);
+    expect(payLinkFeeKobo(500_000_000)).toBe(105_400);
+    for (const amount of [100, 10_000, 123_400, 999_900, 500_000_000]) {
       expect(payLinkFeeKobo(amount) % 100).toBe(0);
     }
   });
 
-  it('keeps the earlier 1.7% (₦10 – ₦200) for a version approved before the sheet', () => {
-    const before = {
+  it('follows the Pricing page: BridgePay’s fee and the bank partner’s bands as approved', () => {
+    const edited = {
       ...DEFAULT_SCHEDULE,
-      payment_links: LEGACY_SECTIONS.payment_links,
+      inflow: {
+        ...DEFAULT_SCHEDULE.inflow,
+        bank_partner_notice: [{ up_to_kobo: null, fee_kobo: 1_000, rate_bps: 0 }],
+      },
+      payment_links: {
+        ...DEFAULT_SCHEDULE.payment_links,
+        ngn_transfer: { ...DEFAULT_SCHEDULE.payment_links.ngn_transfer, rate_bps: 150 },
+      },
     };
-    expect(payLinkFeeKobo(100, before)).toBe(1_000); // the floor is ₦10
-    expect(payLinkFeeKobo(123_400, before)).toBe(2_100); // ₦20.98 → ₦21
-    expect(payLinkFeeKobo(1_200_000, before)).toBe(20_000); // the cap
+    // ₦10 + VAT = ₦10.75 → ₦11, and 1.5% of ₦1,000 = ₦15
+    expect(payLinkFeeBreakdown(100_000, edited)).toEqual({
+      bank_fee_kobo: 1_100,
+      service_fee_kobo: 1_500,
+      fee_kobo: 2_600,
+    });
+    const before = { ...DEFAULT_SCHEDULE, payment_links: LEGACY_SECTIONS.payment_links };
+    expect(payLinkServiceFeeKobo(100, before)).toBe(1_000); // the old floor is ₦10
+    expect(payLinkServiceFeeKobo(1_200_000, before)).toBe(20_000); // the old cap
   });
 
   it('gives the organisation its amount in full and BridgePay the rest of the fee', () => {
@@ -245,7 +269,7 @@ describe('Pay link payments (integration)', () => {
     over: Record<string, unknown> = {},
   ) => {
     // The amount plus the payer's fee: what the account accepts.
-    const amountNaira = (over.amount as number | undefined) ?? 5_085;
+    const amountNaira = (over.amount as number | undefined) ?? (500_000 + FEE) / 100;
     received.set(vaId, {
       virtualAccount: { _id: vaId, externalReference: payment.reference },
       externalReference: payment.reference,
@@ -429,6 +453,8 @@ describe('Pay link payments (integration)', () => {
       status: 'awaiting',
       amount_kobo: 500_000,
       fee_kobo: FEE,
+      bank_fee_kobo: BANK_FEE,
+      service_fee_kobo: 8_500,
       total_kobo: 500_000 + FEE,
       account: {
         number: '6012340001',
@@ -439,8 +465,8 @@ describe('Pay link payments (integration)', () => {
     expect(virtualAccounts.create).toHaveBeenCalledWith(
       expect.objectContaining({
         amountControl: 'Fixed',
-        // What the payer transfers: ₦5,000 and the ₦85 fee.
-        amount: 5_085,
+        // What the payer transfers: ₦5,000 and the ₦112 fee (₦27 bank estimate + ₦85).
+        amount: (500_000 + FEE) / 100,
         validFor: 1_800,
         settlementAccount: { bankCode: '090286', accountNumber: COLLECTION_ACCOUNT },
         externalReference: payment.reference,
