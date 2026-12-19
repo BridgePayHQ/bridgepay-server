@@ -17,26 +17,40 @@
 
 import {
   DEFAULT_SCHEDULE,
+  inflowPartnerFeeKobo,
   type PricingSchedule,
+  type RateBand,
 } from '../pricing/pricing-schedule';
 
 /** Whole naira only: SafeHaven takes the expected amount as an integer. */
 export const PAY_LINK_MIN_KOBO = 100; // ₦1: any whole naira amount
 export const PAY_LINK_MAX_KOBO = 500_000_000; // ₦5,000,000
 
+/** VAT on the bank partner's charge: 7.5%. */
+export const BANK_PARTNER_VAT_BPS = 750;
+
 /**
- * The fee the payer pays on top of the amount: the Pricing page's
- * `payment_links.ngn_transfer` (the sheet: 1.2%, at most ₦1,000). SafeHaven
- * takes its own charge out of what arrives; what is left of the fee is
- * BridgePay's.
+ * The fee the payer pays on top of the amount, in two parts:
+ *  - the bank partner's charge on money received, estimated: the Pricing
+ *    page's `inflow.bank_partner_notice` (the sheet: ₦5, then 0.5%, at
+ *    most ₦50) plus 7.5% VAT on it. SafeHaven takes its real charge out
+ *    of what arrives; this is only what the payer is asked to cover.
+ *  - BridgePay's fee: the Pricing page's `payment_links.ngn_transfer`
+ *    (the sheet: 1.2%, at most ₦1,000).
+ * The organisation receives the amount in full; whatever is left of the
+ * fee after SafeHaven's real charge goes to the revenue account.
  */
 export interface PayLinkFee {
-  /** Hundredths of a percent: 120 = 1.2%. */
+  /** BridgePay's part. Hundredths of a percent: 120 = 1.2%. */
   bps: number;
   min_kobo: number;
   /** Null = no cap. */
   max_kobo: number | null;
   flat_kobo: number;
+  /** The bank partner's estimated charge, by amount band, before VAT. */
+  partner_bands: RateBand[];
+  /** VAT on the bank partner's charge, in hundredths of a percent. */
+  partner_vat_bps: number;
 }
 
 export function payLinkFeeTerms(
@@ -48,19 +62,54 @@ export function payLinkFeeTerms(
     min_kobo: p.min_minor,
     max_kobo: p.cap_minor,
     flat_kobo: p.flat_minor,
+    partner_bands: schedule.inflow.bank_partner_notice,
+    partner_vat_bps: BANK_PARTNER_VAT_BPS,
   };
 }
 
-/** The fee on a payment of `amountKobo`, in whole naira (rounded up). */
+/** Up to the next whole naira. */
+const wholeNaira = (kobo: number) => Math.ceil(kobo / 100) * 100;
+
+/**
+ * The bank partner's estimated charge on a payment, VAT included, in whole
+ * naira (rounded up).
+ */
+export function payLinkBankFeeKobo(
+  amountKobo: number,
+  schedule: PricingSchedule = DEFAULT_SCHEDULE,
+): number {
+  const charge = inflowPartnerFeeKobo(amountKobo, schedule);
+  return wholeNaira(charge + (charge * BANK_PARTNER_VAT_BPS) / 10_000);
+}
+
+/** BridgePay's fee on a payment, in whole naira (rounded up). */
+export function payLinkServiceFeeKobo(
+  amountKobo: number,
+  schedule: PricingSchedule = DEFAULT_SCHEDULE,
+): number {
+  const p = schedule.payment_links.ngn_transfer;
+  const percent =
+    Math.ceil((amountKobo * p.rate_bps) / 1_000_000) * 100 + p.flat_minor;
+  const atLeast = Math.max(p.min_minor, percent);
+  return p.cap_minor === null ? atLeast : Math.min(p.cap_minor, atLeast);
+}
+
+/** The whole fee on a payment: the bank partner's estimate and BridgePay's. */
+export function payLinkFeeBreakdown(
+  amountKobo: number,
+  schedule: PricingSchedule = DEFAULT_SCHEDULE,
+): { bank_fee_kobo: number; service_fee_kobo: number; fee_kobo: number } {
+  const bank = payLinkBankFeeKobo(amountKobo, schedule);
+  const service = payLinkServiceFeeKobo(amountKobo, schedule);
+  return { bank_fee_kobo: bank, service_fee_kobo: service, fee_kobo: bank + service };
+}
+
+/** The fee the payer pays on top of `amountKobo`. */
 export function payLinkFeeKobo(
   amountKobo: number,
   schedule: PricingSchedule = DEFAULT_SCHEDULE,
 ): number {
-  const terms = payLinkFeeTerms(schedule);
-  const percent =
-    Math.ceil((amountKobo * terms.bps) / 1_000_000) * 100 + terms.flat_kobo;
-  const atLeast = Math.max(terms.min_kobo, percent);
-  return terms.max_kobo === null ? atLeast : Math.min(terms.max_kobo, atLeast);
+  return payLinkFeeBreakdown(amountKobo, schedule).fee_kobo;
 }
 
 /**

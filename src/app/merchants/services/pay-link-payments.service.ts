@@ -35,7 +35,7 @@ import {
   type VirtualAccountTransfer,
   nextForwardAt,
   payLinkAmountProblem,
-  payLinkFeeKobo,
+  payLinkFeeBreakdown,
   readReceivedPayment,
   sharePayLinkPayment,
 } from '../pay-link-payment';
@@ -198,7 +198,7 @@ export class PayLinkPaymentsService implements OnModuleInit {
     }
     const amount = amountKobo as number;
     // The payer bears the cost: they transfer the amount plus this.
-    const payerFee = payLinkFeeKobo(amount, this.pricing.current().schedule);
+    const fee = payLinkFeeBreakdown(amount, this.pricing.current().schedule);
     const merchantId = merchant._id.toString();
     const open = await this.paymentModel.countDocuments({
       merchant_id: merchantId,
@@ -220,7 +220,8 @@ export class PayLinkPaymentsService implements OnModuleInit {
       purpose_id: String(purpose._id),
       reference: `BPL-${ulid()}`,
       amount_kobo: amount,
-      payer_fee_kobo: payerFee,
+      payer_fee_kobo: fee.fee_kobo,
+      payer_bank_fee_kobo: fee.bank_fee_kobo,
       status: PayLinkPaymentStatus.CREATING,
     });
     try {
@@ -234,7 +235,7 @@ export class PayLinkPaymentsService implements OnModuleInit {
           accountNumber: this.collectionAccount(),
         },
         amountControl: 'Fixed',
-        amount: (amount + payerFee) / 100,
+        amount: (amount + fee.fee_kobo) / 100,
         externalReference: payment.reference,
         metadata: { pay_link: payment.reference },
       });
@@ -309,6 +310,16 @@ export class PayLinkPaymentsService implements OnModuleInit {
       amount_kobo: p.amount_kobo,
       /** The fee on top, and what the payer must transfer: exactly this. */
       fee_kobo: p.payer_fee_kobo ?? 0,
+      /**
+       * How the fee is made up: the bank partner's estimated charge (VAT
+       * included) and BridgePay's fee. Null on payments made before the
+       * split was recorded.
+       */
+      bank_fee_kobo: p.payer_bank_fee_kobo ?? null,
+      service_fee_kobo:
+        p.payer_bank_fee_kobo === undefined || p.payer_bank_fee_kobo === null
+          ? null
+          : (p.payer_fee_kobo ?? 0) - p.payer_bank_fee_kobo,
       total_kobo: p.amount_kobo + (p.payer_fee_kobo ?? 0),
       account: p.va_account_number
         ? {

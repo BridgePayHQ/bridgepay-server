@@ -93,6 +93,7 @@ import {
   MerchantFeeSweepSchema,
 } from './schemas/merchant-fee-sweep.schema';
 import { pricingStubProvider } from '../pricing/pricing.testing';
+import { DEFAULT_SCHEDULE } from '../pricing/pricing-schedule';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { ReferralService } from '../referral/services/referral.service';
 
@@ -774,7 +775,14 @@ describe('Merchant ledger (integration)', () => {
         },
         code: link.code,
         instant_account: false,
-        instant_fee: { bps: 120, min_kobo: 0, max_kobo: 100_000, flat_kobo: 0 },
+        instant_fee: {
+          bps: 120,
+          min_kobo: 0,
+          max_kobo: 100_000,
+          flat_kobo: 0,
+          partner_bands: DEFAULT_SCHEDULE.inflow.bank_partner_notice,
+          partner_vat_bps: 750,
+        },
       });
       expect(JSON.stringify(page)).not.toContain('5000000');
     });
