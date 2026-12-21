@@ -33,6 +33,8 @@ export enum ErrorCodes {
   RESOURCE_CONFLICT = 3003,
   /** This BVN/NIN (or the phone linked to it) already has an account of this kind. */
   IDENTITY_ALREADY_REGISTERED = 3004,
+  /** Too many paid BVN/NIN lookups (or wrong identity codes); details.reason says which. */
+  IDENTITY_LOOKUP_LIMIT = 3005,
 
   // Provider / External API (4xxx)
   PROVIDER_ERROR = 4001,

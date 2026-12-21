@@ -2060,6 +2060,26 @@ A person may hold one personal, one business (organisation member) and one payme
 
 `GET /admin/users/identity-duplicates?kind=personal|business|assistant` (Super Admin, Admin, Compliance Lead; default `personal`) → `{ kind, same_identity_number, same_phone, same_name_and_dob }`. Each is a list of `{ match, count, members: [{ id, email, name, status, created_at }] }`, largest first, at most 100. `match` is the masked number, masked phone, or name and birthday. Same name and birthday can be two people; the first two lists are very likely one.
 
+### Limits on BVN/NIN lookups (sign-up)
+
+Each `POST /auth/register/identity` and `POST /merchant/register/identity` is a SafeHaven lookup we pay for, so they are capped. Defaults (env var to change each):
+
+| Limit | Default | Env |
+|---|---|---|
+| Wait between lookups, per email | 60 seconds | `IDENTITY_LOOKUP_COOLDOWN_SECONDS` |
+| Per email (and per sign-up session) | 3 a day | `IDENTITY_LOOKUPS_PER_EMAIL` |
+| Per BVN/NIN, any email | 3 a day | `IDENTITY_LOOKUPS_PER_NUMBER` |
+| Per IP address | 20 a day | `IDENTITY_LOOKUPS_PER_IP` |
+| Whole platform | 500 a day (UTC), `0` = off | `IDENTITY_LOOKUPS_DAILY_CAP` |
+| Wrong identity codes per lookup | 5 | `IDENTITY_OTP_MAX_ATTEMPTS` |
+
+- Refused with `429`, `code: 3005` (`IDENTITY_LOOKUP_LIMIT`), `details: { reason: 'cooldown' | 'email' | 'number' | 'ip' | 'daily_cap' | 'otp_attempts', retry_after_seconds, support: { email, subject, body, mailto } }`. A refused request is not counted. After 5 wrong codes, a new lookup (step 3) is needed.
+- A lookup SafeHaven did not charge (its debit failed) is given back.
+- Operations are emailed (`IDENTITY_ALERT_EMAILS`, else `MERCHANT_OPS_ALERT_EMAILS`) once at 80% of the daily cap and once when it is reached.
+- Counts are in Redis (numbers, emails and IPs hashed). If Redis is down, lookups are allowed but the per-session cap (Mongo) still holds.
+- Both endpoints also allow at most 5 requests a minute per IP; the code steps 10.
+- Off in development when the BVN bypass is on.
+
 
 ### Admin: Dashboard Summary
 

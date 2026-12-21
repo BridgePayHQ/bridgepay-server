@@ -1,3 +1,7 @@
+import {
+  IdentityLookupLimitsService,
+  type LookupTicket,
+} from '../../identity-duplicates/identity-lookup-limits.service';
 import { IdentityDuplicatesService } from '../../identity-duplicates/identity-duplicates.service';
 import { genderFromIdentityResponse } from '@common/utils/gender.util';
 import * as bcrypt from 'bcrypt';
@@ -214,6 +218,7 @@ export class MerchantRegistrationService {
     private readonly safeHavenService: SafeHavenService,
     private readonly safeHavenAuditLog: SafeHavenAuditLogService,
     private readonly identityDuplicates: IdentityDuplicatesService,
+    private readonly lookupLimits: IdentityLookupLimitsService,
   ) {}
 
   /**
@@ -348,6 +353,7 @@ export class MerchantRegistrationService {
     session: RegistrationSessionDocument,
     identityType: IdentityType,
     identityNumber: string,
+    ip?: string | null,
   ): Promise<{ providerMessage?: string }> {
     const debitAccount =
       this.configService.get<string>('SAFEHAVEN_DEBIT_ACCOUNT') ?? '';
@@ -363,6 +369,17 @@ export class MerchantRegistrationService {
 
     let identityId: string;
     let providerMessage: string | undefined;
+    // A paid lookup: count it (session, email, number, IP, daily total), or
+    // refuse when a limit is reached. Before the try so the refusal isn't
+    // re-wrapped as a SafeHaven error.
+    const ticket: LookupTicket | null = this.isBvnBypassEnabled()
+      ? null
+      : await this.lookupLimits.reserveForSession(session, {
+          kind: 'business',
+          email: session.email,
+          identityNumber,
+          ip,
+        });
 
     try {
       if (this.isBvnBypassEnabled()) {
@@ -401,6 +418,8 @@ export class MerchantRegistrationService {
           const debitOk =
             record.debitResponsCode === 200 ||
             record.debitResponsCode === '200';
+          // Not charged: the lookup doesn't count against them.
+          if (!debitOk && ticket) await this.lookupLimits.releaseForSession(session, ticket);
           this.logger.error(
             `SafeHaven identity initiation failed for ${session.email}: status=${record.status} debit=${record.debitResponsCode ?? 'N/A'} ${record.debitMessage ?? ''}`,
           );
@@ -444,6 +463,7 @@ export class MerchantRegistrationService {
     session.safehaven_identity_id = identityId;
     session.verified_identity = undefined;
     session.step = RegistrationStep.IDENTITY_SUBMITTED;
+    session.identity_otp_failures = 0;
     await session.save();
 
     this.logger.log(`Director identity submitted for ${session.email}`);
@@ -462,6 +482,7 @@ export class MerchantRegistrationService {
     session: RegistrationSessionDocument,
     otp: string,
   ): Promise<DirectorPreview> {
+    this.lookupLimits.assertCodeAttemptsLeft(session);
     const bypass =
       this.isBvnBypassEnabled() && (otp === '123456' || otp === '000000');
     if (bypass && this.isSafeHavenMocked()) {
@@ -540,6 +561,8 @@ export class MerchantRegistrationService {
         },
       };
     } catch (error) {
+      const tooMany = await this.lookupLimits.recordCodeFailure(session);
+      if (tooMany) throw tooMany;
       if (error instanceof ProviderException) throw error;
       if (error instanceof HttpException) {
         throw new ProviderException(

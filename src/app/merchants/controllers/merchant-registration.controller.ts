@@ -105,6 +105,9 @@ export class MerchantRegistrationController {
   // ─── Step 3 ────────────────────────────────────────────────────────────────
 
   @Post('identity')
+  // Each call is a paid SafeHaven lookup; IdentityLookupLimitsService caps
+  // them per email, number, IP and day. This only stops bursts.
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @HttpCode(HttpStatus.OK)
   @UseGuards(RegistrationSessionGuard)
   @RequireRegistrationStep(RegistrationStep.EMAIL_VERIFIED)
@@ -131,6 +134,7 @@ export class MerchantRegistrationController {
       req.registrationSession,
       dto.identity_type,
       dto.identity_number,
+      getUserIpAddress(req),
     );
   }
 
