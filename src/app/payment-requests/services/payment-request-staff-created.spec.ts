@@ -143,7 +143,7 @@ describe('Payment requests staff create for a customer', () => {
     expect(view.created_by_staff).toBe(false);
   });
 
-  const awaiting = (over: Doc = {}) => ({
+  const awaiting = (over: Doc = {}): Doc => ({
     _id: new Types.ObjectId(),
     user_id: String(customerId),
     website_name: 'Coursera',
