@@ -103,6 +103,14 @@ export class RegistrationSession {
   @Prop()
   safehaven_identity_id?: string;
 
+  /** Paid SafeHaven lookups made in this session (capped; see IdentityLookupLimitsService). */
+  @Prop({ default: 0 })
+  identity_lookups?: number;
+
+  /** Wrong identity codes since the last lookup; a new lookup is needed at the cap. */
+  @Prop({ default: 0 })
+  identity_otp_failures?: number;
+
   // ─── Step 4: Verified identity data ─────────────────────────────────────────
 
   @Prop({ type: Object })

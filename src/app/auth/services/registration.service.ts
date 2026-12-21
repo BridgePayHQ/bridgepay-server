@@ -2,6 +2,10 @@ import {
   IdentityDuplicatesService,
   type IdentityKind,
 } from '../../identity-duplicates/identity-duplicates.service';
+import {
+  IdentityLookupLimitsService,
+  type LookupTicket,
+} from '../../identity-duplicates/identity-lookup-limits.service';
 import { genderFromIdentityResponse } from '@common/utils/gender.util';
 import * as moment from 'moment';
 import { randomBytes } from 'crypto';
@@ -75,6 +79,7 @@ export class RegistrationService {
     private readonly refreshTokenService: RefreshTokenService,
     private readonly kycService: KYCService,
     private readonly identityDuplicates: IdentityDuplicatesService,
+    private readonly lookupLimits: IdentityLookupLimitsService,
   ) {}
 
   /**
@@ -215,6 +220,7 @@ export class RegistrationService {
     identityType: IdentityType,
     identityNumber: string,
     dob: string,
+    ip?: string | null,
   ): Promise<{ providerMessage?: string }> {
     const debitAccount =
       this.configService.get<string>('SAFEHAVEN_DEBIT_ACCOUNT') ?? '';
@@ -232,6 +238,17 @@ export class RegistrationService {
 
     let identityId: string;
     let providerMessage: string | undefined;
+    // A paid lookup: count it (session, email, number, IP, daily total), or
+    // refuse when a limit is reached. Before the try so the refusal isn't
+    // re-wrapped as a SafeHaven error.
+    const ticket: LookupTicket | null = this.isBvnBypassEnabled()
+      ? null
+      : await this.lookupLimits.reserveForSession(session, {
+          kind: session.is_assistant ? 'assistant' : 'personal',
+          email: session.email,
+          identityNumber,
+          ip,
+        });
 
     try {
       if (this.isBvnBypassEnabled()) {
@@ -283,6 +300,8 @@ export class RegistrationService {
               `SafeHaven identity initiation debit failed for ${session.email}: ` +
                 `${record.debitMessage ?? 'no message'} (code: ${record.debitResponsCode ?? 'N/A'})`,
             );
+          // Not charged: the lookup doesn't count against them.
+          if (!debitOk && ticket) await this.lookupLimits.releaseForSession(session, ticket);
             throw new ProviderException(
               `Identity verification could not be charged: ${record.debitMessage ?? 'please check your SafeHaven debit account balance and configuration'}`,
               ErrorCodes.PROVIDER_ERROR,
@@ -325,6 +344,7 @@ export class RegistrationService {
     session.entered_dob = dob;
     session.safehaven_identity_id = identityId;
     session.step = RegistrationStep.IDENTITY_SUBMITTED;
+    session.identity_otp_failures = 0;
     await session.save();
 
     this.logger.log(
@@ -345,6 +365,7 @@ export class RegistrationService {
     otp: string,
   ): Promise<void> {
     let verifiedIdentity: VerifiedIdentity;
+    this.lookupLimits.assertCodeAttemptsLeft(session);
 
     try {
       if (this.isBvnBypassEnabled() && (otp === '123456' || otp === '000000')) {
@@ -446,6 +467,8 @@ export class RegistrationService {
       };
     } catch (error) {
       // Re-throw ValidationException (DOB mismatch) as-is
+      const tooMany = await this.lookupLimits.recordCodeFailure(session);
+      if (tooMany) throw tooMany;
       if (error instanceof ValidationException) throw error;
       if (error instanceof ProviderException) {
         throw error;
