@@ -96,6 +96,7 @@ import { pricingStubProvider } from '../pricing/pricing.testing';
 import { DEFAULT_SCHEDULE } from '../pricing/pricing-schedule';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { ReferralService } from '../referral/services/referral.service';
+import { IdentityDuplicatesService } from '../identity-duplicates/identity-duplicates.service';
 
 jest.setTimeout(120_000);
 
@@ -207,6 +208,7 @@ describe('Merchant ledger (integration)', () => {
         ]),
       ],
       providers: [
+        { provide: IdentityDuplicatesService, useValue: { assertIdentityNumberFree: jest.fn(), assertPhoneFree: jest.fn(), remember: jest.fn(), forget: jest.fn() } },
         { provide: EventEmitter2, useValue: { emit: jest.fn() } },
         {
           provide: ReferralService,
@@ -3055,6 +3057,7 @@ describe('Merchant ledger (integration)', () => {
         active: 1,
         suspended: 0,
         deactivated: 0,
+        under_review: 0,
       });
       // Gifts from the BridgePay app are free up to ₦1,000; all three are.
       expect(overview.gifts_this_month).toEqual({

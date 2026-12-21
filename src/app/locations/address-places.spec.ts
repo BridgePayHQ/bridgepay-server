@@ -77,6 +77,23 @@ describe('resolveAddress', () => {
     expect(address.country_code).toBe('NG'); // Nigeria when none is given
   });
 
+  it('keeps a city typed with "Other" even when it is an alias of a listed one', () => {
+    const { address, errors } = resolveAddress(
+      {
+        country_code: 'NG',
+        state_code: 'NG-LA',
+        lga_code: 'NG-LA-ALIMOSHO',
+        city: 'Egbeda',
+        street: '9 Gafaru Banire street',
+      },
+      { strict: true },
+    );
+    expect(errors).toEqual({});
+    expect(address.city).toBe('Egbeda');
+    expect(address.city_code).toBeNull();
+    expect(address.lga_code).toBe('NG-LA-ALIMOSHO');
+  });
+
   it('knows Abuja as the FCT and other common spellings', () => {
     const abuja = resolveAddress({ state: 'Abuja', lga: 'AMAC', city: 'Wuse', street: '1 Aminu Kano Crescent' }, { strict: true });
     expect(abuja.errors).toEqual({});

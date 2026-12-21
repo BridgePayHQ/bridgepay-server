@@ -1,3 +1,5 @@
+import { IdentityDuplicatesService } from '../../identity-duplicates/identity-duplicates.service';
+import { genderFromIdentityResponse } from '@common/utils/gender.util';
 import * as bcrypt from 'bcrypt';
 import {
   BadRequestException,
@@ -211,7 +213,17 @@ export class MerchantRegistrationService {
     private readonly refreshTokenService: RefreshTokenService,
     private readonly safeHavenService: SafeHavenService,
     private readonly safeHavenAuditLog: SafeHavenAuditLogService,
+    private readonly identityDuplicates: IdentityDuplicatesService,
   ) {}
+
+  /**
+   * One business account per BVN/NIN (personal and assistant accounts are
+   * separate). Off only with the dev BVN bypass, where everyone shares a
+   * test identity.
+   */
+  private checksDuplicates(): boolean {
+    return !this.isBvnBypassEnabled();
+  }
 
   // ─── Step 1: Initiate email verification ──────────────────────────────────
 
@@ -339,6 +351,16 @@ export class MerchantRegistrationService {
   ): Promise<{ providerMessage?: string }> {
     const debitAccount =
       this.configService.get<string>('SAFEHAVEN_DEBIT_ACCOUNT') ?? '';
+
+    // Before SafeHaven is asked (and charges us for the check).
+    if (this.checksDuplicates()) {
+      await this.identityDuplicates.assertIdentityNumberFree('business', {
+        email: session.email,
+        identityType,
+        identityNumber,
+      });
+    }
+
     let identityId: string;
     let providerMessage: string | undefined;
 
@@ -487,7 +509,6 @@ export class MerchantRegistrationService {
       }
 
       const rawDob = record.dateOfBirth || p?.dateOfBirth || '';
-      const genderRaw = record.gender || p?.gender;
 
       identity = {
         firstName,
@@ -495,8 +516,7 @@ export class MerchantRegistrationService {
         lastName,
         dob: this.normaliseDob(rawDob),
         phone: record.phoneNumber || p?.phoneNumber || p?.phoneNumber1 || '',
-        gender:
-          genderRaw === 'm' ? 'MALE' : genderRaw === 'f' ? 'FEMALE' : undefined,
+        gender: genderFromIdentityResponse(record),
         address: {
           street:
             record.residentialAddress ||
@@ -546,6 +566,15 @@ export class MerchantRegistrationService {
     session: RegistrationSessionDocument,
     identity: VerifiedIdentity,
   ): Promise<DirectorPreview> {
+    // The same director with their other ID: the phone on the record.
+    if (this.checksDuplicates()) {
+      await this.identityDuplicates.assertPhoneFree('business', {
+        email: session.email,
+        identityType: session.identity_type,
+        identityNumber: session.identity_number ?? '',
+        phone: identity.phone,
+      });
+    }
     session.verified_identity = identity;
     session.step = RegistrationStep.IDENTITY_VERIFIED;
     await session.save();
@@ -578,6 +607,21 @@ export class MerchantRegistrationService {
     const identity = session.verified_identity!;
     const registrationNumber =
       dto.organisation.registration_number.toUpperCase();
+
+    // Again right before the account is made, so two racing sign-ups with
+    // one BVN/NIN can't both get through.
+    if (this.checksDuplicates()) {
+      const attempt = {
+        email,
+        identityType: identity_type,
+        identityNumber: identity_number ?? '',
+      };
+      await this.identityDuplicates.assertIdentityNumberFree('business', attempt);
+      await this.identityDuplicates.assertPhoneFree('business', {
+        ...attempt,
+        phone: identity.phone,
+      });
+    }
 
     const [emailTaken, registrationTaken] = await Promise.all([
       this.merchantUserModel.exists({ email }),
@@ -661,6 +705,8 @@ export class MerchantRegistrationService {
         .catch(() => {});
       throw err;
     }
+
+    void this.identityDuplicates.remember('business', identity_number);
 
     // Its own referral code, and who referred it (if a code was given).
     await this.referrals.setupMerchantReferral(
@@ -780,7 +826,11 @@ export class MerchantRegistrationService {
       .find({
         account_number: null,
         status: {
-          $in: [MerchantStatus.PENDING_APPROVAL, MerchantStatus.ACTIVE],
+          $in: [
+            MerchantStatus.PENDING_APPROVAL,
+            MerchantStatus.ACTIVE,
+            MerchantStatus.UNDER_REVIEW,
+          ],
         },
         account_provision_attempts: { $lt: MAX_AUTO_PROVISION_ATTEMPTS },
       })
@@ -844,6 +894,7 @@ export class MerchantRegistrationService {
     const closed = ![
       MerchantStatus.PENDING_APPROVAL,
       MerchantStatus.ACTIVE,
+      MerchantStatus.UNDER_REVIEW,
     ].includes(merchant.status);
 
     let state: 'ready' | 'retrying' | 'needs_attention';

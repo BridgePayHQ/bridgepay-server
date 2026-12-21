@@ -247,6 +247,43 @@ describe('MerchantDocumentsService (integration)', () => {
     );
   });
 
+  it('operations can send back an approved document for a new copy', async () => {
+    const doc = await service.upload(
+      staffId,
+      MerchantDocumentKind.CAC_CERTIFICATE,
+      file(PDF),
+    );
+    await service.review(doc.id, 'admin1', 'approve');
+    // Approving twice still isn't allowed.
+    await expect(service.review(doc.id, 'admin1', 'approve')).rejects.toThrow(
+      'not waiting for review',
+    );
+
+    const sent = await service.review(
+      doc.id,
+      'admin2',
+      'reject',
+      'We need to re-verify your CAC registration',
+      'Upload a recent CAC status report.',
+    );
+    expect(sent.status).toBe(MerchantDocumentStatus.REJECTED);
+    expect(notify).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        title: 'New cac certificate needed',
+        message: expect.stringContaining('needs a new copy') as string,
+      }),
+    );
+    expect((await service.list(staffId)).status).toBe('needs_attention');
+
+    // The organisation uploads again, which goes back into review.
+    const fresh = await service.upload(
+      staffId,
+      MerchantDocumentKind.CAC_CERTIFICATE,
+      file(PDF),
+    );
+    expect(fresh.status).toBe(MerchantDocumentStatus.IN_REVIEW);
+  });
+
   it('operations open the file itself', async () => {
     const doc = await service.upload(
       staffId,

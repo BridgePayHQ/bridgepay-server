@@ -18,6 +18,7 @@ import { Merchant, MerchantStatus } from '../schemas/merchant.schema';
 import { Purpose } from '../schemas/purpose.schema';
 import {
   Withdrawal,
+  WithdrawalKind,
   WithdrawalQuote,
   WithdrawalStatus,
 } from '../schemas/withdrawal.schema';
@@ -164,6 +165,21 @@ describe('WithdrawalsService', () => {
       ],
     }).compile();
     service = moduleRef.get(WithdrawalsService);
+  });
+
+  describe('blockerFor', () => {
+    it('pauses transfers and withdrawals while the organisation is under review', () => {
+      const held = {
+        status: MerchantStatus.UNDER_REVIEW,
+        account_number: '0123456789',
+        settlement_account: { verified: true },
+      } as never;
+      for (const kind of [WithdrawalKind.TRANSFER, WithdrawalKind.SETTLEMENT]) {
+        expect(service.blockerFor(held, kind)).toContain(
+          'paused while BridgePay reviews',
+        );
+      }
+    });
   });
 
   describe('quote', () => {

@@ -1,3 +1,4 @@
+import { IdentityDuplicatesModule } from '../identity-duplicates/identity-duplicates.module';
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { SafeHavenModule } from '../../common/http/safehaven/safehaven.module';
@@ -33,6 +34,7 @@ import { AssistantController } from './controllers/assistant.controller';
 
 @Module({
   imports: [
+    IdentityDuplicatesModule,
     MongooseModule.forFeature([
       { name: AssistantInvite.name, schema: AssistantInviteSchema },
       { name: Assistant.name, schema: AssistantSchema },

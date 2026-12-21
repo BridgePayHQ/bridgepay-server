@@ -265,3 +265,6 @@ export class Assistant {
 
 export const AssistantSchema = SchemaFactory.createForClass(Assistant);
 AssistantSchema.plugin(mongoosePaginate);
+// Duplicate checks at sign-up (identity-duplicates): one BVN/NIN, one phone.
+AssistantSchema.index({ identity_number: 1 });
+AssistantSchema.index({ 'phone.phone_number': 1 });

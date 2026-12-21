@@ -82,6 +82,13 @@ export class RegistrationSession {
   @Prop({ type: String, enum: Object.values(AccountType) })
   account_type?: AccountType;
 
+  /**
+   * Set when an invited payment assistant is signing up through these
+   * steps, so the duplicate BVN/NIN check looks at assistants, not users.
+   */
+  @Prop({ default: false })
+  is_assistant?: boolean;
+
   @Prop({ type: String, enum: Object.values(IdentityType) })
   identity_type?: IdentityType;
 

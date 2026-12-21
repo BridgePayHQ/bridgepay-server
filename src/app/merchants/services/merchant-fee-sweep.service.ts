@@ -115,7 +115,11 @@ export class MerchantFeeSweepService {
     try {
       const merchants = await this.merchantModel
         .find({
-          status: MerchantStatus.ACTIVE,
+          // BridgePay's fees on transfers already sent are still collected
+          // while an organisation is under review.
+          status: {
+            $in: [MerchantStatus.ACTIVE, MerchantStatus.UNDER_REVIEW],
+          },
           safehaven_id: { $ne: null },
           account_number: { $ne: null },
         })

@@ -34,6 +34,27 @@ export class GetUsersDto extends PaginationDto {
   @IsString()
   endDate?: string;
 
+  @ApiPropertyOptional({ enum: ['PERSONAL', 'BUSINESS'] })
+  @IsOptional()
+  @IsIn(['PERSONAL', 'BUSINESS'])
+  account_type?: 'PERSONAL' | 'BUSINESS';
+
+  @ApiPropertyOptional({
+    description: 'KYC tier level: 0–3 personal, 4–6 business levels 1–3',
+    example: '1',
+  })
+  @IsOptional()
+  @IsIn(['0', '1', '2', '3', '4', '5', '6'])
+  tier?: string;
+
+  @ApiPropertyOptional({
+    description: 'BVN / identity verification',
+    enum: ['verified', 'unverified'],
+  })
+  @IsOptional()
+  @IsIn(['verified', 'unverified'])
+  kyc?: 'verified' | 'unverified';
+
   // Where customers live (codes from GET /locations).
 
   @ApiPropertyOptional({ description: 'Country code', example: 'NG' })
@@ -108,4 +129,11 @@ export class GetUserByIdQueryDto extends TransactionFiltersDto {
   @IsOptional()
   @IsEnum(UserDetailsSection)
   section?: UserDetailsSection = UserDetailsSection.ACCOUNT_INFO;
+}
+
+export class IdentityDuplicatesQueryDto {
+  @ApiPropertyOptional({ enum: ['personal', 'business', 'assistant'], default: 'personal' })
+  @IsOptional()
+  @IsIn(['personal', 'business', 'assistant'])
+  kind?: 'personal' | 'business' | 'assistant';
 }

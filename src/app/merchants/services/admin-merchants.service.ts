@@ -1,10 +1,16 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  HttpStatus,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { Types } from 'mongoose';
 import type { Model, PaginateModel } from 'mongoose';
 import { ValidationException } from '@common/exceptions/validation.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
+import { CustomException } from '@common/exceptions/custom.exception';
 import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
 import {
   Merchant,
@@ -323,6 +329,7 @@ export class AdminMerchantsService {
       total: statusRows.reduce((s, r) => s + r.count, 0),
       pending_approval: byStatus[MerchantStatus.PENDING_APPROVAL] ?? 0,
       active: byStatus[MerchantStatus.ACTIVE] ?? 0,
+      under_review: byStatus[MerchantStatus.UNDER_REVIEW] ?? 0,
       suspended: byStatus[MerchantStatus.SUSPENDED] ?? 0,
       deactivated: byStatus[MerchantStatus.DEACTIVATED] ?? 0,
     };
@@ -457,6 +464,7 @@ export class AdminMerchantsService {
     if (!dto.bank_code && !dto.bank_name && !dto.account_number) {
       merchant.status = MerchantStatus.ACTIVE;
       merchant.approved_at = new Date();
+      merchant.review_hold = null;
       await merchant.save();
       this.notifications.notify({
         merchantId: merchant._id.toString(),
@@ -500,6 +508,7 @@ export class AdminMerchantsService {
     };
     merchant.status = MerchantStatus.ACTIVE;
     merchant.approved_at = new Date();
+    merchant.review_hold = null;
     await merchant.save();
     this.notifications.notify({
       merchantId: merchant._id.toString(),
@@ -520,6 +529,79 @@ export class AdminMerchantsService {
     await merchant.save();
     this.logger.warn(
       `Merchant ${merchantId} suspended by admin ${adminId}: ${reason ?? 'no reason given'}`,
+    );
+    return merchant;
+  }
+
+  /**
+   * Compliance hold: the organisation keeps signing in, seeing its balance
+   * and uploading documents, but transfers and withdrawals stop
+   * (WithdrawalsService.blockerFor) until the hold is lifted. The reason
+   * stays with operations; the organisation only hears that it is being
+   * reviewed, so a suspected fraudster is not told what tipped us off.
+   */
+  async placeUnderReview(merchantId: string, adminId: string, reason: string) {
+    const merchant = await this.findMerchant(merchantId);
+    if (
+      merchant.status !== MerchantStatus.ACTIVE &&
+      merchant.status !== MerchantStatus.PENDING_APPROVAL
+    ) {
+      throw new CustomException(
+        merchant.status === MerchantStatus.UNDER_REVIEW
+          ? 'This organisation is already under review.'
+          : `A ${merchant.status.toLowerCase().replace('_', ' ')} organisation can’t be put under review.`,
+        HttpStatus.CONFLICT,
+        ErrorCodes.RESOURCE_CONFLICT,
+      );
+    }
+    merchant.review_hold = {
+      reason: reason.trim(),
+      by: adminId,
+      at: new Date(),
+      previous_status: merchant.status,
+    };
+    merchant.status = MerchantStatus.UNDER_REVIEW;
+    await merchant.save();
+    this.notifications.notify({
+      merchantId: merchant._id.toString(),
+      type: MerchantNotificationType.ACCOUNT,
+      title: 'Your account is under review',
+      message: `BridgePay is reviewing ${merchant.name}. Transfers and withdrawals are paused until the review is finished; you can still sign in and receive payments. If we need anything from you, it will show in Settings → Documents.`,
+    });
+    this.logger.warn(
+      `Merchant ${merchantId} put under review by admin ${adminId}: ${reason}`,
+    );
+    return merchant;
+  }
+
+  /** Ends the compliance hold, back to where the organisation was before it. */
+  async liftReview(merchantId: string, adminId: string, note?: string) {
+    const merchant = await this.findMerchant(merchantId);
+    if (merchant.status !== MerchantStatus.UNDER_REVIEW) {
+      throw new CustomException(
+        'This organisation is not under review.',
+        HttpStatus.CONFLICT,
+        ErrorCodes.RESOURCE_CONFLICT,
+      );
+    }
+    const restored =
+      merchant.review_hold?.previous_status === MerchantStatus.PENDING_APPROVAL
+        ? MerchantStatus.PENDING_APPROVAL
+        : MerchantStatus.ACTIVE;
+    merchant.status = restored;
+    merchant.review_hold = null;
+    await merchant.save();
+    this.notifications.notify({
+      merchantId: merchant._id.toString(),
+      type: MerchantNotificationType.ACCOUNT,
+      title: 'Review complete',
+      message:
+        restored === MerchantStatus.ACTIVE
+          ? `BridgePay has finished reviewing ${merchant.name}. Transfers and withdrawals are open again.`
+          : `BridgePay has finished reviewing ${merchant.name}. Your organisation is back in the approval queue.`,
+    });
+    this.logger.warn(
+      `Merchant ${merchantId} review lifted by admin ${adminId} (now ${restored})${note ? `: ${note}` : ''}`,
     );
     return merchant;
   }

@@ -1,3 +1,4 @@
+import { IdentityDuplicatesModule } from '../identity-duplicates/identity-duplicates.module';
 import { MongooseModule } from '@nestjs/mongoose';
 import { SafeHavenModule } from '../../common/http/safehaven/safehaven.module';
 import {
@@ -34,6 +35,7 @@ import { Global, Module, forwardRef } from '@nestjs/common';
 @Global()
 @Module({
   imports: [
+    IdentityDuplicatesModule,
     MongooseModule.forFeature([
       { name: RegistrationSession.name, schema: RegistrationSessionSchema },
       { name: Account.name, schema: AccountSchema },

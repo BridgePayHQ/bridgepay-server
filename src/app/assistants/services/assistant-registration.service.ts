@@ -1,3 +1,5 @@
+import { IdentityDuplicatesService } from '../../identity-duplicates/identity-duplicates.service';
+import { isSafeHavenMocked } from '../../merchants/safehaven-mock';
 import { randomBytes } from 'crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
@@ -56,7 +58,16 @@ export class AssistantRegistrationService {
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
     private readonly notificationMailService: NotificationMailService,
+    private readonly identityDuplicates: IdentityDuplicatesService,
   ) {}
+
+  /** Same rule as RegistrationService: off only with the dev BVN bypass. */
+  private checksDuplicates(): boolean {
+    return !(
+      isSafeHavenMocked(this.configService) &&
+      this.configService.get<string>('BVN_BYPASS') === 'true'
+    );
+  }
 
   // ─── Step 1: Validate invite token ────────────────────────────────────────
 
@@ -95,6 +106,8 @@ export class AssistantRegistrationService {
         email_otp: '',
         email_otp_expires_at: new Date(0),
         step: RegistrationStep.EMAIL_VERIFIED,
+        // The identity steps check this BVN/NIN against assistants.
+        is_assistant: true,
         identity_type: undefined,
         identity_number: undefined,
         entered_dob: undefined,
@@ -144,6 +157,20 @@ export class AssistantRegistrationService {
 
     const identity = session.verified_identity!;
 
+    // One payment-assistant account per BVN/NIN (and per phone on it).
+    if (this.checksDuplicates()) {
+      const attempt = {
+        email,
+        identityType: identity_type,
+        identityNumber: identity_number ?? '',
+      };
+      await this.identityDuplicates.assertIdentityNumberFree('assistant', attempt);
+      await this.identityDuplicates.assertPhoneFree('assistant', {
+        ...attempt,
+        phone: identity.phone,
+      });
+    }
+
     const isProd = this.configService.get<string>('NODE_ENV') === 'production';
     let finalPhone = identity.phone;
     if (!isProd && !finalPhone) {
@@ -175,6 +202,7 @@ export class AssistantRegistrationService {
     })) as AssistantDocument;
 
     const assistantId = assistant._id.toString();
+    void this.identityDuplicates.remember('assistant', identity_number);
 
     // Provision SafeHaven sub-account (non-fatal: account still created if this fails)
     const reference = ulid();

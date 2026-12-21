@@ -1,3 +1,8 @@
+import {
+  IdentityDuplicatesService,
+  type IdentityKind,
+} from '../../identity-duplicates/identity-duplicates.service';
+import { genderFromIdentityResponse } from '@common/utils/gender.util';
 import * as moment from 'moment';
 import { randomBytes } from 'crypto';
 import { Injectable, Logger, HttpException } from '@nestjs/common';
@@ -69,7 +74,18 @@ export class RegistrationService {
     private readonly eventEmitter: EventEmitter2,
     private readonly refreshTokenService: RefreshTokenService,
     private readonly kycService: KYCService,
+    private readonly identityDuplicates: IdentityDuplicatesService,
   ) {}
+
+  /**
+   * Personal sign-ups and invited payment assistants share these steps; each
+   * BVN/NIN may hold one account of each kind. Not checked with the dev
+   * BVN bypass (SafeHaven mocked), where everyone shares a test identity.
+   */
+  private duplicateKind(session: RegistrationSessionDocument): IdentityKind | null {
+    if (this.isBvnBypassEnabled()) return null;
+    return session.is_assistant ? 'assistant' : 'personal';
+  }
 
   // ─── Step 1: Initiate email verification ──────────────────────────────────
 
@@ -108,6 +124,8 @@ export class RegistrationService {
         email_otp: otp,
         email_otp_expires_at: this.otpService.expiresAt(),
         step: RegistrationStep.EMAIL_OTP_PENDING,
+        // A personal sign-up, whatever an earlier session for this email was.
+        is_assistant: false,
         // Clear any progress from a previous attempt
         identity_type: undefined,
         identity_number: undefined,
@@ -200,6 +218,17 @@ export class RegistrationService {
   ): Promise<{ providerMessage?: string }> {
     const debitAccount =
       this.configService.get<string>('SAFEHAVEN_DEBIT_ACCOUNT') ?? '';
+
+    // Before SafeHaven is asked (and charges us for the check): one account
+    // per BVN/NIN.
+    const kind = this.duplicateKind(session);
+    if (kind) {
+      await this.identityDuplicates.assertIdentityNumberFree(kind, {
+        email: session.email,
+        identityType,
+        identityNumber,
+      });
+    }
 
     let identityId: string;
     let providerMessage: string | undefined;
@@ -392,9 +421,9 @@ export class RegistrationService {
         );
       }
 
-      const genderRaw = record.gender || record.providerResponse?.gender;
-      const gender =
-        genderRaw === 'm' ? 'MALE' : genderRaw === 'f' ? 'FEMALE' : genderRaw ? 'OTHER' : undefined;
+      // "m" / "f" usually, but "M" / "Male" also seen; unknown is left
+      // empty rather than saved as OTHER.
+      const gender = genderFromIdentityResponse(record);
 
       verifiedIdentity = {
         firstName: firstName,
@@ -438,6 +467,18 @@ export class RegistrationService {
         'Identity OTP verification failed. Please check the code and try again.',
         ErrorCodes.INVALID_CREDENTIALS,
       );
+    }
+
+    // The same person with their other ID (BVN one time, NIN the next):
+    // the phone on the identity record gives them away.
+    const kind = this.duplicateKind(session);
+    if (kind) {
+      await this.identityDuplicates.assertPhoneFree(kind, {
+        email: session.email,
+        identityType: session.identity_type,
+        identityNumber: session.identity_number ?? '',
+        phone: verifiedIdentity.phone,
+      });
     }
 
     session.verified_identity = verifiedIdentity;
@@ -485,6 +526,15 @@ export class RegistrationService {
     const idType = identity_type!;
     const idNumber = identity_number!;
     const idSafehavenId = safehaven_identity_id!;
+
+    // Again, right before the account is made: two sign-ups racing with one
+    // BVN/NIN can't both get through.
+    const kind = this.duplicateKind(session);
+    if (kind) {
+      const attempt = { email, identityType: idType, identityNumber: idNumber };
+      await this.identityDuplicates.assertIdentityNumberFree(kind, attempt);
+      await this.identityDuplicates.assertPhoneFree(kind, { ...attempt, phone: identity.phone });
+    }
 
     const isProd = this.configService.get<string>('NODE_ENV') === 'production';
     let finalPhone = identity.phone;
@@ -537,6 +587,7 @@ export class RegistrationService {
     })) as UserDocument;
 
     const userId = user._id.toString();
+    void this.identityDuplicates.remember('personal', idNumber);
 
     // ── Referral code + attribution ───────────────────────────────────────
     // Generate the user's own shareable code immediately (synchronous update).

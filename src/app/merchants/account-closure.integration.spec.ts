@@ -42,6 +42,7 @@ import {
 } from './schemas/merchant-fee-sweep.schema';
 import { MerchantsService } from './services/merchants.service';
 import { MerchantNotificationsService } from './services/merchant-notifications.service';
+import { IdentityDuplicatesService } from '../identity-duplicates/identity-duplicates.service';
 
 jest.setTimeout(60_000);
 const DAY = 24 * 60 * 60 * 1_000;
@@ -81,6 +82,7 @@ describe('MerchantAccountClosureService (integration)', () => {
         ]),
       ],
       providers: [
+        { provide: IdentityDuplicatesService, useValue: { assertIdentityNumberFree: jest.fn(), assertPhoneFree: jest.fn(), remember: jest.fn(), forget: jest.fn() } },
         MerchantAccountClosureService,
         {
           provide: MerchantsService,

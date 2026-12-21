@@ -1650,7 +1650,7 @@ BridgePay's fees are swept from each organisation's SafeHaven sub-account to `SA
 - **Revenue**: `GET /admin/revenue` (ADMIN / SUPER_ADMIN) → `{ "generated_at", "revenue_account_last4", "last_24h" | "last_7d" | "last_30d" | "all_time": { "customer_kobo", "customer_count", "bills_kobo", "bills_count", "business_kobo", "business_count", "total_kobo" }, "waiting": { "business_kobo", "business_minimum_kobo", "customer_kobo", "customer_count", "bills_kobo", "bills_count", "needs_review_count" }, "bills": { "count", "commission_kobo", "cashback_kobo", "bridgepay_kobo", "collected_kobo", "unrecorded_count" }, "businesses": [ { "id", "name", "earned_kobo", "collected_kobo", "waiting_kobo" } ], "recent": [ { "source": "customer" | "bill" | "business", "reference", "amount_kobo", "status", "name", "at" } ] }`. Collected = completed sweeps (`fee_sweeps` for customers, `merchant_fee_sweeps` for organisations), by `completed_at`; `reference` is the payment reference on the revenue account's statement. `customer_*` are transfer fees; `bills_*` are BridgePay's share of the commission on airtime, data, cable TV and electricity (also swept through `fee_sweeps`, told apart by the transaction). `bills` covers every completed bill: SafeHaven's commission, the customers' cashback, BridgePay's share, how much of it was collected, and `unrecorded_count`, the bills whose commission SafeHaven's record never showed.
 - **Operations alerts**: emails `MERCHANT_OPS_ALERT_EMAILS` (links to `ADMIN_APP_URL/organisations/:id`) about transfers and fee sweeps in review, credits SafeHaven never confirmed, gifts in review and organisations waiting for approval: each new item within 15 minutes (once), and everything still open at 08:00 Lagos. `POST /admin/merchants/ops-alerts/summary` sends that summary now → `{ "open": <count> }`. Without addresses, or in development/staging, the email is only logged.
 - **Transactions**: `GET /admin/merchants/:id/transactions?month=YYYY-MM` (SUPER_ADMIN / ADMIN / CUSTOMER_SERVICE, read-only) — the organisation's payments received and transfers sent for a month (default this month).
-- **Registration documents**: `GET /admin/merchants/:id/documents` → the organisation's list as above plus `history` (every upload, with `uploaded_by`, `reviewed_by`). `GET /admin/merchants/documents/:documentId/file` streams the file (`Content-Disposition: inline`). `PATCH /admin/merchants/documents/:documentId/review` `{ "decision": "approve" | "reject", "reason" }` (reason required to reject, shown to the organisation); only a document `in_review`; the organisation is notified. New uploads appear in the operations alerts ("Documents to check").
+- **Registration documents**: `GET /admin/merchants/:id/documents` → the organisation's list as above plus `history` (every upload, with `uploaded_by`, `reviewed_by`). `GET /admin/merchants/documents/:documentId/file` streams the file (`Content-Disposition: inline`). `PATCH /admin/merchants/documents/:documentId/review` `{ "decision": "approve" | "reject", "reason" }` (reason required to reject, shown to the organisation); approving needs a document `in_review`, rejecting works on `in_review` or `approved` (an approved copy sent back asks the organisation for a new one, e.g. a CAC record that later looks wrong); the organisation is notified. New uploads appear in the operations alerts ("Documents to check").
 - The ledger below adds `fees: { "fees_earned_kobo", "fees_swept_kobo", "fees_unswept_kobo", "fee_sweeps": [ { "id", "reference", "amount_kobo", "status", "failure_reason", "created_at" } ] }` (last 10).
 
 ### Admin Merchants: Ledger & Review
@@ -1676,6 +1676,15 @@ Sets the verified settlement account (SafeHaven name enquiry) and activates the 
 - **URL**: `/admin/merchants/:id/suspend`
 - **Method**: `PATCH`
 - **Request Body**: `{ "reason": "optional" }`
+
+### Admin: Compliance Hold (Under Review)
+
+Pauses an organisation's outflows while compliance re-checks it (e.g. a suspected borrowed or fake CAC). Status becomes `UNDER_REVIEW`: staff can still sign in, see balances, receive money into the account number, move between their own pockets and upload documents; transfers and withdrawals are refused with a "paused while BridgePay reviews your organisation" reason (`GET /merchant/withdrawals` → `transfers.can_transfer: false`). Public giving pages and pocket share links stop resolving while on hold. The reason is stored in `review_hold` for operations only; the organisation gets a generic notification.
+
+- **URL**: `/admin/merchants/:id/review-hold` (`PATCH`) — body `{ "reason" }` (required). Only from `ACTIVE` or `PENDING_APPROVAL`.
+- **URL**: `/admin/merchants/:id/review-hold/lift` (`PATCH`) — body `{ "note"?: "..." }`. Restores the status from before the hold (`ACTIVE` or `PENDING_APPROVAL`) and clears `review_hold`.
+- **Auth Required**: Yes (SUPER_ADMIN / ADMIN / COMPLIANCE_LEAD)
+- `GET /admin/merchants/:id` → `merchant.review_hold: { "reason", "by", "at", "previous_status" } | null`; `GET /admin/merchants/overview` → `organisations.under_review`.
 
 ### Merchant Notifications
 
@@ -1722,6 +1731,7 @@ Every price on the pricing sheet (15 Dec 2026) is in the schedule, personal and 
 
 ### Admin Pricing
 
+- `GET /admin/users` filters by `status`, `account_type` (`PERSONAL` | `BUSINESS`), `tier` (`0`–`6`), `kyc` (`verified` | `unverified`, the BVN/identity check) and when they joined (`startDate`, `endDate`: `YYYY-MM-DD`, both days included). `GET /admin/users/:id` (account info) returns `account_information.tier`.
 - `GET /admin/users` also filters by where customers live: `country_code`, `state_code`, `lga_code`, `city` (a city code, or a typed city name, any case). Each row carries `location: { city, lga, state, country, country_code, state_code, lga_code, city_code, needs_confirmation } | null`.
 - `GET /admin/users/locations` (SUPER_ADMIN, ADMIN, COMPLIANCE_LEAD, FINANCE_ANALYST, MARKETING_LEAD) — `?level=country|state|lga|city` (default `state`) and optional `country_code`, `state_code`, `lga_code` → `{ level, total, unknown, places: [{ code | null, name, count, typed }] }`, most customers first. Places from the lists are grouped by code; typed ones (`typed: true`) by name; `unknown` = customers with no place at that level.
 - `GET /admin/users/:id?section=account_info` → `address_information` also has `lga`, `formatted` and `needs_confirmation`.
@@ -2038,6 +2048,17 @@ Every staff response masks a BVN or NIN to its first and last three digits (`223
 
 - **Reveal the full number**: `GET /admin/users/:id/identity-number` or `GET /admin/assistants/:id/identity-number`, Super Admin, Admin and Compliance Lead only, 10 a minute. Returns `{ identity_type, identity_number }`.
 - Each reveal is written to `system_audit_logs` (who, when, IP, browser) before the number is returned; if that record can't be written, nothing is shown.
+
+### One account per BVN/NIN
+
+A person may hold one personal, one business (organisation member) and one payment assistant account. Sign-up refuses a second account of the same kind:
+
+- **Same BVN/NIN**: checked at `POST /auth/register/identity`, `POST /merchant/register/identity` and assistant `complete` (before SafeHaven is asked, so no check fee is spent), and again when the account is created. Purged accounts don't count.
+- **Same phone on the identity record** (e.g. BVN one time, NIN the next): checked once the identity is verified and again when the account is created.
+- Both answer `409` with `code: 3004` (`IDENTITY_ALREADY_REGISTERED`) and `details: { reason: 'identity_number' | 'phone', support: { email, subject, body, mailto } }`. The body has the email they signed up with and the masked number; apps open `mailto` from a "Contact support" button.
+- Off in development when the BVN bypass is on.
+
+`GET /admin/users/identity-duplicates?kind=personal|business|assistant` (Super Admin, Admin, Compliance Lead; default `personal`) → `{ kind, same_identity_number, same_phone, same_name_and_dob }`. Each is a list of `{ match, count, members: [{ id, email, name, status, created_at }] }`, largest first, at most 100. `match` is the masked number, masked phone, or name and birthday. Same name and birthday can be two people; the first two lists are very likely one.
 
 
 ### Admin: Dashboard Summary

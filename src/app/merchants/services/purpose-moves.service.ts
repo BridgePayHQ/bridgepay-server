@@ -366,7 +366,10 @@ export class PurposeMovesService {
       reason = 'Moving money between pockets is available to businesses only.';
     } else if (
       merchant.status !== MerchantStatus.ACTIVE &&
-      merchant.status !== MerchantStatus.PENDING_APPROVAL
+      merchant.status !== MerchantStatus.PENDING_APPROVAL &&
+      // Moving between its own pockets sends nothing out, so a compliance
+      // hold doesn't stop it.
+      merchant.status !== MerchantStatus.UNDER_REVIEW
     ) {
       reason =
         'This organisation’s account is not active. Please contact support.';

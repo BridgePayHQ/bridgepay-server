@@ -12,6 +12,13 @@ export type MerchantDocument = HydratedDocument<Merchant>;
 export enum MerchantStatus {
   PENDING_APPROVAL = 'PENDING_APPROVAL',
   ACTIVE = 'ACTIVE',
+  /**
+   * Compliance hold: the organisation can still sign in, see its money and
+   * upload documents, but nothing leaves it (no transfers or withdrawals)
+   * until operations lift the hold. Used while a CAC record or document is
+   * being re-checked.
+   */
+  UNDER_REVIEW = 'UNDER_REVIEW',
   SUSPENDED = 'SUSPENDED',
   DEACTIVATED = 'DEACTIVATED',
 }
@@ -262,6 +269,29 @@ export class Merchant {
 
   @Prop({ type: Date, required: false, nullable: true, default: null })
   approved_at: Date | null;
+
+  /**
+   * The current compliance hold (status UNDER_REVIEW), or null. The reason
+   * is for operations only; the organisation is told its account is being
+   * reviewed, not why. `previous_status` is what lifting the hold restores.
+   */
+  @Prop({
+    type: {
+      reason: String,
+      by: String,
+      at: Date,
+      previous_status: String,
+      _id: false,
+    },
+    required: false,
+    default: null,
+  })
+  review_hold: {
+    reason: string;
+    by: string;
+    at: Date;
+    previous_status: MerchantStatus;
+  } | null;
 
   /**
    * Held while a fee sweep runs for this organisation (merchant-fee-sweep):

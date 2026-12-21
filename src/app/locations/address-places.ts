@@ -178,7 +178,17 @@ export function resolveAddress(
   }
 
   // City / LCDA: a list for Lagos, typed elsewhere; "Other" is always allowed.
-  const cityPlace = find(lga?.cities, input.city_code, input.city);
+  // An app that sends codes and still sends a city with no code chose
+  // "Other (type it)": the person rejected the list, so their words are
+  // kept as typed instead of being matched back to a listed place by alias
+  // ("Egbeda" is an alias of Egbe/Idimu, but someone in Egbeda who typed it
+  // does not live in the Egbe/Idimu LCDA). Older apps send names only and
+  // are still matched, aliases included.
+  const sentCodes = Boolean(input.lga_code?.trim() || input.state_code?.trim());
+  const typedOther = sentCodes && !input.city_code?.trim();
+  const cityPlace = typedOther
+    ? undefined
+    : find(lga?.cities, input.city_code, input.city);
   const typedCity = tidyName(input.city);
   if (!cityPlace && !typedCity) {
     if (strict) errors.city = `Enter your ${labels.city.toLowerCase()}.`;

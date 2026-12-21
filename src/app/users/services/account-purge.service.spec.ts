@@ -7,6 +7,7 @@ import { NextOfKin } from '@common/schemas/next-of-kin.schema';
 import { StorageService } from '@common/storage/storage.service';
 import { RefreshTokenService } from '../../auth/services/refresh-token.service';
 import { SessionService } from '../../security/services/session.service';
+import { IdentityDuplicatesService } from '../../identity-duplicates/identity-duplicates.service';
 
 type UserUpdate = {
   $set: Record<string, unknown>;
@@ -70,6 +71,7 @@ describe('AccountPurgeService', () => {
 
     const moduleRef = await Test.createTestingModule({
       providers: [
+        { provide: IdentityDuplicatesService, useValue: { assertIdentityNumberFree: jest.fn(), assertPhoneFree: jest.fn(), remember: jest.fn(), forget: jest.fn() } },
         AccountPurgeService,
         { provide: getModelToken(User.name), useValue: userModel },
         { provide: getModelToken(Address.name), useValue: addressModel },
