@@ -70,6 +70,7 @@ import {
   AssistantHistoryQueryDto,
 } from '../dtos/assistant-payment-requests.dto';
 import {
+  AdminCreatePaymentRequestDto,
   AdminQueryPaymentRequestsDto,
   AssignPaymentRequestDto,
   GetAssistantsDto,
@@ -165,6 +166,7 @@ export class PaymentRequestsService {
     userId: string,
     dto: CreatePaymentRequestDto,
     idempotencyKey: string,
+    createdByAdminId: string | null = null,
   ) {
     const currency = dto.target_currency.toUpperCase();
 
@@ -232,6 +234,7 @@ export class PaymentRequestsService {
         usd_rate_used: usdRate,
         vat_ngn: vatNgn,
         status: PaymentRequestStatus.PENDING,
+        created_by_admin_id: createdByAdminId,
       });
 
       this.logger.log(
@@ -1050,11 +1053,14 @@ export class PaymentRequestsService {
     const totalNgn = updated.equivalent_ngn_amount + updated.service_fee_ngn + (updated.vat_ngn || 0);
     const shortRef = String(updated._id).substring(0, 8).toUpperCase();
 
+    const staffConfirms = !!updated.created_by_admin_id;
     await this.notificationService.enqueueNotification({
       receiver_id: updated.user_id,
       activity_type: NotificationActivityType.TRANSFER,
-      title: 'Action Required: Confirm Your Payment',
-      message: `Your ₦${totalNgn.toLocaleString('en-NG', { minimumFractionDigits: 2 })} payment to ${updated.website_name} has been processed by your assistant. Please confirm receipt within 24 hours or it will be auto-confirmed. Reference: #${shortRef}`,
+      title: staffConfirms ? 'Your Payment Has Been Made' : 'Action Required: Confirm Your Payment',
+      message: staffConfirms
+        ? `Your ₦${totalNgn.toLocaleString('en-NG', { minimumFractionDigits: 2 })} payment to ${updated.website_name} has been made. Our team will confirm it with you. If anything is wrong, open the request and report a problem. Reference: #${shortRef}`
+        : `Your ₦${totalNgn.toLocaleString('en-NG', { minimumFractionDigits: 2 })} payment to ${updated.website_name} has been processed by your assistant. Please confirm receipt within 24 hours or it will be auto-confirmed. Reference: #${shortRef}`,
       reference_id: String(updated._id),
       reference_type: 'payment_request',
       metadata: {
@@ -1805,6 +1811,8 @@ export class PaymentRequestsService {
     if (query.user_id) filter.user_id = query.user_id;
     if (query.assigned_assistant_id) filter.assigned_assistant_id = query.assigned_assistant_id;
     if (query.status) filter.status = query.status;
+    if (query.created_by_staff === true) filter.created_by_admin_id = { $ne: null };
+    if (query.created_by_staff === false) filter.created_by_admin_id = null;
 
     const result = (await this.paymentRequestModel.paginate(filter, {
       page: query.page ?? 1,
@@ -1875,6 +1883,91 @@ export class PaymentRequestsService {
       /** Who made the request; null if the account no longer exists. */
       customer: customer ? { id: String(pr.user_id), ...customer } : null,
     };
+  }
+
+  // ── Admin: Create on a customer's behalf ──────────────────────────────────
+
+  /**
+   * Staff create a payment request for a customer (e.g. one at a support
+   * desk). Nothing moves yet: it is PENDING like any new request, and the
+   * customer approves it in their app by paying with their transaction PIN.
+   */
+  async adminCreate(
+    adminId: string,
+    dto: AdminCreatePaymentRequestDto,
+    idempotencyKey: string,
+  ) {
+    const { user_id: userId, ...request } = dto;
+    if (!Types.ObjectId.isValid(userId)) throw new NotFoundException('Customer not found');
+    const user = await this.userModel
+      .findById(userId)
+      .select('status firstname')
+      .lean<{ status: UserStatus; firstname?: string }>();
+    if (!user) throw new NotFoundException('Customer not found');
+    if (user.status !== UserStatus.ACTIVE) {
+      throw new CustomException(
+        'This customer\'s account is not active, so a request cannot be created for them.',
+        400,
+        ErrorCodes.INVALID_INPUT,
+      );
+    }
+
+    const view = await this.create(userId, request, `admin:${adminId}:${idempotencyKey}`, adminId);
+    const totalNgn = (view.equivalent_ngn_amount || 0) + (view.service_fee_ngn || 0) + (view.vat_ngn || 0);
+
+    await this.notificationService.enqueueNotification({
+      receiver_id: userId,
+      activity_type: NotificationActivityType.TRANSFER,
+      title: 'Approve Your Payment Request',
+      message: `BridgePay support created a ₦${totalNgn.toLocaleString('en-NG', { minimumFractionDigits: 2 })} payment request to ${view.website_name} for you. Open it to review and approve with your PIN, or cancel it if you did not ask for this.`,
+      reference_id: String(view._id),
+      reference_type: 'payment_request',
+      metadata: { payment_request_id: String(view._id), website_name: view.website_name, created_by_staff: true },
+    });
+
+    this.logger.log(`PR ${String(view._id)} created for user ${userId} by admin ${adminId}`);
+    return view;
+  }
+
+  // ── Admin: Confirm a staff-created request with the customer ──────────────
+
+  /**
+   * The customer's "confirm" step for requests staff created: once staff have
+   * checked with the customer that the payment went through, they mark it
+   * completed and the assistant's commission is released.
+   */
+  async adminConfirm(adminId: string, requestId: string) {
+    const pr = await this.paymentRequestModel.findOne({
+      _id: requestId,
+      status: PaymentRequestStatus.AWAITING_CONFIRMATION,
+    });
+    if (!pr) throw new NotFoundException('Payment request not found or not awaiting confirmation');
+    if (!pr.created_by_admin_id) {
+      throw new CustomException(
+        'The customer confirms requests they created themselves.',
+        400,
+        ErrorCodes.INVALID_TRANSACTION,
+      );
+    }
+
+    const { pr: current, outcome } = await this.releaseCommission(pr, 'admin', undefined, `Confirmed by staff ${adminId}`);
+    if (outcome !== 'skipped') {
+      await this.paymentRequestModel.updateOne({ _id: pr._id }, { $set: { admin_confirmed_by: adminId } });
+    }
+    if (outcome === 'completed') {
+      const totalNgn = pr.equivalent_ngn_amount + pr.service_fee_ngn + (pr.vat_ngn || 0);
+      await this.notificationService.enqueueNotification({
+        receiver_id: pr.user_id,
+        activity_type: NotificationActivityType.TRANSFER,
+        title: 'Payment Completed',
+        message: `Your ₦${totalNgn.toLocaleString('en-NG', { minimumFractionDigits: 2 })} payment to ${pr.website_name} is complete. Reference: #${String(pr._id).substring(0, 8).toUpperCase()}`,
+        reference_id: String(pr._id),
+        reference_type: 'payment_request',
+        metadata: { payment_request_id: String(pr._id) },
+      });
+    }
+    this.logger.log(`PR ${requestId} confirmed by admin ${adminId} (${outcome})`);
+    return this.adminView((await this.paymentRequestModel.findById(pr._id)) ?? current);
   }
 
   // ── Admin: Assign to assistant ────────────────────────────────────────────
@@ -2743,7 +2836,13 @@ export class PaymentRequestsService {
 
   // Strips card_used before returning to the user-facing endpoints
   private formatUserResponse(pr: PaymentRequestDocument) {
-    const { card_used: _omit, ...rest } = this.formatResponse(pr);
-    return rest;
+    const {
+      card_used: _omit,
+      created_by_admin_id: createdBy,
+      admin_confirmed_by: _confirmedBy,
+      ...rest
+    } = this.formatResponse(pr);
+    /** Staff created it for the customer; staff also confirm it with them. */
+    return { ...rest, created_by_staff: !!createdBy };
   }
 }

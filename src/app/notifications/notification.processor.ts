@@ -207,6 +207,8 @@ export class NotificationProcessor extends WorkerHost {
                 notificationId: notification._id.toString(),
                 type: notification.activity_type,
                 referenceId: notification.reference_id?.toString() ?? '',
+                // Lets the app open the right screen (e.g. a payment request).
+                referenceType: notification.reference_type ?? '',
               },
             );
             // Schedule a receipt check in 15 min to catch delayed DeviceNotRegistered errors.

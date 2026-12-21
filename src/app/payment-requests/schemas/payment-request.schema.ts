@@ -194,6 +194,18 @@ export class PaymentRequest {
   @Prop({ required: false, type: Date })
   queue_alerted_at?: Date;
 
+  /**
+   * Set when BridgePay staff created the request for the customer (e.g. at a
+   * support desk). The customer still approves it with their PIN; staff then
+   * confirm completion with the customer instead of the customer doing it.
+   */
+  @Prop({ required: false, type: String, default: null, index: true })
+  created_by_admin_id?: string | null;
+
+  /** The staff member who marked a staff-created request completed. */
+  @Prop({ required: false, type: String, default: null })
+  admin_confirmed_by?: string | null;
+
   /** Assistant's internal note about processing this request (max 200 chars). */
   @Prop({ required: false, type: String, maxlength: 200 })
   assistant_note?: string;

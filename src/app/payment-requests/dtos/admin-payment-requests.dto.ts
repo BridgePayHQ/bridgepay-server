@@ -3,6 +3,7 @@ import { Transform } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PaginationDto } from '@common/dtos/pagination.dto';
 import { PaymentRequestStatus } from '../schemas/payment-request.schema';
+import { CreatePaymentRequestDto } from './payment-requests.dto';
 import { UserStatus } from '@common/enums/status.enum';
 
 export class AdminQueryPaymentRequestsDto extends PaginationDto {
@@ -20,6 +21,20 @@ export class AdminQueryPaymentRequestsDto extends PaginationDto {
   @IsOptional()
   @IsEnum(PaymentRequestStatus)
   status?: PaymentRequestStatus;
+
+  @ApiPropertyOptional({ description: 'true: only requests staff created for a customer; false: only ones customers created' })
+  @IsOptional()
+  @Transform(({ value }) => (value === 'true' || value === true ? true : value === 'false' || value === false ? false : value))
+  @IsBoolean()
+  created_by_staff?: boolean;
+}
+
+/** A payment request staff create for a customer, who then approves it with their PIN. */
+export class AdminCreatePaymentRequestDto extends CreatePaymentRequestDto {
+  @ApiProperty({ description: 'The customer (user) the request is for' })
+  @IsString()
+  @IsNotEmpty()
+  user_id: string;
 }
 
 export class AssignPaymentRequestDto {

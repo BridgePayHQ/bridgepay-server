@@ -8,20 +8,25 @@ import {
   Patch,
   Post,
   Query,
+  Headers,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
 import {
   ApiTags,
   ApiOperation,
   ApiBearerAuth,
   ApiParam,
+  ApiHeader,
 } from '@nestjs/swagger';
-import { ResponseMessage, Roles } from '@common/decorators';
+import { Idempotent, ResponseMessage, Roles } from '@common/decorators';
+import { IdempotencyInterceptor } from '@common/interceptors/idempotency.interceptor';
 import { JwtAuthGuard } from '@app/auth/guards/jwt-auth.guard';
 import { RolesGuard } from '@app/auth/guards/roles.guard';
 import { UserRole } from '@common/enums/roles.enum';
 import { PaymentRequestsService } from '../services/payment-requests.service';
 import {
+  AdminCreatePaymentRequestDto,
   AdminQueryPaymentRequestsDto,
   AssignPaymentRequestDto,
   AdminCancelPaymentRequestDto,
@@ -131,6 +136,38 @@ export class AdminPaymentRequestsController {
   @ResponseMessage('Payment assistant activated successfully')
   async activateAssistant(@Param('id') id: string) {
     return this.paymentRequestsService.activateAssistant(id);
+  }
+
+  // ─── Payment Request — created by staff for a customer ───────────────────
+
+  @Post()
+  // Support desk: staff fill the request in; the customer approves it in
+  // their app with their PIN (that is when their money is held).
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.CUSTOMER_SERVICE)
+  @ApiOperation({ summary: 'Create a payment request on behalf of a customer, for them to approve in their app' })
+  @ApiHeader({ name: 'X-Idempotency-Key', required: true, description: 'Client-generated UUID to prevent duplicate submissions' })
+  @UseInterceptors(IdempotencyInterceptor)
+  @Idempotent({ required: true })
+  @ResponseMessage('Payment request created. The customer has been asked to approve it.')
+  async createForCustomer(
+    @Body() dto: AdminCreatePaymentRequestDto,
+    @CurrentUser('id') adminId: string,
+    @Headers('x-idempotency-key') idempotencyKey: string,
+  ) {
+    return this.paymentRequestsService.adminCreate(adminId, dto, idempotencyKey);
+  }
+
+  @Post(':id/confirm')
+  @HttpCode(HttpStatus.OK)
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.CUSTOMER_SERVICE)
+  @ApiOperation({
+    summary: 'Mark a staff-created request completed after confirming with the customer (releases the commission)',
+  })
+  @ApiParam({ name: 'id', description: 'Payment request ID' })
+  @ResponseMessage('Payment request marked completed')
+  async confirm(@Param('id') id: string, @CurrentUser('id') adminId: string, @CurrentUser() staff: Staff) {
+    const pr = await this.paymentRequestsService.adminConfirm(adminId, id);
+    return canSeeRevenue(staff?.roles) ? pr : { ...pr, commission_kobo: null };
   }
 
   // ─── Payment Request — single + actions ──────────────────────────────────

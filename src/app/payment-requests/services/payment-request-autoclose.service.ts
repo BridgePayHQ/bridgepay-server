@@ -37,6 +37,8 @@ export class PaymentRequestAutoCloseService {
       status: PaymentRequestStatus.AWAITING_CONFIRMATION,
       assistant_completed_at: { $lte: thirtyMinutesAgo, $gt: sixtyMinutesAgo },
       confirmation_reminder_sent_at: { $exists: false },
+      // Staff confirm the requests they created, so the customer isn't nagged.
+      created_by_admin_id: null,
     });
 
     if (pending.length === 0) return;
@@ -89,6 +91,7 @@ export class PaymentRequestAutoCloseService {
       status: PaymentRequestStatus.AWAITING_CONFIRMATION,
       assistant_completed_at: { $lte: sixtyMinutesAgo, $gt: twentyFourHoursAgo },
       second_confirmation_reminder_sent_at: { $exists: false },
+      created_by_admin_id: null,
     });
 
     if (pending.length === 0) return;
