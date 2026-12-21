@@ -204,6 +204,25 @@ export class SuspendMerchantDto {
   reason?: string;
 }
 
+export class PlaceUnderReviewDto {
+  @ApiProperty({
+    example: 'CAC number belongs to a different company on the CAC portal.',
+    description: 'Why the account is on hold. For operations only; the organisation is not shown it.',
+  })
+  @IsString()
+  @MinLength(3)
+  @MaxLength(500)
+  reason: string;
+}
+
+export class LiftReviewDto {
+  @ApiPropertyOptional({ example: 'CAC re-verified with a fresh status report.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+}
+
 export class ReviewDocumentDto {
   @ApiProperty({ enum: ['approve', 'reject'] })
   @IsIn(['approve', 'reject'])

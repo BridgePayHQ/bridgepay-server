@@ -205,3 +205,6 @@ export class MerchantUser {
 
 export const MerchantUserSchema = SchemaFactory.createForClass(MerchantUser);
 MerchantUserSchema.plugin(mongoosePaginate);
+// Duplicate checks at sign-up (identity-duplicates): one BVN/NIN, one phone.
+MerchantUserSchema.index({ identity_number: 1 }, { sparse: true });
+MerchantUserSchema.index({ 'phone.phone_number': 1 }, { sparse: true });

@@ -42,6 +42,7 @@ import {
 } from '../schemas/merchant-device-credential.schema';
 import { MerchantNotificationType } from '../schemas/merchant-notification.schema';
 import { MerchantsService } from './merchants.service';
+import { IdentityDuplicatesService } from '../../identity-duplicates/identity-duplicates.service';
 import { MerchantNotificationsService } from './merchant-notifications.service';
 import {
   FeeSweepStatus,
@@ -103,6 +104,7 @@ export class MerchantAccountClosureService {
     private readonly refreshTokens: RefreshTokenService,
     private readonly sessions: SessionService,
     private readonly config: ConfigService,
+    private readonly identityDuplicates: IdentityDuplicatesService,
   ) {}
 
   // ─── The app ──────────────────────────────────────────────────────────────
@@ -526,10 +528,10 @@ export class MerchantAccountClosureService {
         purged_at: null,
         records_purge_after: { $ne: null, $lte: now },
       })
-      .select('_id')
+      .select('_id identity_number')
       .limit(PURGE_BATCH)
       .lean();
-    for (const { _id } of due) {
+    for (const { _id, identity_number } of due) {
       await this.userModel.updateOne(
         { _id, purged_at: null },
         {
@@ -551,6 +553,7 @@ export class MerchantAccountClosureService {
           },
         },
       );
+      await this.identityDuplicates.forget('business', identity_number);
     }
     if (due.length > 0) {
       this.logger.log(`Anonymised ${due.length} merchant identity record(s)`);

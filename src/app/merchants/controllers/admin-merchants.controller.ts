@@ -37,6 +37,8 @@ import {
   AdminMerchantsQueryDto,
   ApproveMerchantDto,
   RepairLedgerDto,
+  LiftReviewDto,
+  PlaceUnderReviewDto,
   ResolveWithdrawalDto,
   ReviewDocumentDto,
   SuspendMerchantDto,
@@ -160,7 +162,11 @@ export class AdminMerchantsController {
   @Patch('documents/:documentId/review')
   @Roles(...KYC_REVIEW_ROLES)
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Approve or reject an uploaded document' })
+  @ApiOperation({
+    summary: 'Approve or reject an uploaded document',
+    description:
+      'Rejecting also works on an approved document: the organisation is asked to upload a new copy.',
+  })
   @ResponseMessage('Document reviewed')
   async reviewDocument(
     @Param('documentId') documentId: string,
@@ -413,5 +419,39 @@ export class AdminMerchantsController {
     @Body() dto: SuspendMerchantDto,
   ) {
     return this.adminMerchantsService.suspend(id, adminId, dto.reason);
+  }
+
+  @Patch(':id/review-hold')
+  @Roles(...KYC_REVIEW_ROLES)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Put an organisation under review (compliance hold)',
+    description:
+      'The organisation can still sign in, see its balance, receive payments into its account number and upload documents, but transfers and withdrawals are paused. The reason is kept for operations only.',
+  })
+  @ResponseMessage('Organisation put under review')
+  async placeUnderReview(
+    @CurrentUser('id') adminId: string,
+    @Param('id') id: string,
+    @Body() dto: PlaceUnderReviewDto,
+  ) {
+    return this.adminMerchantsService.placeUnderReview(id, adminId, dto.reason);
+  }
+
+  @Patch(':id/review-hold/lift')
+  @Roles(...KYC_REVIEW_ROLES)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'End a compliance hold',
+    description:
+      'Returns the organisation to the status it had before the hold (active, or pending approval).',
+  })
+  @ResponseMessage('Review lifted')
+  async liftReview(
+    @CurrentUser('id') adminId: string,
+    @Param('id') id: string,
+    @Body() dto: LiftReviewDto,
+  ) {
+    return this.adminMerchantsService.liftReview(id, adminId, dto.note);
   }
 }

@@ -288,6 +288,21 @@ export class AdminService {
     if (status) {
       query.status = status;
     }
+    if (queryDto.account_type) {
+      query.account_type = queryDto.account_type;
+    }
+    if (queryDto.tier !== undefined) {
+      query.tier = Number(queryDto.tier);
+    }
+    if (queryDto.kyc) {
+      query.is_verified =
+        queryDto.kyc === 'verified' ? true : { $ne: true };
+    }
+    // Joined between these days, both included.
+    const joined = this.joinedRange(queryDto.startDate, queryDto.endDate);
+    if (joined) {
+      query.created_at = joined;
+    }
 
     // Where they live: the matching addresses, then their owners.
     const addressFilter = this.addressFilter(queryDto);
@@ -458,6 +473,25 @@ export class AdminService {
       unknown,
       places,
     };
+  }
+
+  /** `created_at` bounds from YYYY-MM-DD (or ISO) days; the end day is whole. */
+  private joinedRange(
+    from?: string,
+    to?: string,
+  ): { $gte?: Date; $lte?: Date } | null {
+    const range: { $gte?: Date; $lte?: Date } = {};
+    const start = from ? new Date(from) : null;
+    if (start && !isNaN(start.getTime())) range.$gte = start;
+    const end = to ? new Date(to) : null;
+    if (end && !isNaN(end.getTime())) {
+      // A bare date means the whole of that day.
+      if (/^\d{4}-\d{2}-\d{2}$/.test(to!.trim())) {
+        end.setUTCHours(23, 59, 59, 999);
+      }
+      range.$lte = end;
+    }
+    return Object.keys(range).length ? range : null;
   }
 
   async getUsersMetrics() {
@@ -740,6 +774,8 @@ export class AdminService {
           accountStatus: user.status,
           accountType: user.account_type,
           registrationDate: user.created_at,
+          /** KYC tier level (0 = none yet), as the KYC service set it. */
+          tier: typeof user.tier === 'number' ? user.tier : 0,
         },
         kyc_verification: {
           bvnStatus: user.is_verified ? 'Verified' : 'Unverified',

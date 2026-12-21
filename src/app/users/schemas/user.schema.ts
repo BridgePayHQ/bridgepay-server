@@ -285,3 +285,6 @@ export class User {
 
 export const UserSchema = SchemaFactory.createForClass(User);
 UserSchema.plugin(mongoosePaginate);
+// Duplicate checks at sign-up (identity-duplicates): one BVN/NIN, one phone.
+UserSchema.index({ identity_number: 1 });
+UserSchema.index({ 'phone.phone_number': 1 });

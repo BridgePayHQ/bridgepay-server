@@ -47,6 +47,7 @@ import {
 } from './services/merchant-registration.service';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { ReferralService } from '../referral/services/referral.service';
+import { IdentityDuplicatesService } from '../identity-duplicates/identity-duplicates.service';
 
 jest.setTimeout(60_000);
 
@@ -80,6 +81,7 @@ describe('MerchantRegistrationService collection account retries (integration)',
         ]),
       ],
       providers: [
+        { provide: IdentityDuplicatesService, useValue: { assertIdentityNumberFree: jest.fn(), assertPhoneFree: jest.fn(), remember: jest.fn(), forget: jest.fn() } },
         { provide: EventEmitter2, useValue: { emit: jest.fn() } },
         {
           provide: ReferralService,

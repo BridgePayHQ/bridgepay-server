@@ -22,7 +22,8 @@ import { AdminService } from '../services/admin.service';
 import { IdentityOwner, IdentityRevealService } from '../services/identity-reveal.service';
 import { AdminReferralsService } from '../services/admin-referrals.service';
 import { ColdInviteAdminDto, InviteAdminDto, DashboardAnalyticsQueryDto, AdminLoginVerifyDto, SetLoginCodeDto, UpdateLoginCodeDto, UpdateAdminProfileDto } from '../dtos/admin.dto';
-import { GetUsersDto, GetUserByIdQueryDto, UserLocationsQueryDto } from '../dtos/get-users.dto';
+import { GetUsersDto, GetUserByIdQueryDto, UserLocationsQueryDto, IdentityDuplicatesQueryDto } from '../dtos/get-users.dto';
+import { IdentityDuplicatesService } from '@app/identity-duplicates/identity-duplicates.service';
 import { GetAdminsDto } from '../dtos/get-admins.dto';
 import { PlatformTransactionFiltersDto } from '../dtos/platform-transactions.dto';
 import {
@@ -48,6 +49,7 @@ export class AdminController {
     private readonly adminService: AdminService,
     private readonly identityReveal: IdentityRevealService,
     private readonly adminReferrals: AdminReferralsService,
+    private readonly identityDuplicates: IdentityDuplicatesService,
   ) {}
 
   // ─── Bank logos ───────────────────────────────────────────────────────────
@@ -263,6 +265,20 @@ export class AdminController {
     res.setHeader('Content-Type', 'text/csv');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.send(csv);
+  }
+
+  @Get('users/identity-duplicates')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.COMPLIANCE_LEAD)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Accounts that look like one person',
+    description:
+      'Groups accounts of one kind that share a BVN/NIN, the phone on their identity record, or name and date of birth. Numbers and phones are masked.',
+  })
+  @ResponseMessage('Possible duplicate accounts retrieved')
+  async getIdentityDuplicates(@Query() query: IdentityDuplicatesQueryDto) {
+    return this.identityDuplicates.report(query.kind ?? 'personal');
   }
 
   @Get(':owner/:id/identity-number')

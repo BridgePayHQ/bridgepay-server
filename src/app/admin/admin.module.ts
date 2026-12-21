@@ -1,3 +1,4 @@
+import { IdentityDuplicatesModule } from '../identity-duplicates/identity-duplicates.module';
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { AdminController } from './controllers/admin.controller';
@@ -21,6 +22,7 @@ import { Referral, ReferralSchema } from '../referral/schemas/referral.schema';
 
 @Module({
   imports: [
+    IdentityDuplicatesModule,
     MongooseModule.forFeature([
       { name: Admin.name, schema: AdminSchema },
       { name: User.name, schema: UserSchema },

@@ -213,14 +213,21 @@ export class MerchantDocumentsService {
     nextStep?: string | null,
   ): Promise<DocumentView> {
     const doc = await this.find(documentId);
-    if (doc.status !== MerchantDocumentStatus.IN_REVIEW) {
+    const rejecting = decision === 'reject';
+    // An approved copy can still be sent back (a CAC record that turns out
+    // to belong to someone else, say): the organisation is asked for a new
+    // one exactly as if it had been rejected on first review.
+    const revoking =
+      rejecting && doc.status === MerchantDocumentStatus.APPROVED;
+    if (doc.status !== MerchantDocumentStatus.IN_REVIEW && !revoking) {
       throw new CustomException(
-        `This document is ${doc.status.replace('_', ' ')}, not waiting for review.`,
+        rejecting
+          ? `This document is ${doc.status.replace('_', ' ')}, so it can’t be sent back.`
+          : `This document is ${doc.status.replace('_', ' ')}, not waiting for review.`,
         HttpStatus.CONFLICT,
         ErrorCodes.RESOURCE_CONFLICT,
       );
     }
-    const rejecting = decision === 'reject';
     const why = reason?.trim() || null;
     const next = rejecting
       ? nextStep?.trim() || 'Upload a new copy from Settings → Documents.'
@@ -232,7 +239,7 @@ export class MerchantDocumentsService {
     }
 
     const updated = await this.documentModel.findOneAndUpdate(
-      { _id: doc._id, status: MerchantDocumentStatus.IN_REVIEW },
+      { _id: doc._id, status: doc.status },
       {
         $set: {
           status: rejecting
@@ -261,11 +268,22 @@ export class MerchantDocumentsService {
     this.notifications.notify({
       merchantId: doc.merchant_id,
       type: MerchantNotificationType.ACCOUNT,
-      title: rejecting ? `${title} needs another look` : `${title} approved`,
-      message: rejecting
-        ? `BridgePay couldn’t accept your ${title.toLowerCase()}: ${why}. ${next}`
-        : `BridgePay checked and approved your ${title.toLowerCase()}.`,
+      title: revoking
+        ? `New ${title.toLowerCase()} needed`
+        : rejecting
+          ? `${title} needs another look`
+          : `${title} approved`,
+      message: revoking
+        ? `BridgePay needs a new copy of your ${title.toLowerCase()}: ${why}. ${next}`
+        : rejecting
+          ? `BridgePay couldn’t accept your ${title.toLowerCase()}: ${why}. ${next}`
+          : `BridgePay checked and approved your ${title.toLowerCase()}.`,
     });
+    if (revoking) {
+      this.logger.warn(
+        `Approved ${doc.kind} ${documentId} of merchant ${doc.merchant_id} sent back by admin ${adminId}: ${why}`,
+      );
+    }
     return view(updated.toObject());
   }
 

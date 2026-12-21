@@ -31,6 +31,8 @@ export enum ErrorCodes {
   RESOURCE_NOT_FOUND = 3001,
   RESOURCE_ALREADY_EXISTS = 3002,
   RESOURCE_CONFLICT = 3003,
+  /** This BVN/NIN (or the phone linked to it) already has an account of this kind. */
+  IDENTITY_ALREADY_REGISTERED = 3004,
 
   // Provider / External API (4xxx)
   PROVIDER_ERROR = 4001,

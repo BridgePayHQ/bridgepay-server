@@ -927,6 +927,9 @@ export class WithdrawalsService {
     if (merchant.status === MerchantStatus.PENDING_APPROVAL) {
       return `${isTransfer ? 'Transfers' : 'Withdrawals'} unlock once BridgePay has approved your organisation.`;
     }
+    if (merchant.status === MerchantStatus.UNDER_REVIEW) {
+      return 'Transfers and withdrawals are paused while BridgePay reviews your organisation. Check Settings → Documents for anything we need from you, or contact support.';
+    }
     if (merchant.status !== MerchantStatus.ACTIVE) {
       return 'This organisation’s account is not active. Please contact support.';
     }

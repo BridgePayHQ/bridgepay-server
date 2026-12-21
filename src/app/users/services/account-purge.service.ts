@@ -11,6 +11,7 @@ import { NextOfKin, NextOfKinDocument } from '@common/schemas/next-of-kin.schema
 import { StorageService } from '@common/storage/storage.service';
 import { RefreshTokenService } from '../../auth/services/refresh-token.service';
 import { SessionService } from '../../security/services/session.service';
+import { IdentityDuplicatesService } from '../../identity-duplicates/identity-duplicates.service';
 
 /**
  * Second phase of user-initiated account deletion (see UsersService.deactivateAccount).
@@ -38,6 +39,7 @@ export class AccountPurgeService {
     private readonly storageService: StorageService,
     private readonly refreshTokenService: RefreshTokenService,
     private readonly sessionService: SessionService,
+    private readonly identityDuplicates: IdentityDuplicatesService,
   ) {}
 
   @Cron(CronExpression.EVERY_HOUR)
@@ -50,7 +52,7 @@ export class AccountPurgeService {
         purged_at: null,
         deletion_scheduled_for: { $ne: null, $lte: now },
       })
-      .select('_id address_id next_of_kin_id profilePicture')
+      .select('_id address_id next_of_kin_id profilePicture identity_number')
       .limit(AccountPurgeService.BATCH_SIZE)
       .lean();
 
@@ -77,7 +79,8 @@ export class AccountPurgeService {
    */
   async purgeUser(
     userId: string,
-    user: Pick<User, 'address_id' | 'next_of_kin_id' | 'profilePicture'>,
+    user: Pick<User, 'address_id' | 'next_of_kin_id' | 'profilePicture'> &
+      Partial<Pick<User, 'identity_number'>>,
   ): Promise<boolean> {
     const purgedAt = moment.utc().toDate();
     const tombstoneEmail = `deleted+${userId}@deleted.bridgepay.invalid`;
@@ -126,6 +129,10 @@ export class AccountPurgeService {
     );
 
     if (result.matchedCount === 0) return false;
+
+    // The BVN/NIN stays on the record for AML, but a purged account no longer
+    // blocks a new sign-up with it.
+    await this.identityDuplicates.forget('personal', user.identity_number);
 
     // Belt-and-braces: deactivateAccount already revoked these, but a session
     // created between then and now (e.g. by a support restore that was later

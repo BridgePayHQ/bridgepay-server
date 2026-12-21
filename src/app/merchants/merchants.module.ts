@@ -1,3 +1,4 @@
+import { IdentityDuplicatesModule } from '../identity-duplicates/identity-duplicates.module';
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { SafeHavenModule } from '../../common/http/safehaven/safehaven.module';
@@ -139,6 +140,7 @@ import { MerchantReferralsController } from './controllers/merchant-referrals.co
  */
 @Module({
   imports: [
+    IdentityDuplicatesModule,
     MongooseModule.forFeature([
       { name: Merchant.name, schema: MerchantSchema },
       { name: MerchantUser.name, schema: MerchantUserSchema },
