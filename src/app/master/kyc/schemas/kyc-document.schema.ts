@@ -49,7 +49,7 @@ export const PROOF_OF_ADDRESS_TYPES = {
   RENTAL_AGREEMENT: 'Rental Agreement',
   PROPERTY_TAX_RECEIPT: 'Property Tax Receipt',
   GOVERNMENT_LETTER: 'Government Letter',
-  OTHER: 'Other Proof of Address',
+  OTHER: 'Proof of Address',
 } as const;
 
 @Schema({ collection: 'kyc_documents', timestamps: true })
