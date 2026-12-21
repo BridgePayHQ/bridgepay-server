@@ -977,6 +977,12 @@ Upload document for verification.
   ```json
   { "status": "success", "message": "Document submitted successfully" }
   ```
+- **Personal tier ladder** (the PRD's Individual Account table; each document approved by an admin):
+  - Tier 1: BVN/NIN, phone number, date of birth, home address.
+  - Tier 2: a government ID (`PASSPORT`, `VOTERS_CARD`, `DRIVERS_LICENSE`) and a proof of address (`UTILITY_BILL`).
+  - Tier 3: a face photo (`SELFIE`; an ID document sent with a second file before Dec 2026 also counts) and a social media profile (`SOCIAL_MEDIA_PROFILE`).
+- **Proof of address**: send `"type": "UTILITY_BILL"` with `metadata.proof_type`, one of `UTILITY_BILL`, `BANK_STATEMENT`, `RENTAL_AGREEMENT`, `PROPERTY_TAX_RECEIPT`, `GOVERNMENT_LETTER`, `OTHER`. Optional (older apps don't send it); anything else is refused with 400.
+- `PATCH /kyc/documents/:id` without `metadata` or `document_number` keeps what was sent before.
 
 ### 2.37 KYC: Status
 

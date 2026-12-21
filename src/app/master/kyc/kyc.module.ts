@@ -5,6 +5,7 @@ import { KYCDocument, KYCDocumentSchema } from './schemas/kyc-document.schema';
 import { TierService } from './services/tier.service';
 import { KYCService } from './services/kyc.service';
 import { KYCListener } from './listeners/kyc.listener';
+import { TierLadderRecheckMigration } from './services/tier-ladder-recheck.migration';
 import { KYCController } from './controllers/kyc.controller';
 import { AdminKYCController } from './controllers/admin-kyc.controller';
 import { AdminTierController } from './controllers/admin-tier.controller';
@@ -30,7 +31,7 @@ import { forwardRef } from '@nestjs/common';
     NotificationsModule,
   ],
   controllers: [KYCController, AdminKYCController, AdminTierController],
-  providers: [TierService, KYCService, KYCListener],
+  providers: [TierService, KYCService, KYCListener, TierLadderRecheckMigration],
   exports: [TierService, KYCService],
 })
 export class KYCModule {}

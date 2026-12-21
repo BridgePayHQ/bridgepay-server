@@ -17,7 +17,8 @@ function limitsOf(key: LimitTier) {
   };
 }
 
-// Names, descriptions and requirements of each tier. The limits in force are
+// Names, descriptions and requirements of each tier (personal tiers: the
+// PRD's Individual Account table). The limits in force are
 // not set here: they are part of the approved pricing schedule (admin
 // dashboard, Pricing page: proposed, then approved by a second Super Admin).
 // The limits below only seed new tier records.
@@ -51,14 +52,12 @@ export const DEFAULT_TIERS = [
   {
     level: TierLevel.TIER_2,
     name: 'Tier 2 - Active',
-    description: 'Verified access (ID + Utility Bill + Facial Photo)',
+    description: 'Verified access (Government ID + Proof of address)',
     account_type: TierAccountType.INDIVIDUAL,
     limits: limitsOf('tier_2'),
     requirements: [
       { label: "Valid Govt ID (International Passport, Voter's Card, or Driver's License)" },
-      { label: 'Proof of address (utility bill, PHCN bill, etc.)' },
-      { label: 'Facial Verification/Photo' },
-      { label: 'Social media profile' },
+      { label: 'Proof of address (utility bill, PHCN bill, statement of account with house address etc.)' },
     ],
   },
   {
@@ -68,8 +67,8 @@ export const DEFAULT_TIERS = [
     account_type: TierAccountType.INDIVIDUAL,
     limits: limitsOf('tier_3'),
     requirements: [
-      { label: 'Enhanced Due Diligence' },
-      { label: 'Proof of Funds' },
+      { label: 'Facial Verification/Photo' },
+      { label: 'Social media profile' },
     ],
   },
 
