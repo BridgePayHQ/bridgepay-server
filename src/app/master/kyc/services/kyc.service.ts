@@ -4,7 +4,7 @@ import { BadRequestException, Injectable, Logger, NotFoundException } from '@nes
 import { InjectModel } from '@nestjs/mongoose';
 import { HydratedDocument, Model } from 'mongoose';
 import type { PaginateModel } from 'mongoose';
-import { KYCDocument, VerificationStatus, KYCDocumentType } from '../schemas/kyc-document.schema';
+import { KYCDocument, VerificationStatus, KYCDocumentType, PROOF_OF_ADDRESS_TYPES } from '../schemas/kyc-document.schema';
 import { AccountType, User, UserDocument } from '../../../users/schemas/user.schema';
 import { Address, AddressDocument } from '@common/schemas/address.schema';
 import { TierLevel } from '../schemas/tier.schema';
@@ -51,6 +51,7 @@ export class KYCService {
     documentNumber?: string,
     metadata?: Record<string, any>
   ) {
+    this.assertProofType(type, metadata);
     if (type === KYCDocumentType.SELFIE && files && files.length > 0) {
       const user = await this.userModel.findById(userId);
       if (user && !user.profilePicture) {
@@ -116,6 +117,7 @@ export class KYCService {
     documentNumber?: string,
     metadata?: Record<string, any>
   ) {
+    this.assertProofType(type, metadata);
     const doc = await this.documentModel.findOne({ _id: documentId, user_id: userId });
     if (!doc) throw new NotFoundException('Document not found');
     
@@ -160,8 +162,10 @@ export class KYCService {
 
     doc.type = type;
     doc.files = files;
-    doc.metadata = metadata;
-    doc.document_number = documentNumber;
+    // Re-sending only the files keeps what was sent with them before (the
+    // proof-of-address type, a social profile, the ID number).
+    doc.metadata = metadata ?? doc.metadata;
+    doc.document_number = documentNumber ?? doc.document_number;
     doc.status = VerificationStatus.PENDING; // Resubmit for review
     doc.rejection_reason = undefined; // Clear previous rejection reason
     await doc.save();
@@ -170,6 +174,18 @@ export class KYCService {
     return doc;
   }
 
+
+  /** A proof of address may say what kind it is; only the listed kinds. */
+  private assertProofType(type: KYCDocumentType, metadata?: Record<string, any>) {
+    if (type !== KYCDocumentType.UTILITY_BILL) return;
+    const kind: unknown = metadata?.proof_type;
+    if (kind === undefined || kind === null || kind === '') return;
+    if (typeof kind !== 'string' || !(kind in PROOF_OF_ADDRESS_TYPES)) {
+      throw new BadRequestException(
+        `Choose the type of proof of address: ${Object.values(PROOF_OF_ADDRESS_TYPES).join(', ')}.`,
+      );
+    }
+  }
 
   async getUserDocuments(userId: string) {
     const docs = await this.documentModel.find({ user_id: userId }).sort({ createdAt: -1 });
@@ -344,7 +360,7 @@ export class KYCService {
    * Recalculate user tier based on approved documents.
    * Individual and business accounts follow separate tier ladders.
    */
-  async evaluateUserTier(userId: string) {
+  async evaluateUserTier(userId: string, options: { onlyUpgrade?: boolean } = {}) {
     const approvedDocs = await this.documentModel.find({
       user_id: userId,
       status: VerificationStatus.APPROVED,
@@ -377,7 +393,11 @@ export class KYCService {
     ];
     const hasGovId = GOV_ID_TYPES.some(type => docTypes.has(type));
     const hasUtility = docTypes.has(KYCDocumentType.UTILITY_BILL);
-    const hasPhoto = approvedDocs.some(d => GOV_ID_TYPES.includes(d.type) && (d.files?.length ?? 0) >= 2);
+    // A face photo: an approved selfie, or (sent before the selfie was its
+    // own upload) an approved ID document carrying a second file.
+    const hasPhoto =
+      docTypes.has(KYCDocumentType.SELFIE) ||
+      approvedDocs.some(d => GOV_ID_TYPES.includes(d.type) && (d.files?.length ?? 0) >= 2);
 
     let newTier: TierLevel;
 
@@ -419,23 +439,20 @@ export class KYCService {
       if (hasProfile) newTier = TierLevel.TIER_1;
       
       const hasSocialMedia = docTypes.has(KYCDocumentType.SOCIAL_MEDIA_PROFILE);
-      
-      // Every step is an admin's decision: a tier is reached only when an
-      // admin has approved each of its documents (and every tier below).
-      const qualifiesTier2 =
-        hasProfile && hasGovId && hasUtility && hasPhoto && hasSocialMedia;
+
+      // The PRD's Individual Account table. Every step is an admin's
+      // decision: a tier is reached only when an admin has approved each of
+      // its documents (and every tier below).
+      // Tier 2: a government ID and a proof of address.
+      const qualifiesTier2 = hasProfile && hasGovId && hasUtility;
       if (qualifiesTier2) newTier = TierLevel.TIER_2;
 
-      // Tier 3: all of Tier 2, plus Enhanced Due Diligence and Proof of
-      // Funds, each reviewed and approved by an admin.
-      if (
-        qualifiesTier2 &&
-        docTypes.has(KYCDocumentType.ENHANCED_DUE_DILIGENCE) &&
-        docTypes.has(KYCDocumentType.PROOF_OF_FUNDS)
-      ) {
-        newTier = TierLevel.TIER_3;
-      }
+      // Tier 3: all of Tier 2, plus a face photo and a social media profile.
+      if (qualifiesTier2 && hasPhoto && hasSocialMedia) newTier = TierLevel.TIER_3;
     }
+
+    // A re-check after the rules changed must not take a tier away.
+    if (options.onlyUpgrade && oldTier !== undefined && (newTier as number) <= oldTier) return;
 
     if (oldTier !== newTier) {
       await this.userModel.findOneAndUpdate(

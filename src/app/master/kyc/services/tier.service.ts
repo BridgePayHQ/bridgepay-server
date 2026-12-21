@@ -337,20 +337,24 @@ export class TierService implements OnModuleInit {
       return documents.some(d => GOV_ID_TYPES.includes(d.type) && d.status === 'APPROVED');
     }
 
-    // Tier 2 — proof of address
-    if (l.includes('proof of address') && !l.includes('utility')) return approved('UTILITY_BILL');
+    // Tier 2 — proof of address (personal), whatever kind of document it is
+    if (l.includes('proof of address') && !l.includes('tenancy')) return approved('UTILITY_BILL');
 
-    // Tier 2 — photo (submitted as extra file alongside an approved identity doc)
-    if (l === 'photo' || l.includes('facial verification') || l.includes('photo')) {
-      return documents.some(
-        d => GOV_ID_TYPES.includes(d.type) && d.status === 'APPROVED' && (d.files?.length ?? 0) >= 2,
+    // Tier 3 — facial photo: an approved selfie, or (sent before the selfie
+    // was its own upload) an approved ID document carrying a second file.
+    if (l.includes('facial verification') || (l.includes('photo') && !l.includes('passport'))) {
+      return (
+        approved('SELFIE') ||
+        documents.some(
+          d => GOV_ID_TYPES.includes(d.type) && d.status === 'APPROVED' && (d.files?.length ?? 0) >= 2,
+        )
       );
     }
-    
-    // Tier 2 - Social media
+
+    // Tier 3 — social media
     if (l.includes('social media')) return approved('SOCIAL_MEDIA_PROFILE');
 
-    // Tier 3 — each approved by an admin
+    // No longer asked for (Tier 3 before the PRD's table); kept for old records.
     if (l.includes('enhanced due diligence')) return approved('ENHANCED_DUE_DILIGENCE');
     if (l.includes('proof of funds')) return approved('PROOF_OF_FUNDS');
 

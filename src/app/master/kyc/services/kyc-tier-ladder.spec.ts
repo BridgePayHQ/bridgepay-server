@@ -6,11 +6,16 @@ import { TierLevel } from '../schemas/tier.schema';
  * The personal tier ladder: a tier is reached only once an admin has
  * approved every document it needs (and every tier below it).
  */
-function setup(approved: KYCDocumentType[], startTier = TierLevel.TIER_1) {
+function setup(
+  approved: KYCDocumentType[],
+  startTier = TierLevel.TIER_1,
+  idFiles = 1,
+) {
   const docs = approved.map((type) => ({
     type,
-    // An identity document with its face photo: two files.
-    files: [{}, {}],
+    // An ID document sent before the selfie was its own upload carried the
+    // face photo as a second file.
+    files: Array.from({ length: type === KYCDocumentType.NIN ? idFiles : 1 }, () => ({})),
   }));
   const user = {
     tier: startTier,
@@ -49,56 +54,63 @@ function setup(approved: KYCDocumentType[], startTier = TierLevel.TIER_1) {
   return { service, tierSetTo };
 }
 
-const TIER_2_DOCS = [
-  KYCDocumentType.NIN,
-  KYCDocumentType.UTILITY_BILL,
-  KYCDocumentType.SOCIAL_MEDIA_PROFILE,
-];
+const TIER_2_DOCS = [KYCDocumentType.NIN, KYCDocumentType.UTILITY_BILL];
+const TIER_3_DOCS = [KYCDocumentType.SELFIE, KYCDocumentType.SOCIAL_MEDIA_PROFILE];
 
+/** The PRD's Individual Account table. */
 describe('Personal tier ladder', () => {
-  it('reaches Tier 2 once every Tier 2 document is approved', async () => {
+  it('reaches Tier 2 with a government ID and a proof of address', async () => {
     const { service, tierSetTo } = setup(TIER_2_DOCS);
     await service.evaluateUserTier('user1');
     expect(tierSetTo()).toBe(TierLevel.TIER_2);
   });
 
-  it('stays below Tier 2 while one Tier 2 document is still unapproved', async () => {
-    const { service, tierSetTo } = setup([
-      KYCDocumentType.NIN,
-      KYCDocumentType.UTILITY_BILL,
-    ]);
+  it('stays at Tier 1 without the proof of address', async () => {
+    const { service, tierSetTo } = setup([KYCDocumentType.NIN]);
     await service.evaluateUserTier('user1');
     expect(tierSetTo()).toBe(TierLevel.TIER_1);
   });
 
-  it('reaches Tier 3 once Enhanced Due Diligence and Proof of Funds are approved too', async () => {
+  it('reaches Tier 3 with a face photo and a social media profile on top', async () => {
+    const { service, tierSetTo } = setup([...TIER_2_DOCS, ...TIER_3_DOCS], TierLevel.TIER_2);
+    await service.evaluateUserTier('user1');
+    expect(tierSetTo()).toBe(TierLevel.TIER_3);
+  });
+
+  it('counts the face photo sent with the ID before the selfie was its own upload', async () => {
     const { service, tierSetTo } = setup(
-      [
-        ...TIER_2_DOCS,
-        KYCDocumentType.ENHANCED_DUE_DILIGENCE,
-        KYCDocumentType.PROOF_OF_FUNDS,
-      ],
+      [...TIER_2_DOCS, KYCDocumentType.SOCIAL_MEDIA_PROFILE],
       TierLevel.TIER_2,
+      2,
     );
     await service.evaluateUserTier('user1');
     expect(tierSetTo()).toBe(TierLevel.TIER_3);
   });
 
-  it('needs both Tier 3 documents', async () => {
+  it('needs both Tier 3 items', async () => {
+    const { service, tierSetTo } = setup([...TIER_2_DOCS, KYCDocumentType.SELFIE], TierLevel.TIER_2);
+    await service.evaluateUserTier('user1');
+    expect(tierSetTo()).toBe(TierLevel.TIER_2);
+  });
+
+  it('no longer needs Enhanced Due Diligence or Proof of Funds', async () => {
     const { service, tierSetTo } = setup(
-      [...TIER_2_DOCS, KYCDocumentType.PROOF_OF_FUNDS],
+      [...TIER_2_DOCS, KYCDocumentType.ENHANCED_DUE_DILIGENCE, KYCDocumentType.PROOF_OF_FUNDS],
       TierLevel.TIER_2,
     );
     await service.evaluateUserTier('user1');
     expect(tierSetTo()).toBe(TierLevel.TIER_2);
   });
 
-  it('never skips Tier 2: Tier 3 documents alone do not lift a Tier 1 account', async () => {
-    const { service, tierSetTo } = setup([
-      KYCDocumentType.ENHANCED_DUE_DILIGENCE,
-      KYCDocumentType.PROOF_OF_FUNDS,
-    ]);
+  it('never skips Tier 2: Tier 3 items alone do not lift a Tier 1 account', async () => {
+    const { service, tierSetTo } = setup(TIER_3_DOCS);
     await service.evaluateUserTier('user1');
     expect(tierSetTo()).toBe(TierLevel.TIER_1);
+  });
+
+  it('a re-check that would lower a tier leaves it alone', async () => {
+    const { service, tierSetTo } = setup([KYCDocumentType.NIN], TierLevel.TIER_3);
+    await service.evaluateUserTier('user1', { onlyUpgrade: true });
+    expect(tierSetTo()).toBe(TierLevel.TIER_3);
   });
 });

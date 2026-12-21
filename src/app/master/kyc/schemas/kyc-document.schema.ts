@@ -38,6 +38,20 @@ export enum KYCDocumentType {
   REFERENCE_LETTER = 'REFERENCE_LETTER',
 }
 
+/**
+ * What a personal proof of address (a UTILITY_BILL document) is, sent as
+ * metadata.proof_type so the reviewer knows what they are looking at.
+ * Documents sent before this have none and were utility bills.
+ */
+export const PROOF_OF_ADDRESS_TYPES = {
+  UTILITY_BILL: 'Utility Bill',
+  BANK_STATEMENT: 'Bank Statement',
+  RENTAL_AGREEMENT: 'Rental Agreement',
+  PROPERTY_TAX_RECEIPT: 'Property Tax Receipt',
+  GOVERNMENT_LETTER: 'Government Letter',
+  OTHER: 'Other Proof of Address',
+} as const;
+
 @Schema({ collection: 'kyc_documents', timestamps: true })
 export class KYCDocument extends Document {
   @Prop({ required: true, index: true })
