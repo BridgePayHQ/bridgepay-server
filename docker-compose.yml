@@ -2,7 +2,7 @@ services:
   api:
     build: .
     image: ${IMAGE_NAME:-bridgepay-api}
-    container_name: ${PM2_NAME:-api}
+    container_name: ${CONTAINER_NAME:-api}
     restart: unless-stopped
     env_file:
       - .env

@@ -48,14 +48,11 @@ jobs:
             docker load -i server-prod.tar.gz
             rm -f server-prod.tar.gz
 
-            echo "Stopping old PM2 instance if it exists..."
-            pm2 delete api || true
-
             echo "Killing any zombie process on port 3300..."
             fuser -k 3300/tcp || true
 
             echo "Restarting containers..."
-            PM2_NAME=api IMAGE_NAME=bridgepay-server:latest docker compose -p api up -d --force-recreate
+            CONTAINER_NAME=api IMAGE_NAME=bridgepay-server:latest docker compose -p api up -d --force-recreate
           EOF
 
   cleanup-production:
@@ -129,14 +126,11 @@ jobs:
 #             docker load -i server-staging.tar.gz
 #             rm -f server-staging.tar.gz
 # 
-#             echo "Stopping old PM2 instance if it exists..."
-#             pm2 delete staging || true
-# 
 #             echo "Killing any zombie process on port 3301..."
 #             fuser -k 3301/tcp || true
 # 
 #             echo "Restarting containers..."
-#             PM2_NAME=staging IMAGE_NAME=bridgepay-server:staging docker compose -p staging up -d --force-recreate
+#             CONTAINER_NAME=staging IMAGE_NAME=bridgepay-server:staging docker compose -p staging up -d --force-recreate
 #           EOF
 # 
 #   cleanup-staging:

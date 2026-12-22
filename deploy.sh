@@ -10,12 +10,12 @@ export NVM_DIR="$HOME/.nvm"
 # Default values if arguments are not provided
 TARGET_DIR=${1:-"/var/www/api"}
 BRANCH=${2:-"master"}
-PM2_NAME=${3:-"api"}
+CONTAINER_NAME=${3:-"api"}
 
 echo "Starting deployment..."
 echo "Target Directory: $TARGET_DIR"
 echo "Target Branch:    $BRANCH"
-echo "PM2 Process Name: $PM2_NAME"
+echo "Container Name:   $CONTAINER_NAME"
 
 cd "$TARGET_DIR"
 
@@ -24,10 +24,10 @@ git fetch origin
 git checkout "$BRANCH"
 git pull origin "$BRANCH"
 
-echo "Building Docker image for '$PM2_NAME'..."
-PM2_NAME=$PM2_NAME docker compose -p $PM2_NAME build
+echo "Building Docker image for '$CONTAINER_NAME'..."
+CONTAINER_NAME=$CONTAINER_NAME docker compose -p $CONTAINER_NAME build
 
-echo "Managing Docker container '$PM2_NAME'..."
-PM2_NAME=$PM2_NAME docker compose -p $PM2_NAME up -d
+echo "Managing Docker container '$CONTAINER_NAME'..."
+CONTAINER_NAME=$CONTAINER_NAME docker compose -p $CONTAINER_NAME up -d
 
 echo "Deployed successfully"
