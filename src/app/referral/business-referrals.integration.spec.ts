@@ -35,6 +35,10 @@ import {
   ReferralEarning,
   ReferralEarningSchema,
 } from './schemas/referral-earning.schema';
+import {
+  PaymentRequest,
+  PaymentRequestSchema,
+} from '../payment-requests/schemas/payment-request.schema';
 import { ReferralService } from './services/referral.service';
 import { CommissionService } from './services/commission.service';
 import { referralTerms } from './referral-terms';
@@ -69,6 +73,7 @@ describe('Business referrals (integration)', () => {
           { name: Withdrawal.name, schema: WithdrawalSchema },
           { name: Referral.name, schema: ReferralSchema },
           { name: ReferralEarning.name, schema: ReferralEarningSchema },
+          { name: PaymentRequest.name, schema: PaymentRequestSchema },
         ]),
       ],
       providers: [

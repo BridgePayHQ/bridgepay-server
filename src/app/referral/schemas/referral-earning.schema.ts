@@ -45,6 +45,14 @@ export class ReferralEarning {
   @Prop({ required: true, unique: true, index: true })
   transaction_id: string;
 
+  /**
+   * What it was earned on: 'transfer' (an interbank transfer; absent on older
+   * earnings) or 'payment_request' (payment assistance; transaction_id is
+   * then the payment request's id).
+   */
+  @Prop({ type: String, required: false })
+  source?: string;
+
   @Prop({ required: true })
   transaction_amount_kobo: number;
 

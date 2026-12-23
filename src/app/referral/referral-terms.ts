@@ -4,7 +4,10 @@ import type { PricingSchedule } from '../pricing/pricing-schedule';
 /**
  * Referral commission, from BridgePay's pricing sheet ("REFERRAL COMMISSION
  * SHEET"): a share of BridgePay's fee on the referred account's interbank
- * transfers, for referred individual and business accounts alike.
+ * transfers, for referred individual and business accounts alike, and on
+ * a referred person's payment assistance (a completed payment request's
+ * service fee): "Commission applies for all interbank transfers and payment
+ * assistance".
  *
  * - The rates and months are the Pricing page's `referral` section (the
  *   sheet of 15 Dec 2026: 10% for months 1–12, then 5% until month 24),

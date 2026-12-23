@@ -81,6 +81,17 @@ export class ReferralListener {
     }
   }
 
+  /**
+   * A referee's payment request was completed: payment assistance earns the
+   * same commission as an interbank transfer, on the request's service fee.
+   */
+  @OnEvent(ReferralEvents.PAYMENT_REQUEST_COMPLETED, { async: true })
+  async handlePaymentRequestCompleted(
+    payload: ReferralTransactionCompletedPayload,
+  ): Promise<void> {
+    await this.advance({ ...payload, source: 'payment_request' }, true);
+  }
+
   private async advance(
     payload: ReferralTransactionCompletedPayload,
     pay: boolean,
@@ -138,6 +149,7 @@ export class ReferralListener {
         payload.transaction_id,
         payload.bridgepay_fee_naira,
         payload.amount_kobo,
+        payload.source ?? 'transfer',
       );
     } catch (err) {
       this.logger.error(
