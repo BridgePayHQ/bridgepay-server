@@ -10,7 +10,16 @@ export const ReferralEvents = {
    * on its transfers up to then, if someone referred it.
    */
   MERCHANT_FEES_COLLECTED: 'referral.merchant.fees.collected',
+  /**
+   * A referee's payment request (payment assistance) was completed: its
+   * service fee is already in the payment-request revenue account, so this
+   * starts the referral's clock (if not started) and pays the commission.
+   */
+  PAYMENT_REQUEST_COMPLETED: 'referral.payment_request.completed',
 } as const;
+
+/** What a commission is a share of: a transfer's fee, or a payment request's service fee. */
+export type CommissionSource = 'transfer' | 'payment_request';
 
 export interface MerchantFeesCollectedPayload {
   merchant_id: string;
@@ -31,4 +40,6 @@ export interface ReferralTransactionCompletedPayload {
    */
   bridgepay_fee_naira: number;
   amount_kobo: number;
+  /** Absent = 'transfer'. For 'payment_request', transaction_id is the request's id. */
+  source?: CommissionSource;
 }

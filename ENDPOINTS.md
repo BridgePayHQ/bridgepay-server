@@ -1948,13 +1948,14 @@ Savings goals ("Save"; each plan is a **Goal**, either **Flexible** or **Locked*
 
 ## 🟡 Referral & Commission
 
-Terms (pricing sheet, `referral-terms.ts`): the referrer earns a share of BridgePay's fee on the referred account's **interbank** transfers, while that user is **Tier 2 or 3**: 10% for the first 6 months after the referral starts (the referee's first transfer), then 5% until 12 months, then nothing. One rate for every referrer. Running referrals were moved onto these dates at server start (`ReferralTermsMigration`).
+Terms (pricing sheet, `referral-terms.ts`): the referrer earns a share of BridgePay's fee on the referred account's **interbank** transfers and **payment assistance**, while that user is **Tier 2 or 3**: the Pricing page's `referral` rates (15 Dec 2026 sheet: 10% for months 1–12 after the referral starts, the referee's first transfer or completed payment request, then 5% until month 24, then nothing). Referrals started before then keep 10% for 6 months, then 5% until 12. One rate for every referrer. Running referrals were moved onto these dates at server start (`ReferralTermsMigration`).
 
 **Businesses** (business app) take part both ways, with the same codes and terms:
 - Every organisation gets its own `referral_code` at sign-up (`POST /merchant/register` accepts an optional `referral_code`: a person's code or another business's). Codes are unique across people and businesses; any code works at either sign-up.
 - A referral records `referrer_type` and `referee_type` (`user` | `merchant`). A referred **business** earns its referrer commission on its completed **interbank** transfers and settlement payouts (not BridgePay to BridgePay) while its account is **Level 2 or 3** at SafeHaven. Its first such transfer starts the referral. Commission is paid once the transfer's fee reached the revenue account (the merchant fee sweep, which now runs per transfer, emits `referral.merchant.fees.collected` when its sweeps cover every fee earned), at most once per transfer.
 - A **business referrer** is paid into its own SafeHaven account (`BPT-COM-…`); the credit is booked into its General pocket as a `COMMISSION` (shown as "BridgePay referral commission"). A person is paid into their wallet as before.
 - Earnings carry `referee_name` (a person's first name and initial, or the business's name), also returned by `GET /referral/earnings`.
+- **Payment assistance** earns too (pricing sheet: "Commission applies for all interbank transfers and payment assistance"): when a referred **person** (Tier 2 or 3) has a payment request **completed** (by them, the 24-hour auto-complete, or staff), the referrer earns the same rate on the request's **service fee** (not VAT, not the amount paid on the website). It is paid from `SAFEHAVEN_PR_REVENUE_ACCOUNT` (where the service fee went), at most once per request, and a completed request also starts a referral's clock. Each earning carries `source`: `"transfer"` or `"payment_request"` (then `transaction_id` is the payment request's id).
 
 ### Merchant Referrals (business app)
 

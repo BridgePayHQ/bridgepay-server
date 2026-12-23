@@ -304,6 +304,8 @@ export class ReferralService {
         return {
           ...rest,
           referee_name: e.referee_name ?? names.get(e.referee_id) ?? null,
+          // What it was earned on; earnings from before payment assistance paid are transfers.
+          source: e.source ?? 'transfer',
           commission_naira: koboToNaira(e.commission_kobo),
           bridgepay_fee_naira: koboToNaira(e.bridgepay_fee_kobo),
         };

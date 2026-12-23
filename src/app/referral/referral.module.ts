@@ -22,6 +22,10 @@ import {
   Withdrawal,
   WithdrawalSchema,
 } from '../merchants/schemas/withdrawal.schema';
+import {
+  PaymentRequest,
+  PaymentRequestSchema,
+} from '../payment-requests/schemas/payment-request.schema';
 import { AdminReferralCodesController } from './controllers/admin-referral-codes.controller';
 
 @Module({
@@ -35,6 +39,8 @@ import { AdminReferralCodesController } from './controllers/admin-referral-codes
       // A business on either side of a referral (business app).
       { name: Merchant.name, schema: MerchantSchema },
       { name: Withdrawal.name, schema: WithdrawalSchema },
+      // Payment assistance earns commission too.
+      { name: PaymentRequest.name, schema: PaymentRequestSchema },
     ]),
     WalletsModule,
     SafeHavenModule,

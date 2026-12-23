@@ -40,6 +40,12 @@ import {
 } from '../../merchants/schemas/withdrawal.schema';
 import { bridgepayShareOfFee } from '../../merchants/fee-sweep';
 import {
+  PaymentRequest,
+  PaymentRequestDocument,
+  PaymentRequestStatus,
+} from '../../payment-requests/schemas/payment-request.schema';
+import type { CommissionSource } from '../events/referral.events';
+import {
   HOT_RATE,
   LOYALTY_RATE,
   levelEarnsCommission,
@@ -70,6 +76,8 @@ export class CommissionService {
     private readonly merchantModel: Model<MerchantDocument>,
     @InjectModel(Withdrawal.name)
     private readonly withdrawalModel: Model<WithdrawalDocument>,
+    @InjectModel(PaymentRequest.name)
+    private readonly paymentRequestModel: Model<PaymentRequestDocument>,
   ) {}
 
   /**
@@ -101,12 +109,28 @@ export class CommissionService {
   /**
    * An interbank transfer by a referred account that is Tier 2 or 3: a
    * person's BANK_TRANSFER, or a business's completed transfer or payout
-   * to another bank (its account level at SafeHaven).
+   * to another bank (its account level at SafeHaven). Or a completed
+   * payment request (payment assistance) by a referred Tier 2 or 3 person.
    */
   private async earnsCommission(
     referral: ReferralDocument,
     transactionId: string,
+    source: CommissionSource,
   ): Promise<boolean> {
+    if (source === 'payment_request') {
+      if (referral.referee_type === ReferralPartyType.MERCHANT) return false;
+      if (!Types.ObjectId.isValid(transactionId)) return false;
+      const [pr, referee] = await Promise.all([
+        this.paymentRequestModel
+          .findById(transactionId)
+          .select('user_id status')
+          .lean(),
+        this.userModel.findById(referral.referee_id).select('tier').lean(),
+      ]);
+      if (!pr || String(pr.user_id) !== referral.referee_id) return false;
+      if (pr.status !== PaymentRequestStatus.COMPLETED) return false;
+      return tierEarnsCommission(referee?.tier);
+    }
     if (referral.referee_type === ReferralPartyType.MERCHANT) {
       if (!Types.ObjectId.isValid(transactionId)) return false;
       const [w, merchant] = await Promise.all([
@@ -195,6 +219,7 @@ export class CommissionService {
     transactionId: string,
     bridgepayFeeNaira: number,
     transactionAmountKobo: number,
+    source: CommissionSource = 'transfer',
   ): Promise<void> {
     const now = moment.utc().toDate();
     const rateInfo = this.getRate(referral, now);
@@ -203,9 +228,11 @@ export class CommissionService {
     const bridgepayFeeKobo = nairaToKobo(bridgepayFeeNaira);
     if (bridgepayFeeKobo <= 0) return;
 
-    // The sheet pays on interbank transfers by Tier 2 and 3 users only (not
-    // book transfers, gifts or bills, whose fees are swept the same way).
-    if (!(await this.earnsCommission(referral, transactionId))) return;
+    // The sheet pays on interbank transfers and payment assistance by Tier 2
+    // and 3 users only (not book transfers, gifts or bills, whose fees are
+    // swept the same way).
+    if (!(await this.earnsCommission(referral, transactionId, source))) return;
+    const isPaymentRequest = source === 'payment_request';
 
     const commissionKobo = Math.round(bridgepayFeeKobo * rateInfo.rate);
     if (commissionKobo <= 0) return;
@@ -246,11 +273,18 @@ export class CommissionService {
       : refereeUser
         ? `${refereeUser.firstname} ${refereeUser.lastname}`.trim()
         : 'BridgePay User';
-    const narration =
-      `Commission: Ref ${refereeName} - ${transactionId}`.substring(0, 100);
+    const narration = (
+      isPaymentRequest
+        ? `Commission: Ref ${refereeName} - payment assistance ${transactionId}`
+        : `Commission: Ref ${refereeName} - ${transactionId}`
+    ).substring(0, 100);
 
-    // The account commissions are paid from.
+    // The account commissions are paid from: where the fee went. A payment
+    // request's service fee goes to the payment-request revenue account.
     const debitAccount =
+      (isPaymentRequest
+        ? this.configService.get<string>('SAFEHAVEN_PR_REVENUE_ACCOUNT')
+        : undefined) ||
       this.configService.get<string>('SAFEHAVEN_REVENUE_ACCOUNT') ||
       this.configService.get<string>('SAFEHAVEN_DEBIT_ACCOUNT');
     if (!debitAccount) {
@@ -278,6 +312,7 @@ export class CommissionService {
             ? `${refereeUser.firstname} ${(refereeUser.lastname ?? '').charAt(0)}.`.trim()
             : null,
         transaction_id: transactionId,
+        source,
         transaction_amount_kobo: transactionAmountKobo,
         bridgepay_fee_kobo: bridgepayFeeKobo,
         rate: rateInfo.rate,
@@ -385,7 +420,9 @@ export class CommissionService {
           type: TransactionType.REFERRAL_COMMISSION,
           mode: TransactionMode.CREDIT,
           status: TransactionStatus.COMPLETED,
-          meta: { original_transaction_id: transactionId },
+          meta: isPaymentRequest
+            ? { payment_request_id: transactionId, source }
+            : { original_transaction_id: transactionId },
         });
 
         // Immediate balance update for the referrer

@@ -3,7 +3,8 @@
  *  - one transfer is paid for at most once, however calls overlap;
  *  - a refusal leaves nothing behind, no answer leaves a record that blocks
  *    a second payment;
- *  - nothing is paid until the transfer's fee has been collected.
+ *  - nothing is paid until the transfer's fee has been collected;
+ *  - payment assistance (a completed payment request) earns it too.
  */
 import { DEFAULT_SCHEDULE } from '../pricing/pricing-schedule';
 import { BadRequestException } from '@nestjs/common';
@@ -18,6 +19,7 @@ import {
 import { CommissionPayoutStatus } from './schemas/referral-earning.schema';
 import { TierLevel } from '../master/kyc/schemas/tier.schema';
 import { TransactionType } from '../transactions/schemas/transaction.schema';
+import { PaymentRequestStatus } from '../payment-requests/schemas/payment-request.schema';
 
 type Args = ConstructorParameters<typeof CommissionService>;
 
@@ -73,8 +75,20 @@ describe('referral commission payout', () => {
   const transfers = { nameEnquiry: jest.fn(), transfer: jest.fn() };
   const config = {
     get: jest.fn((key: string) =>
-      key === 'SAFEHAVEN_REVENUE_ACCOUNT' ? '0100000001' : undefined,
+      key === 'SAFEHAVEN_REVENUE_ACCOUNT'
+        ? '0100000001'
+        : key === 'SAFEHAVEN_PR_REVENUE_ACCOUNT'
+          ? '0100000002'
+          : undefined,
     ),
+  };
+  // A payment request by the referee (payment assistance).
+  let prDoc: { user_id: string; status: string } | null = {
+    user_id: 'referee',
+    status: PaymentRequestStatus.COMPLETED,
+  };
+  const paymentRequestModel = {
+    findById: jest.fn(() => ({ select: () => lean(prDoc) })),
   };
   const notifications = { emitBalanceUpdate: jest.fn() };
 
@@ -91,6 +105,7 @@ describe('referral commission payout', () => {
     notifications as unknown as Args[9],
     {} as unknown as Args[10], // merchant model (a business referrer)
     {} as unknown as Args[11], // withdrawal model (a business referee)
+    paymentRequestModel as unknown as Args[12],
   );
 
   const referral = {
@@ -113,6 +128,7 @@ describe('referral commission payout', () => {
     earnings.clear();
     refereeTier = TierLevel.TIER_2;
     txType = TransactionType.BANK_TRANSFER;
+    prDoc = { user_id: 'referee', status: PaymentRequestStatus.COMPLETED };
     transfers.nameEnquiry.mockResolvedValue({
       sessionId: 'sess',
       accountName: 'ADA OBI',
@@ -183,6 +199,55 @@ describe('referral commission payout', () => {
     expect(transfers.transfer).toHaveBeenCalledTimes(1);
   });
 
+  describe('payment assistance', () => {
+    const PR_ID = '507f1f77bcf86cd799439011';
+    // A ₦20 service fee: 10% is ₦2.
+    const payPr = () =>
+      service.processTransactionCommission(
+        referral,
+        PR_ID,
+        20,
+        1_000_000,
+        'payment_request',
+      );
+
+    it('pays 10% of the service fee from the payment-request revenue account', async () => {
+      await payPr();
+
+      expect(transfers.transfer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          debitAccountNumber: '0100000002',
+          beneficiaryAccountNumber: '0111111111',
+          amount: 2,
+          paymentReference: `BPT-COM-${PR_ID}`,
+        }),
+      );
+      expect(earningModel.create).toHaveBeenCalledWith(
+        expect.objectContaining({ source: 'payment_request', transaction_id: PR_ID }),
+      );
+    });
+
+    it('pays nothing for a Tier 1 customer', async () => {
+      refereeTier = TierLevel.TIER_1;
+      await payPr();
+      expect(transfers.transfer).not.toHaveBeenCalled();
+    });
+
+    it('pays nothing until the request is completed, or for someone else\'s request', async () => {
+      prDoc = { user_id: 'referee', status: PaymentRequestStatus.DISPUTED };
+      await payPr();
+      prDoc = { user_id: 'someone-else', status: PaymentRequestStatus.COMPLETED };
+      await payPr();
+      expect(transfers.transfer).not.toHaveBeenCalled();
+    });
+
+    it('pays one request once', async () => {
+      await Promise.all([payPr(), payPr()]);
+      await payPr();
+      expect(transfers.transfer).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('when it is paid', () => {
     const commission = { processTransactionCommission: jest.fn() };
     const found = {
@@ -217,6 +282,22 @@ describe('referral commission payout', () => {
         'tx-9',
         10,
         500_000,
+        'transfer',
+      );
+    });
+
+    it('on payment assistance, as soon as the request is completed', async () => {
+      await listener.handlePaymentRequestCompleted({
+        ...payload,
+        transaction_id: 'pr-1',
+        bridgepay_fee_naira: 20,
+      });
+      expect(commission.processTransactionCommission).toHaveBeenCalledWith(
+        found,
+        'pr-1',
+        20,
+        500_000,
+        'payment_request',
       );
     });
   });

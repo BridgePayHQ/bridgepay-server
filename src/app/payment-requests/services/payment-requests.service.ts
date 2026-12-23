@@ -15,7 +15,11 @@ import { ConfigService } from '@nestjs/config';
 import { Model, FilterQuery, Types } from 'mongoose';
 import type { PaginateResult } from 'mongoose';
 import { ulid } from 'ulid';
-import { OnEvent } from '@nestjs/event-emitter';
+import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
+import {
+  ReferralEvents,
+  type ReferralTransactionCompletedPayload,
+} from '../../referral/events/referral.events';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import {
   PaymentRequest,
@@ -154,6 +158,7 @@ export class PaymentRequestsService {
     private readonly configService: ConfigService,
     private readonly savingsLedger: SavingsLedgerService,
     private readonly transferLookup: TransferLookupService,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
 
   private recoveringFunding = false;
@@ -1158,6 +1163,7 @@ export class PaymentRequestsService {
       this.logger.log(
         `PR ${String(pr._id)} completed with no commission to pay (commission_kobo=${pr.commission_kobo ?? 0}), triggered_by=${triggeredBy}`,
       );
+      this.announceCompleted(completedWithoutPayout);
       return { pr: completedWithoutPayout, outcome: 'completed' };
     }
 
@@ -1321,6 +1327,7 @@ export class PaymentRequestsService {
       },
       { new: true },
     );
+    if (completed) this.announceCompleted(completed);
     if (!won) return completed;
     const commissionNgn = koboToNaira(pr.commission_kobo ?? 0);
     await this.notificationService.enqueueNotification({
@@ -1338,6 +1345,27 @@ export class PaymentRequestsService {
       `Commission ₦${commissionNgn} paid to assistant ${pr.assigned_assistant_id} for PR ${String(pr._id)}, ref=${commissionTx.reference}, triggered_by=${triggeredBy}`,
     );
     return completed;
+  }
+
+  /**
+   * A request just became COMPLETED (exactly once: callers only announce the
+   * update that moved it there). Whoever referred the customer earns their
+   * referral commission on its service fee, as on an interbank transfer.
+   */
+  private announceCompleted(pr: PaymentRequestDocument): void {
+    try {
+      this.eventEmitter.emit(ReferralEvents.PAYMENT_REQUEST_COMPLETED, {
+        user_id: String(pr.user_id),
+        transaction_id: String(pr._id),
+        bridgepay_fee_naira: pr.service_fee_ngn || 0,
+        amount_kobo: nairaToKobo(pr.equivalent_ngn_amount || 0),
+        source: 'payment_request',
+      } satisfies ReferralTransactionCompletedPayload);
+    } catch (err) {
+      this.logger.error(
+        `PR ${String(pr._id)} completed but the referral programme wasn't told: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   /**
