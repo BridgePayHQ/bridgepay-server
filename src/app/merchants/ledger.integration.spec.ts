@@ -1895,7 +1895,7 @@ describe('Merchant ledger (integration)', () => {
       expect(accounts.getAccount).not.toHaveBeenCalled();
     });
 
-    it('sweeps a gift’s BridgePay fee as soon as it is credited', async () => {
+    it('a gift’s BridgePay fee waits for the 1:00 am collection, then moves', async () => {
       await giveSeventy('sweep-event');
       holds(70_000);
       transfers.nameEnquiry.mockResolvedValue({
@@ -1907,17 +1907,18 @@ describe('Merchant ledger (integration)', () => {
         sessionId: 'sess-sweep-event',
       });
 
-      await sweeps.onFeeEarned({
+      sweeps.onFeeEarned({
         merchant_id: merchant._id.toString(),
         source_reference: 'BPD-TEST',
       });
+      expect(transfers.transfer).not.toHaveBeenCalled();
 
+      await sweeps.nightly();
       expect(transfers.transfer).toHaveBeenCalledTimes(1);
       expect(transfers.transfer).toHaveBeenCalledWith(
         expect.objectContaining({
           beneficiaryAccountNumber: '0119999999',
           amount: EARNED / 100,
-          narration: 'BridgePay fee for BPD-TEST',
         }),
       );
     });
@@ -2048,7 +2049,7 @@ describe('Merchant ledger (integration)', () => {
       expect(again.amount_kobo).toBe(EARNED - 100_000);
     });
 
-    it('sweeps a completed transfer’s BridgePay fee at once, labelled with the transfer', async () => {
+    it('a completed transfer’s BridgePay fee is not swept at once: the nightly collection takes it', async () => {
       await purposeModel.updateOne(
         { _id: general._id },
         { $set: { balance_kobo: 100_000 } },
@@ -2069,30 +2070,28 @@ describe('Merchant ledger (integration)', () => {
       // BridgePay's ₦5 (₦10.75 of the ₦15.75 was the bank's own charge).
       holds((100_000 - 51_575 + 500) / 100);
 
-      const payout = await withdrawals.create(
+      await withdrawals.create(
         STAFF_ID,
         { quote_id: quote.quote_id, pin: '1234' },
         'sweep-after-transfer',
       );
-      // The sweep runs in the background once the payout completes.
-      let sweep: { amount_kobo: number } | null = null;
-      for (let i = 0; i < 120 && !sweep; i++) {
-        await new Promise((r) => setTimeout(r, 25));
-        sweep = await moduleRef
-          .get<Model<{ source_reference: string | null; amount_kobo: number }>>(
-            getModelToken(MerchantFeeSweep.name),
-          )
-          .findOne({ source_reference: payout.reference })
-          .lean();
-      }
+      await new Promise((r) => setTimeout(r, 200));
+      const sweepModel = moduleRef.get<
+        Model<{ amount_kobo: number; merchant_id: string }>
+      >(getModelToken(MerchantFeeSweep.name));
+      expect(
+        await sweepModel.countDocuments({
+          merchant_id: merchant._id.toString(),
+        }),
+      ).toBe(0);
 
+      await sweeps.nightly();
+      const sweep = await sweepModel
+        .findOne({ merchant_id: merchant._id.toString() })
+        .lean();
       expect(sweep).toMatchObject({ amount_kobo: 500 });
-      const calls = transfers.transfer.mock.calls as [{ narration: string; amount: number }][];
-      const [feeCall] = calls[calls.length - 1];
-      expect(feeCall).toMatchObject({
-        narration: `BridgePay fee for ${payout.reference}`,
-        amount: 5,
-      });
+      const calls = transfers.transfer.mock.calls as [{ amount: number }][];
+      expect(calls[calls.length - 1][0]).toMatchObject({ amount: 5 });
     });
 
     it('does nothing without a revenue account, or with SafeHaven mocked', async () => {

@@ -792,6 +792,93 @@ export class WalletLedgerService {
     return true;
   }
 
+  /**
+   * A nightly (or manual) fee collection COMPLETED: owed −= the total of its
+   * lines and master −= the same (the money left SafeHaven for the revenue
+   * account), once per collection, then one sync. Each line is flagged
+   * settled, which is what expectedOwed subtracts. Safe to call again after
+   * a crash: the marker stops a second deduction, the flags are then set.
+   */
+  async settleFeeCollection(
+    userId: string,
+    collectionId: string,
+  ): Promise<boolean> {
+    // A wallet filled in now counts completed lines as already taken.
+    await this.ensureInitialised(userId);
+    const lines = await this.feeSweepModel
+      .find({
+        collection_id: collectionId,
+        status: FeeSweepStatus.COMPLETED,
+        ledger_settled_at: null,
+      })
+      .select('_id amount_kobo')
+      .lean();
+    if (lines.length === 0) return true;
+    const amount = lines.reduce((s, l) => s + l.amount_kobo, 0);
+    const applied = await this.applyOnce(
+      userId,
+      `fee-collection:${collectionId}`,
+      {
+        masterDelta: -amount,
+        owedDelta: -amount,
+      },
+    );
+    if (!applied.wallet?.ledger_initialised_at) return false;
+    await this.feeSweepModel.updateMany(
+      { _id: { $in: lines.map((l) => l._id) }, ledger_settled_at: null },
+      { $set: { ledger_settled_at: new Date() } },
+    );
+    this.logger.log(
+      `Fee collection ${collectionId} settled: ${amount} kobo (${lines.length} fees) off owed and master for user ${userId}`,
+    );
+    if (!this.mocked()) {
+      await this.syncMaster(userId, {
+        reason: `after fee collection ${collectionId}`,
+      });
+    }
+    return true;
+  }
+
+  /**
+   * A completed payment was reversed. If its BridgePay fee (or bill
+   * commission share) is still owed, i.e. not yet taken by a collection,
+   * it is cancelled: owed −= fee, so it is the user's to spend again.
+   * The transaction is marked `meta.fee_state: 'cancelled'` in one
+   * conditional write, which a collection claiming the same fee
+   * (`'collecting'`) can never also win. 'collected': the fee already
+   * left (or is leaving) for revenue; it must be refunded by an admin.
+   */
+  async cancelOwedFee(
+    tx: { _id: unknown; user_id: string; reference: string },
+    feeKobo: number,
+  ): Promise<'cancelled' | 'collected' | 'none'> {
+    if (!(feeKobo > 0)) return 'none';
+    // Swept per transfer before nightly collections (no fee_state): taken.
+    const swept = await this.feeSweepModel.exists({
+      source_reference: tx.reference,
+    });
+    if (swept) return 'collected';
+    const won = await this.transactionModel.updateOne(
+      { _id: tx._id, 'meta.fee_state': { $exists: false } },
+      {
+        $set: {
+          'meta.fee_state': 'cancelled',
+          'meta.fee_cancelled_at': new Date().toISOString(),
+          'meta.fee_cancelled_kobo': feeKobo,
+        },
+      },
+    );
+    if (won.modifiedCount === 0) return 'collected';
+    await this.ensureInitialised(tx.user_id);
+    await this.applyOnce(tx.user_id, `fee-cancel:${tx.reference}`, {
+      owedDelta: -feeKobo,
+    });
+    this.logger.log(
+      `Owed fee of ${feeKobo} kobo on ${tx.reference} cancelled (reversed before collection) for user ${tx.user_id}`,
+    );
+    return 'cancelled';
+  }
+
   // ─── 6. Savings legs ──────────────────────────────────────────────────────
 
   /**

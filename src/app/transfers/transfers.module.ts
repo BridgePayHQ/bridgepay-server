@@ -7,6 +7,14 @@ import { FeeService } from './services/fee.service';
 import { BankSuggestionsService } from './services/bank-suggestions.service';
 import { TransferSettlementService } from './services/transfer-settlement.service';
 import { ConsumerFeeSweepService } from './services/consumer-fee-sweep.service';
+import { FeeCollectionService } from './services/fee-collection.service';
+import { FeeRefundService } from './services/fee-refund.service';
+import { AdminFeesController } from './controllers/admin-fees.controller';
+import {
+  FeeCollection,
+  FeeCollectionSchema,
+} from './schemas/fee-collection.schema';
+import { FeeRefund, FeeRefundSchema } from './schemas/fee-refund.schema';
 import { User, UserSchema } from '../users/schemas/user.schema';
 import { WalletsModule } from '../wallets/wallets.module';
 import { Account, AccountSchema } from '../auth/schemas/account.schema';
@@ -34,6 +42,8 @@ import { TransactionCleanupService } from './services/transaction-cleanup.servic
       { name: Account.name, schema: AccountSchema },
       { name: Transaction.name, schema: TransactionSchema },
       { name: ConsumerFeeSweep.name, schema: ConsumerFeeSweepSchema },
+      { name: FeeCollection.name, schema: FeeCollectionSchema },
+      { name: FeeRefund.name, schema: FeeRefundSchema },
     ]),
     UsersModule,
     WalletsModule,
@@ -43,7 +53,11 @@ import { TransactionCleanupService } from './services/transaction-cleanup.servic
     KYCModule,
     BeneficiariesModule,
   ],
-  controllers: [TransfersController, AdminTransfersController],
+  controllers: [
+    TransfersController,
+    AdminTransfersController,
+    AdminFeesController,
+  ],
   providers: [
     TransfersService,
     FeeService,
@@ -51,6 +65,8 @@ import { TransactionCleanupService } from './services/transaction-cleanup.servic
     BankSuggestionsService,
     TransferSettlementService,
     ConsumerFeeSweepService,
+    FeeCollectionService,
+    FeeRefundService,
   ],
   exports: [TransfersService, TransferSettlementService],
 })

@@ -50,6 +50,10 @@ import { MerchantOpsAlertsService } from './services/merchant-ops-alerts.service
 import { RevenueReportService } from './services/revenue-report.service';
 import { AdminRevenueController } from './controllers/admin-revenue.controller';
 import {
+  FeeCollection,
+  FeeCollectionSchema,
+} from '../transfers/schemas/fee-collection.schema';
+import {
   ConsumerFeeSweep,
   ConsumerFeeSweepSchema,
 } from '../transfers/schemas/consumer-fee-sweep.schema';
@@ -173,6 +177,7 @@ import { MerchantReferralsController } from './controllers/merchant-referrals.co
       { name: Setting.name, schema: SettingSchema },
       // Customer sweeps SafeHaven never settled (ops alerts).
       { name: ConsumerFeeSweep.name, schema: ConsumerFeeSweepSchema },
+      { name: FeeCollection.name, schema: FeeCollectionSchema },
       { name: SavingsPenaltySweep.name, schema: SavingsPenaltySweepSchema },
     ]),
     SafeHavenModule,

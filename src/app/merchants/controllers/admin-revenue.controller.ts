@@ -1,7 +1,7 @@
 import { Controller, Get, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ResponseMessage, Roles } from '@common/decorators';
-import { UserRole } from '@common/enums/roles.enum';
+import { REVENUE_ROLES } from '@common/enums/roles.enum';
 import { JwtAuthGuard } from '@app/auth/guards/jwt-auth.guard';
 import { RolesGuard } from '@app/auth/guards/roles.guard';
 import { RevenueReportService } from '../services/revenue-report.service';
@@ -10,7 +10,7 @@ import { RevenueReportService } from '../services/revenue-report.service';
 @ApiTags('Admin Revenue')
 @Controller('admin/revenue')
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN)
+@Roles(...REVENUE_ROLES)
 @ApiBearerAuth()
 export class AdminRevenueController {
   constructor(private readonly revenue: RevenueReportService) {}

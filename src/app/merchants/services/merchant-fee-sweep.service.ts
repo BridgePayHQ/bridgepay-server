@@ -38,6 +38,12 @@ import {
   type MerchantFeesCollectedPayload,
 } from '../../referral/events/referral.events';
 import { REVIEW_AFTER_MS } from '../../../common/constants/time';
+import {
+  COLLECTION_TIME_ZONE,
+  NIGHTLY_COLLECTION_CRON,
+  REVENUE_COLLECT_NOW_EVENT,
+  lastNightlyRun,
+} from '../../../common/constants/fee-collection';
 
 /** Sweeps that took, or may have taken, money: they count as swept. */
 const TAKEN = [
@@ -65,11 +71,10 @@ export type SweepOutcome =
 /**
  * Moves BridgePay's earned fees out of each organisation's SafeHaven
  * sub-account into BridgePay's revenue account (SAFEHAVEN_REVENUE_ACCOUNT)
- * the moment they are earned: after each completed transfer or payout
- * (sweepAfterTransfer) and after each credited gift that carries a BridgePay
- * fee (MERCHANT_FEE_EARNED_EVENT). Every 10 minutes a backfill (sweepAll)
- * retries whatever those missed, so nothing waits for a daily run. Always on
- * when SAFEHAVEN_REVENUE_ACCOUNT is set; never with SafeHaven mocked. See
+ * once a night, at 1:00 am Lagos time, with the customers' fees. Until then
+ * a fee stays in the sub-account, held. A refused sweep is retried hourly
+ * the same day; an unclear one goes to review. Always on when
+ * SAFEHAVEN_REVENUE_ACCOUNT is set; never with SafeHaven mocked. See
  * fee-sweep.ts for how much is taken: never more than BridgePay earned,
  * never more than is spare.
  */
@@ -98,15 +103,54 @@ export class MerchantFeeSweepService {
   // ─── Scheduled ────────────────────────────────────────────────────────────
 
   /**
-   * Retry and backfill: every 10 minutes, each organisation still owing
-   * BridgePay fees is swept (an instant sweep that was skipped or refused,
-   * and, on the first run after switching to instant sweeps, everything the
-   * old daily sweep had not yet taken). Organisations owing nothing are
-   * passed over without asking SafeHaven for their balance. The
-   * per-organisation lock in sweepOne keeps this and an instant sweep from
-   * ever sizing the same fees twice.
+   * The nightly collection, at 1:00 am Lagos time (with the customers'
+   * fees, FeeCollectionService): each organisation still owing BridgePay
+   * fees is swept once, everything owed so far in one move. Organisations
+   * owing nothing are passed over without asking SafeHaven for their
+   * balance. The per-organisation lock in sweepOne keeps this, a retry and
+   * an operator's "collect now" from ever sizing the same fees twice.
    */
-  @Cron(CronExpression.EVERY_10_MINUTES)
+  @Cron(NIGHTLY_COLLECTION_CRON, { timeZone: COLLECTION_TIME_ZONE })
+  async nightly(): Promise<void> {
+    await this.sweepAll();
+  }
+
+  /**
+   * A refused sweep is tried again later the same day: hourly, only the
+   * organisations whose latest sweep since the last nightly run failed.
+   */
+  @Cron(CronExpression.EVERY_HOUR)
+  async retryFailedToday(now = new Date()): Promise<void> {
+    if (this.backfilling || !this.revenueAccount()) return;
+    const since = lastNightlyRun(now);
+    const failed = await this.sweepModel.aggregate<{
+      _id: string;
+      status: FeeSweepStatus;
+    }>([
+      { $match: { created_at: { $gte: since } } },
+      { $sort: { created_at: -1 } },
+      { $group: { _id: '$merchant_id', status: { $first: '$status' } } },
+      { $match: { status: FeeSweepStatus.FAILED } },
+    ]);
+    for (const row of failed) {
+      try {
+        await this.sweepOne(String(row._id));
+      } catch (err) {
+        this.logger.error(
+          `Fee sweep retry failed for merchant ${String(row._id)}`,
+          err,
+        );
+      }
+    }
+  }
+
+  /** An operator's "Collect now" for everyone: the organisations too. */
+  @OnEvent(REVENUE_COLLECT_NOW_EVENT, { async: true })
+  async onCollectNow(): Promise<void> {
+    await this.sweepAll();
+  }
+
+  /** Every organisation owing fees, swept now (nightly, or "collect now"). */
   async sweepAll(): Promise<void> {
     if (this.backfilling) return;
     const revenueAccount = this.revenueAccount();
@@ -189,54 +233,31 @@ export class MerchantFeeSweepService {
   }
 
   /**
-   * A transfer or payout just completed: move BridgePay's fees to the revenue
-   * account now, so each fee can be traced on the revenue statement
-   * ("BridgePay fee for BPW-…"). Never throws: the transfer is done whatever
-   * happens here.
+   * A transfer or payout just completed. BridgePay's fee on it stays in the
+   * organisation's sub-account (held, never spendable) until the nightly
+   * collection at 1:00 am moves it. Kept so callers need not change.
    */
-  async sweepAfterTransfer(withdrawal: {
+  sweepAfterTransfer(withdrawal: {
     merchant_id: string;
     reference: string;
     fee_kobo: number;
     fee_breakdown?: { bridgepay_fee_kobo?: number } | null;
   }): Promise<void> {
-    if (bridgepayShareOfFee(withdrawal) <= 0) return;
-    await this.sweepNow(withdrawal.merchant_id, withdrawal.reference);
-  }
-
-  /**
-   * A gift carrying a BridgePay fee was credited (DonationsService.record):
-   * the fee is in the organisation's sub-account, so it is swept now.
-   */
-  @OnEvent(MERCHANT_FEE_EARNED_EVENT, { async: true })
-  async onFeeEarned(payload: MerchantFeeEarnedPayload): Promise<void> {
-    if (!payload?.merchant_id) return;
-    await this.sweepNow(payload.merchant_id, payload.source_reference);
-  }
-
-  /**
-   * Sweeps what BridgePay is owed by the organisation (the fee just earned,
-   * and any earlier one not yet moved), never more than is spare. Anything
-   * this misses (a sweep still open, SafeHaven busy, a refusal) the 10-minute
-   * backfill retries. Never throws.
-   */
-  private async sweepNow(
-    merchantId: string,
-    sourceReference: string | null,
-  ): Promise<void> {
-    try {
-      const outcome = await this.sweepOne(merchantId, { sourceReference });
-      if (!outcome.swept && outcome.reason !== 'sweeping is off') {
-        this.logger.log(
-          `Fee for ${sourceReference ?? merchantId} not swept yet (${outcome.reason}); the backfill will retry`,
-        );
-      }
-    } catch (err) {
-      this.logger.error(
-        `Fee sweep after ${sourceReference ?? merchantId} failed; the backfill will retry`,
-        err,
+    if (bridgepayShareOfFee(withdrawal) > 0) {
+      this.logger.debug(
+        `Fee on ${withdrawal.reference} for merchant ${withdrawal.merchant_id} waits for the nightly collection`,
       );
     }
+    return Promise.resolve();
+  }
+
+  /** A gift carrying a BridgePay fee was credited: collected at 1:00 am too. */
+  @OnEvent(MERCHANT_FEE_EARNED_EVENT, { async: true })
+  onFeeEarned(payload: MerchantFeeEarnedPayload): void {
+    if (!payload?.merchant_id) return;
+    this.logger.debug(
+      `Fee on ${payload.source_reference ?? payload.merchant_id} waits for the nightly collection`,
+    );
   }
 
   // ─── One organisation ─────────────────────────────────────────────────────

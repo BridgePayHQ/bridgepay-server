@@ -447,7 +447,12 @@ describe('BillsService.pay', () => {
 describe('BillSettlementService', () => {
   const transactionModel = { find: jest.fn(), findOne: jest.fn(), updateOne: jest.fn() };
   const config = { get: jest.fn() };
-  const ledger = { capture: jest.fn(), release: jest.fn(), syncMaster: jest.fn() };
+  const ledger = {
+    capture: jest.fn(),
+    release: jest.fn(),
+    syncMaster: jest.fn(),
+    cancelOwedFee: jest.fn(),
+  };
   const vas = { transaction: jest.fn(), transactions: jest.fn() };
   const notifications = { enqueueNotification: jest.fn(), emitBalanceUpdate: jest.fn() };
   const { settings, pricing } = billsPricing();
@@ -584,25 +589,45 @@ describe('BillSettlementService', () => {
       expect(transactionModel.updateOne).not.toHaveBeenCalled();
     });
 
-    it('reverses a completed bill and flags any BridgePay share', async () => {
+    const reversedCompleted = async (fee: 'cancelled' | 'collected') => {
+      ledger.cancelOwedFee.mockResolvedValueOnce(fee);
       transactionModel.findOne
         .mockReturnValueOnce(
-          lean(stored(TransactionStatus.COMPLETED, { bill_bridgepay_share_kobo: 500 })),
+          lean(
+            stored(TransactionStatus.COMPLETED, {
+              bill_bridgepay_share_kobo: 500,
+              fee_sweep_tracked: true,
+            }),
+          ),
         )
         .mockReturnValueOnce(lean(stored(TransactionStatus.REVERSED)));
-
       expect(await service.onReversalCredit(credit(true))).toBe(true);
-      const [filter, update] = transactionModel.updateOne.mock.calls.at(-1) as [
-        Record<string, unknown>,
-        { $set: Record<string, unknown> },
-      ];
-      expect(filter.status).toBe(TransactionStatus.COMPLETED);
-      expect(update.$set).toMatchObject({
-        status: TransactionStatus.REVERSED,
-        'meta.needs_review': true,
-      });
+      expect(ledger.cancelOwedFee).toHaveBeenCalledWith(expect.anything(), 500);
       expect(vas.transaction).not.toHaveBeenCalled();
       expect(ledger.release).not.toHaveBeenCalled();
+      return transactionModel.updateOne.mock.calls.map(
+        (c) =>
+          c as [Record<string, unknown>, { $set: Record<string, unknown> }],
+      );
+    };
+
+    it("reverses a completed bill; BridgePay's owed share is cancelled, not flagged", async () => {
+      const calls = await reversedCompleted('cancelled');
+      const flip = calls.find(
+        ([f]) => f.status === TransactionStatus.COMPLETED,
+      )!;
+      expect(flip[1].$set.status).toBe(TransactionStatus.REVERSED);
+      expect(
+        calls.some(([, u]) => u.$set?.['meta.needs_review'] === true),
+      ).toBe(false);
+    });
+
+    it('reverses a completed bill whose share was already collected: due back, flagged', async () => {
+      const calls = await reversedCompleted('collected');
+      expect(calls.at(-1)?.[1].$set).toMatchObject({
+        'meta.fee_refund_due_kobo': 500,
+        'meta.needs_review': true,
+      });
     });
   });
 

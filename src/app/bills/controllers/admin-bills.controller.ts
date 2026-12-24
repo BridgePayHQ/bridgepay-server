@@ -11,7 +11,12 @@ import { BillsService } from '../services/bills.service';
 @ApiTags('Admin Bills')
 @Controller('admin/bills')
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.FINANCE_ANALYST)
+@Roles(
+  UserRole.SUPER_ADMIN,
+  UserRole.ADMIN,
+  UserRole.FINANCE_ANALYST,
+  UserRole.FINANCE_MANAGER,
+)
 @ApiBearerAuth()
 export class AdminBillsController {
   constructor(private readonly billsService: BillsService) {}

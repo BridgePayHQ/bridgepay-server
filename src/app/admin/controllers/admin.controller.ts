@@ -68,7 +68,13 @@ export class AdminController {
 
   @Get('dashboard/summary')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE, UserRole.FINANCE_ANALYST)
+  @Roles(
+    UserRole.SUPER_ADMIN,
+    UserRole.ADMIN,
+    UserRole.CUSTOMER_SERVICE,
+    UserRole.FINANCE_ANALYST,
+    UserRole.FINANCE_MANAGER,
+  )
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get Dashboard Summary Statistics' })
   @ResponseMessage('Dashboard summary retrieved')
@@ -81,7 +87,14 @@ export class AdminController {
 
   @Get('dashboard/analytics')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE, UserRole.FINANCE_ANALYST, UserRole.MARKETING_LEAD)
+  @Roles(
+    UserRole.SUPER_ADMIN,
+    UserRole.ADMIN,
+    UserRole.CUSTOMER_SERVICE,
+    UserRole.FINANCE_ANALYST,
+    UserRole.FINANCE_MANAGER,
+    UserRole.MARKETING_LEAD,
+  )
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get Dashboard Monthly Analytics' })
   @ResponseMessage('Dashboard analytics retrieved')
@@ -91,7 +104,13 @@ export class AdminController {
 
   @Get('transactions')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE, UserRole.FINANCE_ANALYST)
+  @Roles(
+    UserRole.SUPER_ADMIN,
+    UserRole.ADMIN,
+    UserRole.CUSTOMER_SERVICE,
+    UserRole.FINANCE_ANALYST,
+    UserRole.FINANCE_MANAGER,
+  )
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get platform-wide transaction history and metrics' })
   @ResponseMessage('Platform transactions retrieved successfully')
@@ -110,7 +129,13 @@ export class AdminController {
 
   @Get('transactions/:id')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE, UserRole.FINANCE_ANALYST)
+  @Roles(
+    UserRole.SUPER_ADMIN,
+    UserRole.ADMIN,
+    UserRole.CUSTOMER_SERVICE,
+    UserRole.FINANCE_ANALYST,
+    UserRole.FINANCE_MANAGER,
+  )
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get details of a specific transaction' })
   @ResponseMessage('Transaction details retrieved successfully')
@@ -217,6 +242,7 @@ export class AdminController {
     UserRole.CUSTOMER_SERVICE,
     UserRole.COMPLIANCE_LEAD,
     UserRole.FINANCE_ANALYST,
+    UserRole.FINANCE_MANAGER,
     UserRole.MARKETING_LEAD,
   )
   @ApiBearerAuth()
@@ -233,6 +259,7 @@ export class AdminController {
     UserRole.ADMIN,
     UserRole.COMPLIANCE_LEAD,
     UserRole.FINANCE_ANALYST,
+    UserRole.FINANCE_MANAGER,
     UserRole.MARKETING_LEAD,
   )
   @ApiBearerAuth()

@@ -97,7 +97,12 @@ export class AdminMerchantsController {
 
   // Declared before ':id' so "overview" is never read as an organisation id.
   @Get('overview')
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.FINANCE_ANALYST)
+  @Roles(
+    UserRole.SUPER_ADMIN,
+    UserRole.ADMIN,
+    UserRole.FINANCE_ANALYST,
+    UserRole.FINANCE_MANAGER,
+  )
   @ApiOperation({
     summary:
       'Giving at a glance: organisations by status, a month of gifts and payouts, top organisations',
@@ -109,7 +114,13 @@ export class AdminMerchantsController {
 
   // Declared before ':id' so "transactions" is never read as an organisation id.
   @Get('transactions')
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.CUSTOMER_SERVICE, UserRole.FINANCE_ANALYST)
+  @Roles(
+    UserRole.SUPER_ADMIN,
+    UserRole.ADMIN,
+    UserRole.CUSTOMER_SERVICE,
+    UserRole.FINANCE_ANALYST,
+    UserRole.FINANCE_MANAGER,
+  )
   @ApiOperation({
     summary:
       'Every organisation’s payments received and transfers sent (Business App transactions), newest first, with totals',
