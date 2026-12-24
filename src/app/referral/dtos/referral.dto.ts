@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsInt, Min, IsOptional } from 'class-validator';
+import { IsIn, IsInt, Min, IsOptional } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class GetEarningsQueryDto {
@@ -16,4 +16,12 @@ export class GetEarningsQueryDto {
   @IsInt()
   @Min(1)
   limit?: number = 20;
+}
+
+/** POST /referral/install-claim: which app is asking. */
+export class InstallClaimDto {
+  @ApiProperty({ enum: ['personal', 'business'], required: false, default: 'personal' })
+  @IsOptional()
+  @IsIn(['personal', 'business'])
+  app?: 'personal' | 'business';
 }

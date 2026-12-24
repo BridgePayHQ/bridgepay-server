@@ -26,6 +26,12 @@ import {
   PaymentRequest,
   PaymentRequestSchema,
 } from '../payment-requests/schemas/payment-request.schema';
+import {
+  ReferralClick,
+  ReferralClickSchema,
+} from './schemas/referral-click.schema';
+import { ReferralInviteService } from './services/referral-invite.service';
+import { ReferralInviteController } from './controllers/referral-invite.controller';
 import { AdminReferralCodesController } from './controllers/admin-referral-codes.controller';
 
 @Module({
@@ -41,15 +47,22 @@ import { AdminReferralCodesController } from './controllers/admin-referral-codes
       { name: Withdrawal.name, schema: WithdrawalSchema },
       // Payment assistance earns commission too.
       { name: PaymentRequest.name, schema: PaymentRequestSchema },
+      // Referral links opened on phones (deferred deep links).
+      { name: ReferralClick.name, schema: ReferralClickSchema },
     ]),
     WalletsModule,
     SafeHavenModule,
   ],
-  controllers: [ReferralController, AdminReferralCodesController],
+  controllers: [
+    ReferralController,
+    ReferralInviteController,
+    AdminReferralCodesController,
+  ],
   providers: [
     ReferralService,
     CommissionService,
     ReferralListener,
+    ReferralInviteService,
   ],
   exports: [ReferralService, CommissionService],
 })

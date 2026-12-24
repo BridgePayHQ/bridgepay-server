@@ -34,6 +34,7 @@ import {
 } from '../../wallets/services/transfer-lookup.service';
 import { ConsumerFeeSweepService } from './consumer-fee-sweep.service';
 import { REVIEW_AFTER_MS } from '../../../common/constants/time';
+import { recordRefund } from '../../transactions/refund-record';
 
 /** Consumer transfers settled here: the two the transfers flow sends. */
 export const SETTLED_TYPES = [
@@ -143,6 +144,7 @@ export class TransferSettlementService {
   async failAndRelease(
     txId: Types.ObjectId | string,
     reason: string,
+    opts: { recordRefund?: boolean } = {},
   ): Promise<boolean> {
     const tx = await this.transactionModel.findOneAndUpdate(
       { _id: txId, status: TransactionStatus.PROCESSING },
@@ -168,6 +170,15 @@ export class TransferSettlementService {
     this.logger.warn(
       `Transfer ${tx.reference} failed (${reason}); hold of ${heldKobo} kobo released`,
     );
+    // The history shows the money coming back, unless the user's own
+    // request failed and they were told so on the spot (opts.recordRefund false).
+    if (opts.recordRefund !== false) {
+      await recordRefund(this.transactionModel, tx, {
+        amountKobo: heldKobo,
+        reason,
+        balanceKobo: balance,
+      });
+    }
     if (balance !== null) {
       this.notificationService.emitBalanceUpdate(tx.user_id, balance);
     }
@@ -229,6 +240,11 @@ export class TransferSettlementService {
       .syncMaster(tx.user_id, { reason: `reversal of ${tx.reference}` })
       .catch(() => null);
     const balance = synced?.wallet?.balance ?? null;
+    await recordRefund(this.transactionModel, tx, {
+      amountKobo: credit.amountKobo,
+      reason: `SafeHaven reversed the transfer (credit ${credit.reference})`,
+      balanceKobo: balance,
+    });
     if (balance !== null) this.notificationService.emitBalanceUpdate(tx.user_id, balance);
     await this.notify(tx.user_id, {
       title: 'Transfer Reversed',

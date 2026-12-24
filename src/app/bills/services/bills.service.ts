@@ -358,9 +358,13 @@ export class BillsService {
     }
 
     const limit = await this.tierService.checkTransactionLimit(user.tier, dto.amount_kobo);
-    if (!limit.allowed) throw invalid(limit.reason ?? 'This amount is above your account limit.');
+    if (!limit.allowed) {
+      throw await this.tierService.limitExceeded(user.tier, limit.reason ?? 'This amount is above your account limit.', 'single', HttpStatus.BAD_REQUEST);
+    }
     const daily = await this.tierService.checkDailyVolume(userId, dto.amount_kobo, user.tier);
-    if (!daily.allowed) throw invalid(daily.reason ?? 'This would exceed your daily limit.');
+    if (!daily.allowed) {
+      throw await this.tierService.limitExceeded(user.tier, daily.reason ?? 'This would exceed your daily limit.', 'daily', HttpStatus.BAD_REQUEST);
+    }
 
     const account = await this.accountModel.findOne({ user_id: userId });
     if (!account?.account_number) {

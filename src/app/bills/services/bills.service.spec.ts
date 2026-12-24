@@ -105,7 +105,17 @@ describe('readVasOutcome', () => {
         { transactionStatus: 'failed', paymentStatus: 'DEBITED', reversalPaymentReference: 'r1' },
         false,
       ),
-    ).toBe('failed');
+    ).toBe('reversed');
+  });
+
+  it('reads a refund as reversed', () => {
+    expect(readVasOutcome({ status: 'reversed' }, false)).toBe('reversed');
+    expect(
+      readVasOutcome({ transactionStatus: 'Reversed', paymentStatus: 'DEBITED' }, true),
+    ).toBe('reversed');
+    expect(
+      readVasOutcome({ transactionStatus: 'failed', paymentStatus: 'REVERSED' }, false),
+    ).toBe('reversed');
   });
 
   it('keeps unknown statuses pending', () => {
@@ -435,11 +445,11 @@ describe('BillsService.pay', () => {
 });
 
 describe('BillSettlementService', () => {
-  const transactionModel = { find: jest.fn(), updateOne: jest.fn() };
+  const transactionModel = { find: jest.fn(), findOne: jest.fn(), updateOne: jest.fn() };
   const config = { get: jest.fn() };
-  const ledger = { capture: jest.fn(), release: jest.fn() };
+  const ledger = { capture: jest.fn(), release: jest.fn(), syncMaster: jest.fn() };
   const vas = { transaction: jest.fn(), transactions: jest.fn() };
-  const notifications = { enqueueNotification: jest.fn() };
+  const notifications = { enqueueNotification: jest.fn(), emitBalanceUpdate: jest.fn() };
   const { settings, pricing } = billsPricing();
   const events = { emit: jest.fn() };
   const service = new BillSettlementService(
@@ -467,6 +477,7 @@ describe('BillSettlementService', () => {
     jest.clearAllMocks();
     transactionModel.updateOne.mockResolvedValue({ modifiedCount: 1 });
     ledger.capture.mockResolvedValue({ wallet: { balance: 100 } });
+    ledger.syncMaster.mockResolvedValue({ wallet: { balance: 700 } });
     settings.getSettingByKey.mockResolvedValue({ value: { enabled: false } });
     vas.transactions.mockResolvedValue([]);
   });
@@ -514,6 +525,85 @@ describe('BillSettlementService', () => {
     await service.recoverOne(bill(), now);
 
     expect(ledger.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('marks a refunded bill REVERSED, releases it and tells the app', async () => {
+    vas.transaction.mockResolvedValue({ transactionStatus: 'Reversed', paymentStatus: 'DEBITED' });
+
+    await service.recoverOne(bill(), now);
+
+    const [filter, update] = transactionModel.updateOne.mock.calls.at(-1) as [
+      Record<string, unknown>,
+      { $set: Record<string, unknown> },
+    ];
+    expect(filter.status).toBe(TransactionStatus.PROCESSING);
+    expect(update.$set.status).toBe(TransactionStatus.REVERSED);
+    expect(ledger.release).toHaveBeenCalledTimes(1);
+    expect(notifications.emitBalanceUpdate).toHaveBeenCalledWith('user-1', 700);
+    expect(JSON.stringify(notifications.enqueueNotification.mock.calls)).toContain('reversed');
+  });
+
+  describe('a refund credit for a bill', () => {
+    const credit = (confirmed: boolean) => ({
+      transaction_id: 'tx-1',
+      reference: 'CR-1',
+      amount_kobo: 485_000,
+      confirmed,
+    });
+    const stored = (status: TransactionStatus, meta: Record<string, unknown> = {}) => ({
+      ...bill(5 * 60_000, meta),
+      status,
+    });
+
+    it('reverses a processing bill once the refund is on the statement', async () => {
+      vas.transaction.mockResolvedValue({ transactionStatus: 'pending' });
+      transactionModel.findOne
+        .mockReturnValueOnce(lean(stored(TransactionStatus.PROCESSING)))
+        .mockReturnValueOnce(lean(stored(TransactionStatus.PROCESSING)))
+        .mockReturnValueOnce(lean(stored(TransactionStatus.REVERSED)));
+
+      expect(await service.onReversalCredit(credit(true))).toBe(true);
+      const [, update] = transactionModel.updateOne.mock.calls.at(-1) as [
+        unknown,
+        { $set: Record<string, unknown> },
+      ];
+      expect(update.$set).toMatchObject({
+        status: TransactionStatus.REVERSED,
+        'meta.reversal_reference': 'CR-1',
+        'meta.reversed_kobo': 485_000,
+      });
+      expect(ledger.release).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves a processing bill held while the refund is unconfirmed', async () => {
+      vas.transaction.mockResolvedValue({ transactionStatus: 'pending' });
+      transactionModel.findOne.mockReturnValue(lean(stored(TransactionStatus.PROCESSING)));
+
+      expect(await service.onReversalCredit(credit(false))).toBe(false);
+      expect(ledger.release).not.toHaveBeenCalled();
+      expect(transactionModel.updateOne).not.toHaveBeenCalled();
+    });
+
+    it('reverses a completed bill and flags any BridgePay share', async () => {
+      transactionModel.findOne
+        .mockReturnValueOnce(
+          lean(stored(TransactionStatus.COMPLETED, { bill_bridgepay_share_kobo: 500 })),
+        )
+        .mockReturnValueOnce(lean(stored(TransactionStatus.REVERSED)));
+
+      expect(await service.onReversalCredit(credit(true))).toBe(true);
+      const [filter, update] = transactionModel.updateOne.mock.calls.at(-1) as [
+        Record<string, unknown>,
+        { $set: Record<string, unknown> },
+      ];
+      expect(filter.status).toBe(TransactionStatus.COMPLETED);
+      expect(update.$set).toMatchObject({
+        status: TransactionStatus.REVERSED,
+        'meta.needs_review': true,
+      });
+      expect(vas.transaction).not.toHaveBeenCalled();
+      expect(ledger.release).not.toHaveBeenCalled();
+    });
   });
 
   it('sends an unresolved bill to review after 24 hours, still held', async () => {

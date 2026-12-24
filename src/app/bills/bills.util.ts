@@ -47,29 +47,31 @@ export function customerNumberProblem(type: BillType, value: string): string | n
   return rule.pattern.test(value) ? null : rule.message;
 }
 
-export type VasOutcome = 'completed' | 'failed' | 'pending';
+export type VasOutcome = 'completed' | 'failed' | 'reversed' | 'pending';
 
 const SUCCESS = /^(success|successful|succeeded|completed?|delivered)$/i;
 const FAILURE = /^(fail|failed|declined|rejected|reversed|cancelled|canceled)$/i;
+const REVERSED = /^(revers(ed|al)|refunded)$/i;
 
 /**
  * What a SafeHaven answer means for the customer's money. SafeHaven documents
  * only "successful" and "DEBITED", so anything else stays pending. A failure
- * counts only when the money is known to be safe: it was reversed, or the
- * payment status says it was never debited. Prepaid electricity is complete
- * only once the token exists, because the token is what the customer bought.
+ * counts only when the money is known to be safe: it was never debited
+ * ('failed'), or SafeHaven says it sent it back ('reversed': a reversed
+ * status, or a failure carrying the reversal's payment reference). Prepaid
+ * electricity is complete only once the token exists, because the token is
+ * what the customer bought.
  */
 export function readVasOutcome(answer: VasPayment, needsToken: boolean): VasOutcome {
   const status = answer.transactionStatus ?? answer.status ?? '';
   if (SUCCESS.test(status)) {
     return needsToken && !answer.utilityToken ? 'pending' : 'completed';
   }
+  const payment = answer.paymentStatus ?? '';
+  if (REVERSED.test(status) || REVERSED.test(payment)) return 'reversed';
   if (FAILURE.test(status)) {
-    const payment = answer.paymentStatus;
-    const moneySafe =
-      Boolean(answer.reversalPaymentReference) ||
-      (Boolean(payment) && !/^debited$/i.test(payment!));
-    return moneySafe ? 'failed' : 'pending';
+    if (answer.reversalPaymentReference) return 'reversed';
+    return payment && !/^debited$/i.test(payment) ? 'failed' : 'pending';
   }
   return 'pending';
 }

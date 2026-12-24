@@ -63,6 +63,12 @@ export enum TransactionStatus {
   REVERSED = 'reversed',
   PROCESSING = 'processing',
   CANCELLED = 'cancelled',
+  /**
+   * A refund row (type REFUND, CREDIT): money of a failed or reversed
+   * payment back in the wallet. History only, never income: the balance
+   * follows SafeHaven and every total counts COMPLETED rows.
+   */
+  REFUNDED = 'refunded',
 }
 
 export enum CardStatus {

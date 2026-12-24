@@ -62,6 +62,8 @@ import {
   ConsumerPendingCreditSchema,
 } from './schemas/consumer-pending-credit.schema';
 import { pricingStubProvider } from '../pricing/pricing.testing';
+import { BillSettlementService } from '../bills/services/bill-settlement.service';
+import type { BillReversalCreditPayload } from '../bills/bill.events';
 
 jest.setTimeout(120_000);
 
@@ -92,6 +94,9 @@ describe('Consumer credit verification and outside debits (integration)', () => 
   };
   /** SafeHaven's transfer status query (TQS). */
   const transfers = { getStatus: jest.fn() };
+  /** SafeHaven's bill status. */
+  const vas = { transaction: jest.fn(), transactions: jest.fn() };
+  const events = { emit: jest.fn(), emitAsync: jest.fn() };
   const config: Record<string, string> = {
     NODE_ENV: 'test',
     SAFEHAVEN_MOCK_ENABLED: 'false',
@@ -143,8 +148,16 @@ describe('Consumer credit verification and outside debits (integration)', () => 
     expect(w.balance).toBe(w.master_balance - w.saved_kobo - w.held_kobo - w.owed_kobo);
     return w.balance;
   };
+  /** "Received" rows; a refund row is checked on its own (refunds_). */
   const credits_ = () =>
-    transactionModel.find({ user_id: USER_ID, mode: TransactionMode.CREDIT });
+    transactionModel.find({
+      user_id: USER_ID,
+      mode: TransactionMode.CREDIT,
+      type: { $ne: TransactionType.REFUND },
+    });
+  /** The history rows saying money came back (one per refunded payment). */
+  const refunds_ = () =>
+    transactionModel.find({ user_id: USER_ID, type: TransactionType.REFUND }).lean();
 
   beforeAll(async () => {
     mongod = await MongoMemoryServer.create();
@@ -174,6 +187,7 @@ describe('Consumer credit verification and outside debits (integration)', () => 
         WalletService,
         WalletLedgerService,
         TransferLookupService,
+        BillSettlementService,
         {
           provide: ConsumerFeeSweepService,
           useValue: { sweepForTransaction: jest.fn() },
@@ -181,7 +195,11 @@ describe('Consumer credit verification and outside debits (integration)', () => 
         { provide: ConfigService, useValue: { get: (k: string) => config[k] } },
         {
           provide: SafeHavenService,
-          useValue: { accounts: () => accounts, transfers: () => transfers },
+          useValue: {
+            accounts: () => accounts,
+            transfers: () => transfers,
+            vas: () => vas,
+          },
         },
         { provide: NotificationService, useValue: notifications },
         { provide: SafeHavenAuditLogService, useValue: { log: jest.fn() } },
@@ -190,7 +208,7 @@ describe('Consumer credit verification and outside debits (integration)', () => 
           provide: CacheService,
           useValue: { set: () => Promise.resolve('OK') },
         },
-        { provide: EventEmitter2, useValue: { emit: jest.fn() } },
+        { provide: EventEmitter2, useValue: events },
         {
           provide: DonationsService,
           useValue: { handleCreditWebhook: jest.fn().mockResolvedValue(false) },
@@ -206,6 +224,11 @@ describe('Consumer credit verification and outside debits (integration)', () => 
     webhook = moduleRef.get(SafeHavenWebhookService);
     credits = moduleRef.get(ConsumerCreditsService);
     settlement = moduleRef.get(TransferSettlementService);
+    const bills = moduleRef.get(BillSettlementService);
+    // The bills module's listener, as EventEmitter2 would call it.
+    events.emitAsync.mockImplementation((_event: string, payload: BillReversalCreditPayload) =>
+      Promise.all([bills.onReversalCredit(payload)]),
+    );
     ledger = moduleRef.get(WalletLedgerService);
     walletModel = moduleRef.get(getModelToken(Wallet.name));
     holdModel = moduleRef.get(getModelToken(BalanceHold.name));
@@ -243,6 +266,7 @@ describe('Consumer credit verification and outside debits (integration)', () => 
     );
     // No final answer from the status query unless a test says otherwise.
     transfers.getStatus.mockResolvedValue({ responseCode: '09' });
+    vas.transaction.mockResolvedValue({ transactionStatus: 'processing' });
     await Promise.all([
       walletModel.deleteMany({}),
       transactionModel.deleteMany({}),
@@ -499,6 +523,106 @@ describe('Consumer credit verification and outside debits (integration)', () => 
     });
   });
 
+  describe('bill refunds', () => {
+    // ₦500 of MTN airtime, held; SafeHaven took ₦485 then sent it back.
+    const START = 100_000;
+    async function heldBill(status = TransactionStatus.PROCESSING) {
+      shKobo = START;
+      await ledger.syncMaster(USER_ID);
+      const reference = `BPB-${Date.now()}`;
+      await ledger.hold(USER_ID, reference, 50_000, HoldKind.BILL, {
+        takenKobo: 50_000,
+        owedKobo: 0,
+      });
+      return transactionModel.create({
+        user_id: USER_ID,
+        amount: 50_000,
+        currency_code: 'NGN',
+        description: 'MTN airtime',
+        reference,
+        type: TransactionType.BILL_PAYMENT,
+        mode: TransactionMode.DEBIT,
+        status,
+        meta: {
+          bill: true,
+          bill_label: 'Airtime',
+          recipient_name: 'MTN',
+          customer_number: '09035374708',
+          provider_reference: `SH-VAS-${reference}`,
+        },
+      });
+    }
+    const refund = (ref: string, narration: string, extra: Record<string, unknown> = {}) => {
+      statement.push({
+        _id: `sh-${ref}`,
+        type: 'Credit',
+        amount: 485,
+        paymentReference: ref,
+        sessionId: `sess-${ref}`,
+        narration,
+      });
+      return creditWebhook(ref, 485, { isReversed: true, narration, ...extra });
+    };
+
+    it('a refund naming the bill marks it reversed, releases the hold and writes one refund row', async () => {
+      const b = await heldBill();
+      expect(await balance()).toBe(START - 50_000);
+
+      await refund('REV-1', 'Reversal', { reversalReference: `SH-VAS-${b.reference}` });
+
+      const row = (await transactionModel.findById(b._id).lean())!;
+      expect(row.status).toBe(TransactionStatus.REVERSED);
+      expect(row.meta.reversed_kobo).toBe(48_500);
+      expect(await balance()).toBe(START);
+      expect(await credits_()).toHaveLength(0);
+      const refunds = await refunds_();
+      expect(refunds).toHaveLength(1);
+      expect(refunds[0]).toMatchObject({ status: TransactionStatus.REFUNDED, amount: 50_000 });
+      expect(vas.transaction).toHaveBeenCalledWith(b.reference);
+    });
+
+    it('a refund with only the phone number in its narration still finds the bill', async () => {
+      const b = await heldBill();
+
+      await refund('REV-2', 'Reversal Airtime-09035374708');
+
+      expect((await transactionModel.findById(b._id).lean())!.status).toBe(
+        TransactionStatus.REVERSED,
+      );
+      expect(await credits_()).toHaveLength(0);
+      const refunds = await refunds_();
+      expect(refunds).toHaveLength(1);
+      expect(refunds[0]).toMatchObject({ status: TransactionStatus.REFUNDED, amount: 50_000 });
+    });
+
+    it('SafeHaven saying "Reversed" settles the bill before the statement is read', async () => {
+      const b = await heldBill();
+      vas.transaction.mockResolvedValue({ transactionStatus: 'Reversed', paymentStatus: 'DEBITED' });
+
+      await refund('REV-3', 'Reversal', { reversalReference: b.reference });
+
+      const row = (await transactionModel.findById(b._id).lean())!;
+      expect(row.status).toBe(TransactionStatus.REVERSED);
+      expect(await balance()).toBe(START);
+      expect(await credits_()).toHaveLength(0);
+      const refunds = await refunds_();
+      expect(refunds).toHaveLength(1);
+      expect(refunds[0]).toMatchObject({ status: TransactionStatus.REFUNDED, amount: 50_000 });
+    });
+
+    it('an ordinary credit of the same amount leaves a processing bill alone', async () => {
+      const b = await heldBill();
+      onStatement('PAY-1', 485);
+
+      await creditWebhook('PAY-1', 485, { narration: 'From Ada 09035374708' });
+
+      expect((await transactionModel.findById(b._id).lean())!.status).toBe(
+        TransactionStatus.PROCESSING,
+      );
+      expect(await credits_()).toHaveLength(1);
+    });
+  });
+
   describe('our own transfers: reversal credits and debit webhooks', () => {
     /** ₦10,000 bank transfer: + ₦5 BridgePay fee + ₦10.75 SafeHaven charge hold. */
     const HELD = 1_000_000 + 500 + 1_075;
@@ -605,6 +729,9 @@ describe('Consumer credit verification and outside debits (integration)', () => 
       expect(row.meta.released_kobo).toBe(HELD);
       expect(await balance()).toBe(START);
       expect(await credits_()).toHaveLength(0);
+      const refunds = await refunds_();
+      expect(refunds).toHaveLength(1);
+      expect(refunds[0]).toMatchObject({ status: TransactionStatus.REFUNDED, amount: HELD });
       expect((await heldFor(t))!.status).toBe(ConsumerCreditStatus.DUPLICATE);
 
       // A second reversal claim, the retry job and a late release pay nothing more.
@@ -621,6 +748,7 @@ describe('Consumer credit verification and outside debits (integration)', () => 
       expect(await settlement.failAndRelease(t._id, 'again')).toBe(false);
       expect(await balance()).toBe(START);
       expect(await credits_()).toHaveLength(0);
+      expect(await refunds_()).toHaveLength(1);
     });
 
     it('a transfer already released by the status query: its reversal credit gets no row', async () => {
@@ -633,6 +761,9 @@ describe('Consumer credit verification and outside debits (integration)', () => 
 
       expect(await balance()).toBe(START);
       expect(await credits_()).toHaveLength(0);
+      const refunds = await refunds_();
+      expect(refunds).toHaveLength(1);
+      expect(refunds[0]).toMatchObject({ status: TransactionStatus.REFUNDED, amount: HELD });
       expect((await heldFor(t))!.status).toBe(ConsumerCreditStatus.DUPLICATE);
     });
 
@@ -659,6 +790,9 @@ describe('Consumer credit verification and outside debits (integration)', () => 
       );
       expect(await balance()).toBe(START);
       expect(await credits_()).toHaveLength(0);
+      const refunds = await refunds_();
+      expect(refunds).toHaveLength(1);
+      expect(refunds[0]).toMatchObject({ status: TransactionStatus.REFUNDED, amount: HELD });
     });
 
     it('a reversal of a completed transfer: the transfer is marked reversed (once), no second row, the fee flagged as due back', async () => {
@@ -671,6 +805,9 @@ describe('Consumer credit verification and outside debits (integration)', () => 
 
       expect(await balance()).toBe(START - HELD + 1_000_000);
       expect(await credits_()).toHaveLength(0);
+      const refunds = await refunds_();
+      expect(refunds).toHaveLength(1);
+      expect(refunds[0]).toMatchObject({ status: TransactionStatus.REFUNDED, amount: 1_000_000 });
       const row = await tx(t);
       expect(row.status).toBe(TransactionStatus.REVERSED);
       expect(row.meta.reversal_credit).toBeDefined();

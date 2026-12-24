@@ -8,7 +8,14 @@ import { MailService } from '../../modules/mail/mail.service';
 import { Notification, NotificationActivityType } from '../schemas/notification.schema';
 import { User, UserDocument } from '../../users/schemas/user.schema';
 import { Assistant, AssistantDocument } from '../../assistants/schemas/assistant.schema';
-import { Transaction, TransactionDocument } from '../../transactions/schemas/transaction.schema';
+import { Transaction, TransactionDocument, TransactionType } from '../../transactions/schemas/transaction.schema';
+
+/**
+ * Transactions that never get an email: airtime, data, electricity, cable TV
+ * and other bills. Their notice arrives in the app and as a push only; emails
+ * are for money moving in and out by transfer.
+ */
+export const NO_EMAIL_TRANSACTION_TYPES: string[] = [TransactionType.BILL_PAYMENT];
 import { TransactionStatus } from '@common/schemas/status.schema';
 
 interface TransactionMetadata {
@@ -185,6 +192,10 @@ export class NotificationMailService {
     }
 
     const tx = await this.getTransactionDetails(notification);
+    if (tx && NO_EMAIL_TRANSACTION_TYPES.includes(tx.type)) {
+      this.logger.debug(`Credit email skipped for ${tx.type} ${String(tx._id)}`);
+      return;
+    }
     const html = this.buildPremiumTransactionReceiptHtml(user, notification, tx, true);
 
     await this.mailService.sendMail({
@@ -212,6 +223,10 @@ export class NotificationMailService {
       this.logger.debug(
         `Transfer email suppressed — status=${tx?.status ?? 'no_tx'}, title="${notification.title}", receiver=${notification.receiver_id}`,
       );
+      return;
+    }
+    if (NO_EMAIL_TRANSACTION_TYPES.includes(tx.type)) {
+      this.logger.debug(`Debit email skipped for ${tx.type} ${String(tx._id)}`);
       return;
     }
 

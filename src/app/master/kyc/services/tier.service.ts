@@ -22,6 +22,8 @@ const LIMIT_KEY: Record<number, LimitTier> = {
 import { Transaction, TransactionDocument, TransactionMode, SAVINGS_TRANSACTION_TYPES } from '@app/transactions/schemas/transaction.schema';
 import { TransactionStatus } from '@common/schemas/status.schema';
 import { AccountType } from '../../../users/schemas/user.schema';
+import { CustomException } from '@common/exceptions/custom.exception';
+import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 
 interface ITierLimits {
   daily_limit: number;
@@ -218,6 +220,38 @@ export class TierService implements OnModuleInit {
       .findOne({ level, is_active: true })
       .lean<LeanTier>();
     return tier ? (this.withLiveLimits(tier) as unknown as Tier) : null;
+  }
+
+  /**
+   * The error for a payment over the customer's tier limit (code
+   * TIER_LIMIT_EXCEEDED). `details.next_tier` is the tier to upgrade to, so
+   * the apps can open its document upload straight from the error; null
+   * when there is no higher tier for this kind of account.
+   */
+  async limitExceeded(
+    userTier: number,
+    reason: string,
+    limit: 'single' | 'daily',
+    status = 403,
+  ): Promise<CustomException> {
+    const current = await this.tierModel
+      .findOne({ level: userTier })
+      .select('account_type')
+      .lean<{ account_type?: TierAccountType }>();
+    const next = await this.tierModel
+      .findOne({
+        level: { $gt: userTier },
+        is_active: true,
+        ...(current?.account_type ? { account_type: current.account_type } : {}),
+      })
+      .sort({ level: 1 })
+      .select('level')
+      .lean<{ level: number }>();
+    return new CustomException(reason, status, ErrorCodes.TIER_LIMIT_EXCEEDED, {
+      limit,
+      current_tier: userTier,
+      next_tier: next?.level ?? null,
+    });
   }
 
   async getAllTiers(): Promise<Tier[]> {

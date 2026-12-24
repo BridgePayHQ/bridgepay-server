@@ -2,6 +2,10 @@
 
 This document provides a comprehensive and structured list of all available API endpoints in the BridgePay server.
 
+**Over a KYC tier limit** (transfers, bills, donations): the error has `data.code` `6003` (TIER_LIMIT_EXCEEDED) and `data.details` `{ "limit": "single" | "daily", "current_tier": 1, "next_tier": 2 }`. `next_tier` is the tier to upgrade to (`null` at the top). The personal apps use it to show a "Limit reached" dialog whose **Upgrade Now** button opens that tier's KYC document upload. Transfers return `403`; bills and donations `400`.
+
+**Refunds in the transaction history**: when a payment the user saw processing (bank or book transfer, bill, gift) fails or is reversed, its own row reads `failed` / `reversed` and a separate row records the money coming back: `type` `refund`, `mode` `CREDIT`, `status` `refunded`, reference `RFD-<original reference>`, with `meta.refund_of`, `meta.refund_of_reference`, `meta.refund_of_type` and `meta.refund_reason` (bills also carry `meta.refund_bill` and the provider fields for the logo). One per payment. It is history only (the balance follows SafeHaven) and never counted as income. `GET` transactions accept `status=refunded`.
+
 ---
 
 ## 🟢 1. General
@@ -1475,7 +1479,7 @@ The owner manages the team; everyone else gets `403` / `1004`. The team is liste
 
 A public page where anyone can pay into a purpose without the app.
 
-- **URL**: `/merchant/purposes/:id/share-link` (`POST`) — any staff member. Makes the link on first use and returns the same one from then on: `{ "url": "https://bridgepay.com.ng/pay/<token>", "code": "BP-7K2QXM", "name", "organisation_name", "account": { "number", "name", "bank" } }`. `409` until the organisation is active with an account number. The page's address comes from `PAY_LINK_BASE_URL`.
+- **URL**: `/merchant/purposes/:id/share-link` (`POST`) — any staff member. Makes the link on first use and returns the same one from then on: `{ "url": "https://www.bridgepay.com.ng/pay/<token>", "code": "BP-7K2QXM", "name", "organisation_name", "account": { "number", "name", "bank" } }`. `409` until the organisation is active with an account number. The page's address comes from `PAY_LINK_BASE_URL`.
 - **URL**: `/pay-links/:token` (`GET`) — **no auth**, 30 requests a minute. What the page shows: `{ "organisation": { "name", "logo_url" }, "kind": "pocket" | "purpose", "name", "is_default", "account": { "number", "name", "bank" }, "code", "instant_account", "instant_fee": { "bps": 170, "min_kobo": 1000, "max_kobo": 20000 } }`. `instant_fee` is the fee the payer pays on top when paying to a per-payment account number (`bps` is hundredths of a percent), so the page can show it before asking for one. No balances. `404` ("This payment link is not available") for an unknown token, a deleted purpose, or an organisation that is not active.
 - **URL**: `/merchant/purposes/:id/progress` (`PUT`): OWNER / ADMIN. Body `{ "enabled": true, "target_kobo": 500000000 | null, "ends_at": "2027-01-31T22:59:59.000Z" | null }` → `{ "enabled", "target_kobo", "ends_at" }`. Whether anyone holding the link may see what the pocket has raised (the box for the organisation's website), with an optional target (whole naira, up to ₦100 billion) and end date (must not have passed). All three are replaced together: leaving the target or the end date out clears it. Off by default: a link alone never shows money. `POST …/share-link` now also returns `"embed_url"` (the page address plus `/embed`, to put in an `<iframe>`) and `"progress": { "enabled", "target_kobo", "ends_at" }`.
 - **URL**: `/pay-links/:token/progress` (`GET`): **no auth**, 60 a minute. → `{ "organisation": { "name", "logo_url" }, "kind", "name", "is_default", "contributors", "raised_kobo", "target_kobo", "percent", "ends_at", "pay_url" }`. `404` (the same as an unknown link) unless the organisation turned progress on. `contributors` is the number of payments into the pocket, ever, so someone who paid twice counts twice; `raised_kobo` is what those payments came to (what payers sent, before any fee; BridgePay commissions are not counted). `percent` is whole, rounded down, over 100 when the target was passed, and null without a target. Only totals: no names, no balance, nothing about money taken out.
@@ -1954,12 +1958,15 @@ Terms (pricing sheet, `referral-terms.ts`): the referrer earns a share of Bridge
 - Every organisation gets its own `referral_code` at sign-up (`POST /merchant/register` accepts an optional `referral_code`: a person's code or another business's). Codes are unique across people and businesses; any code works at either sign-up.
 - A referral records `referrer_type` and `referee_type` (`user` | `merchant`). A referred **business** earns its referrer commission on its completed **interbank** transfers and settlement payouts (not BridgePay to BridgePay) while its account is **Level 2 or 3** at SafeHaven. Its first such transfer starts the referral. Commission is paid once the transfer's fee reached the revenue account (the merchant fee sweep, which now runs per transfer, emits `referral.merchant.fees.collected` when its sweeps cover every fee earned), at most once per transfer.
 - A **business referrer** is paid into its own SafeHaven account (`BPT-COM-…`); the credit is booked into its General pocket as a `COMMISSION` (shown as "BridgePay referral commission"). A person is paid into their wallet as before.
+- **Referral link**: both dashboards return `referral_link`: `https://www.bridgepay.com.ng/r/<code>` for a person (opens the BridgePay app) and `/rb/<code>` for a business (opens BridgePay Business); origin overridable with `REFERRAL_LINK_ORIGIN`, `null` when there is no code. The website page opens the app if installed (universal / app links), else sends a phone through `GET /referral/go/:code` to its store, and offers a computer the web sign-up (`https://app.bridgepay.com.ng/signup?ref=<code>`, which pre-fills the code; `?code=` works too).
+- `GET /referral/go/:code?app=personal|business` (public, 30/min): notes the click (code, app, phone platform, client IP; kept 7 days in `referral_clicks`) and redirects (302): Android → Play Store with `referrer=ref%3D<code>` (the app reads it back with the Play install referrer), iPhone → App Store, computer → web sign-up with the code. An unknown code still redirects, without a code.
+- `POST /referral/install-claim` (public, 10/min) `{ "app": "personal" | "business" }` → `{ "referral_code": "bpfo29" | null }`: an iPhone app's first launch; the newest unclaimed iPhone click for that app from the same IP in the last 2 hours, claimed once.
 - Earnings carry `referee_name` (a person's first name and initial, or the business's name), also returned by `GET /referral/earnings`.
 - **Payment assistance** earns too (pricing sheet: "Commission applies for all interbank transfers and payment assistance"): when a referred **person** (Tier 2 or 3) has a payment request **completed** (by them, the 24-hour auto-complete, or staff), the referrer earns the same rate on the request's **service fee** (not VAT, not the amount paid on the website). It is paid from `SAFEHAVEN_PR_REVENUE_ACCOUNT` (where the service fee went), at most once per request, and a completed request also starts a referral's clock. Each earning carries `source`: `"transfer"` or `"payment_request"` (then `transaction_id` is the payment request's id).
 
 ### Merchant Referrals (business app)
 
-- `GET /merchant/referrals` (merchant JWT) → `{ "referral_code", "total_referrals", "active_transactors", "total_commissions_earned_kobo" }`.
+- `GET /merchant/referrals` (merchant JWT) → `{ "referral_code", "referral_link", "total_referrals", "active_transactors", "total_commissions_earned_kobo" }`.
 - `GET /merchant/referrals/earnings?page=&limit=` → as `GET /referral/earnings`.
 
 ### Admin — Referral codes
@@ -1983,6 +1990,7 @@ Returns the user's referral code, stats, and current commission balance.
     "message": "Referral dashboard retrieved successfully",
     "data": {
       "referral_code": "bp3x9k",
+      "referral_link": "https://app.bridgepay.com.ng/signup?ref=bp3x9k",
       "total_referrals": 5,
       "active_transactors": 3,
       "total_commissions_earned_naira": 125.50,

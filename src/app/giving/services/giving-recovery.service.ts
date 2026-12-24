@@ -29,6 +29,7 @@ import {
   REVIEW_AFTER_MS,
   nextStatusCheckAt,
 } from '../../merchants/services/merchant-ledger-recovery.service';
+import { recordRefund } from '../../transactions/refund-record';
 
 /** A gift still "processing" this long after it started was interrupted. */
 const STUCK_AFTER_MS = 5 * 60 * 1_000;
@@ -237,8 +238,13 @@ export class GivingRecoveryService {
     });
     if (!won) return; // another run already settled it
     // The money never left master: releasing the hold gives it back (once).
-    await this.ledger.release(tx.reference, reason);
+    const released = await this.ledger.release(tx.reference, reason);
     this.logger.warn(`Gift ${tx.reference} failed, hold released: ${reason}`);
+    await recordRefund(this.transactionModel, tx, {
+      amountKobo: released?.done ? (released.hold?.amount_kobo ?? tx.amount) : 0,
+      reason,
+      balanceKobo: released?.wallet?.balance ?? null,
+    });
     void this.notificationService.enqueueNotification({
       receiver_id: tx.user_id,
       activity_type: NotificationActivityType.TRANSFER,
