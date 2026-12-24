@@ -46,7 +46,12 @@ export class AdminPricingController {
   constructor(private readonly pricing: PricingService) {}
 
   @Get()
-  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.FINANCE_ANALYST)
+  @Roles(
+    UserRole.SUPER_ADMIN,
+    UserRole.ADMIN,
+    UserRole.FINANCE_ANALYST,
+    UserRole.FINANCE_MANAGER,
+  )
   @ApiOperation({
     summary:
       'The fees in force, any change waiting or scheduled, and the history',

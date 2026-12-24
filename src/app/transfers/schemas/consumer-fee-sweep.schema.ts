@@ -17,13 +17,16 @@ export const CONSUMER_FEE_SWEEP_TAKEN = [
 ];
 
 /**
- * One move of the BridgePay fee on a consumer transfer out of the user's
- * SafeHaven sub-account into BridgePay's revenue account (P0.7). One record
- * per transfer (`source_reference` is unique), recorded before the sweep is
- * requested so money never moves without a record. A refused attempt is
- * FAILED and retried with a fresh `reference`; until a sweep takes it, the
- * fee counts as "unswept" in the savings ledger rule. Copies
- * MerchantFeeSweep.
+ * BridgePay's fee (or bill commission share) on one customer transaction,
+ * moved from the user's SafeHaven sub-account to the revenue account. One
+ * record per transaction (`source_reference` is unique), recorded before
+ * any money moves.
+ *
+ * Since the nightly collection, each record is one line of a FeeCollection
+ * (`collection_id`): the collection makes one transfer for all of a user's
+ * fees and its status is copied onto its lines. Older records (no
+ * `collection_id`) were each their own transfer and keep being chased by
+ * ConsumerFeeSweepService until they finish.
  */
 @Schema({
   timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' },
@@ -39,6 +42,10 @@ export class ConsumerFeeSweep {
 
   @Prop({ required: true })
   transaction_id: string;
+
+  /** The nightly (or manual) collection this fee was moved in; null for older per-transfer sweeps. */
+  @Prop({ type: String, default: null, index: true })
+  collection_id: string | null;
 
   /**
    * BPT-SWP-<ulid>: SafeHaven's paymentReference for the current attempt

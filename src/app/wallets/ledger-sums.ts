@@ -23,6 +23,7 @@ type AnyModel = Model<any>;
 /** The transaction fields these sums read. */
 interface TxRow {
   reference: string;
+  status?: string;
   type?: string;
   amount?: number;
   fee_kobo?: { total_bridgepay?: number } | null;
@@ -106,8 +107,11 @@ export interface OwedBreakdown {
 
 /**
  * What owed_kobo should be, from the records:
- *   fees on completed tracked transfers (whose hold is no longer open: an
- *     open hold still covers its fee) − fee sweeps settled in the ledger
+ *   fees (and bill commission shares) on completed tracked transactions
+ *     (whose hold is no longer open: an open hold still covers its fee),
+ *     and on reversed ones whose fee was collected before the reversal
+ *     (a fee cancelled by the reversal was never taken)
+ *   − fee sweeps settled in the ledger
  * + penalties on applied breaks − penalty sweeps settled in the ledger.
  * Transfers from before fee sweeps were recorded (no `fee_sweep_tracked`)
  * were swept with no record and are not counted.
@@ -130,38 +134,107 @@ export async function expectedOwed(
   const settled = opts.completedSweepsSettled
     ? { $or: [{ ledger_settled_at: { $ne: null } }, { status: 'completed' }] }
     : { ledger_settled_at: { $ne: null } };
-  const [tracked, feeSettled, penalties, penaltySettled, open] = await Promise.all([
-    models.transaction
-      .find({
-        user_id: userId,
-        mode: TransactionMode.DEBIT,
-        status: TransactionStatus.COMPLETED,
-        'meta.fee_sweep_tracked': true,
-        'fee_kobo.total_bridgepay': { $gt: 0 },
-      })
-      .select('reference fee_kobo.total_bridgepay')
-      .lean<TxRow[]>(),
-    sumField(models.feeSweep, { user_id: userId, ...settled }, 'amount_kobo'),
-    sumField(
-      models.move,
-      { user_id: userId, kind: SavingsMoveKind.BREAK, status: { $in: SAVINGS_MOVE_SETTLED } },
-      'penalty_kobo',
-    ),
-    sumField(models.penaltySweep, { user_id: userId, ...settled }, 'amount_kobo'),
-    models.hold
-      ? models.hold
-          .find({ user_id: userId, status: { $in: OPEN_HOLD_STATUSES } })
-          .select('reference')
-          .lean<{ reference: string }[]>()
-      : Promise.resolve([] as { reference: string }[]),
-  ]);
+  const [tracked, feeSettled, penalties, penaltySettled, open] =
+    await Promise.all([
+      models.transaction
+        .find({
+          user_id: userId,
+          mode: TransactionMode.DEBIT,
+          'meta.fee_sweep_tracked': true,
+          $and: [
+            {
+              $or: [
+                { 'fee_kobo.total_bridgepay': { $gt: 0 } },
+                { 'meta.bill_bridgepay_share_kobo': { $gt: 0 } },
+              ],
+            },
+            {
+              $or: [
+                { status: TransactionStatus.COMPLETED },
+                // Reversed after its fee was collected: the fee was owed, then taken.
+                {
+                  status: TransactionStatus.REVERSED,
+                  'meta.fee_state': { $ne: 'cancelled' },
+                },
+              ],
+            },
+          ],
+        })
+        .select(
+          'reference status fee_kobo.total_bridgepay meta.bill_bridgepay_share_kobo meta.fee_state',
+        )
+        .lean<TxRow[]>(),
+      sumField(models.feeSweep, { user_id: userId, ...settled }, 'amount_kobo'),
+      sumField(
+        models.move,
+        {
+          user_id: userId,
+          kind: SavingsMoveKind.BREAK,
+          status: { $in: SAVINGS_MOVE_SETTLED },
+        },
+        'penalty_kobo',
+      ),
+      sumField(
+        models.penaltySweep,
+        { user_id: userId, ...settled },
+        'amount_kobo',
+      ),
+      models.hold
+        ? models.hold
+            .find({ user_id: userId, status: { $in: OPEN_HOLD_STATUSES } })
+            .select('reference')
+            .lean<{ reference: string }[]>()
+        : Promise.resolve([] as { reference: string }[]),
+    ]);
   const openRefs = new Set(open.map((h) => h.reference));
+  const reversedRefs = tracked
+    .filter(
+      (t) => t.status === TransactionStatus.REVERSED && !t.meta?.fee_state,
+    )
+    .map((t) => t.reference);
+  const sweptRefs = new Set(
+    reversedRefs.length
+      ? (
+          await models.feeSweep
+            .find({ source_reference: { $in: reversedRefs } })
+            .select('source_reference')
+            .lean<{ source_reference: string }[]>()
+        ).map((r) => r.source_reference)
+      : [],
+  );
   const feesOwed = tracked
     .filter((t) => !openRefs.has(t.reference))
-    .reduce((s, t) => s + (t.fee_kobo?.total_bridgepay ?? 0), 0);
+    // A reversed payment counts only if its fee was actually collected
+    // (fee_state 'collecting', or swept before nightly collections).
+    .filter(
+      (t) =>
+        t.status !== TransactionStatus.REVERSED ||
+        reversedFeeTaken(t, sweptRefs),
+    )
+    .reduce((s, t) => s + revenueKobo(t), 0);
   const fees = Math.max(0, feesOwed - feeSettled);
   const pens = Math.max(0, penalties - penaltySettled);
   return { fees_kobo: fees, penalties_kobo: pens, total_kobo: fees + pens };
+}
+
+/** BridgePay's revenue on a transaction: its fee, or its bill commission share. */
+function revenueKobo(t: TxRow): number {
+  return (
+    (t.fee_kobo?.total_bridgepay ?? 0) ||
+    Number(
+      (t.meta as { bill_bridgepay_share_kobo?: number } | null)
+        ?.bill_bridgepay_share_kobo ?? 0,
+    )
+  );
+}
+
+function reversedFeeTaken(t: TxRow, sweptRefs: Set<string>): boolean {
+  const state = t.meta?.fee_state;
+  return (
+    state === 'collecting' ||
+    state === 'swept' ||
+    (!state && sweptRefs.has(t.reference))
+  );
 }
 
 async function sumField(

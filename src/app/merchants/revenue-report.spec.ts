@@ -117,6 +117,7 @@ describe('revenue report', () => {
     feeSweeps as unknown as Args[3],
     { get: () => '0100009471' } as unknown as Args[4],
     transactions as unknown as Args[5],
+    { find: jest.fn(() => lean([])) } as unknown as Args[6],
   );
 
   it('adds up what reached the revenue account, by period and by source', async () => {

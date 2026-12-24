@@ -15,6 +15,10 @@ const logger = new Logger('RefundRecord');
 export const refundReference = (originalReference: string): string =>
   `RFD-${originalReference}`;
 
+/** The fee refund row's reference: one per payment whose fee was refunded. */
+export const feeRefundReference = (originalReference: string): string =>
+  `RFD-FEE-${originalReference}`;
+
 /** What a refund row copies from the payment it refunds. */
 export type RefundedPayment = Pick<
   Transaction,
@@ -32,17 +36,27 @@ export type RefundedPayment = Pick<
 export async function recordRefund(
   transactionModel: Model<TransactionDocument>,
   original: RefundedPayment,
-  refund: { amountKobo: number; reason: string; balanceKobo?: number | null },
+  refund: {
+    amountKobo: number;
+    reason: string;
+    balanceKobo?: number | null;
+    /** A refund of BridgePay's fee, paid from the revenue account (FeeRefundService). */
+    fee?: boolean;
+  },
 ): Promise<TransactionDocument | null> {
   if (!(refund.amountKobo > 0)) return null;
   const meta = (original.meta ?? {}) as Record<string, unknown>;
-  const reference = refundReference(original.reference);
+  const reference = refund.fee
+    ? feeRefundReference(original.reference)
+    : refundReference(original.reference);
   try {
     return await transactionModel.create({
       user_id: original.user_id,
       amount: refund.amountKobo,
       currency_code: 'NGN',
-      description: `Refund: ${original.description || 'payment'}`,
+      description: refund.fee
+        ? `Fee refund: ${original.description || 'payment'}`
+        : `Refund: ${original.description || 'payment'}`,
       reference,
       type: TransactionType.REFUND,
       mode: TransactionMode.CREDIT,
@@ -53,6 +67,7 @@ export async function recordRefund(
         refund_of_reference: original.reference,
         refund_of_type: original.type,
         refund_reason: refund.reason.slice(0, 200),
+        ...(refund.fee ? { fee_refund: true } : {}),
         amount_naira: koboToNaira(refund.amountKobo),
         // Shown as the row's name and logo: who the money was going to.
         sender_name: meta.recipient_name ?? null,

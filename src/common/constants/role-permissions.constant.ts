@@ -47,6 +47,12 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     Permission.VIEW_REPORTS,
     Permission.EXPORT_REPORTS,
 
+    // Revenue
+    Permission.VIEW_REVENUE,
+    Permission.COLLECT_REVENUE,
+    Permission.REQUEST_FEE_REFUND,
+    Permission.APPROVE_FEE_REFUND,
+
     // Support
     Permission.MANAGE_SUPPORT_TICKETS,
     Permission.VIEW_SUPPORT_TICKETS,
@@ -187,5 +193,15 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     Permission.VIEW_TRANSACTIONS,
     Permission.VIEW_REPORTS,
     Permission.EXPORT_REPORTS,
+    Permission.VIEW_REVENUE,
+  ],
+
+  [UserRole.FINANCE_MANAGER]: [
+    Permission.VIEW_TRANSACTIONS,
+    Permission.VIEW_REPORTS,
+    Permission.EXPORT_REPORTS,
+    Permission.VIEW_REVENUE,
+    Permission.COLLECT_REVENUE,
+    Permission.REQUEST_FEE_REFUND,
   ],
 };

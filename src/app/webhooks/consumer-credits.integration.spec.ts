@@ -795,27 +795,29 @@ describe('Consumer credit verification and outside debits (integration)', () => 
       expect(refunds[0]).toMatchObject({ status: TransactionStatus.REFUNDED, amount: HELD });
     });
 
-    it('a reversal of a completed transfer: the transfer is marked reversed (once), no second row, the fee flagged as due back', async () => {
+    it('a reversal of a completed transfer: marked reversed (once), no second row; its owed fee is cancelled and refunded with it', async () => {
       const t = await heldTransfer(TransactionStatus.COMPLETED);
       reversalOnStatement(t);
       shKobo += 1_000_000;
+      const FEE = 500; // ₦5, still owed: the nightly collection hasn't run.
 
       await reversal(t);
       await reversal(t);
 
-      expect(await balance()).toBe(START - HELD + 1_000_000);
+      expect(await balance()).toBe(START - HELD + 1_000_000 + FEE);
       expect(await credits_()).toHaveLength(0);
       const refunds = await refunds_();
       expect(refunds).toHaveLength(1);
-      expect(refunds[0]).toMatchObject({ status: TransactionStatus.REFUNDED, amount: 1_000_000 });
+      expect(refunds[0]).toMatchObject({
+        status: TransactionStatus.REFUNDED,
+        amount: 1_000_000 + FEE,
+      });
       const row = await tx(t);
       expect(row.status).toBe(TransactionStatus.REVERSED);
       expect(row.meta.reversal_credit).toBeDefined();
       expect(row.meta.reversed_kobo).toBe(1_000_000);
-      if ((row.fee_kobo?.total_bridgepay ?? 0) > 0) {
-        expect(row.meta.fee_refund_due_kobo).toBe(row.fee_kobo!.total_bridgepay);
-        expect(row.meta.needs_review).toBe(true);
-      }
+      expect(row.meta.fee_state).toBe('cancelled');
+      expect(row.meta.fee_refund_due_kobo).toBeUndefined();
       expect(
         notifications.enqueueNotification.mock.calls.filter(([n]: [{ title: string }]) => n.title === 'Transfer Reversed'),
       ).toHaveLength(1);

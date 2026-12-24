@@ -70,6 +70,19 @@ import { TransferSettlementService } from './services/transfer-settlement.servic
 import { StorageService } from '@common/storage/storage.service';
 import { BeneficiariesService } from '../beneficiaries/services/beneficiaries.service';
 import { ConsumerFeeSweepService } from './services/consumer-fee-sweep.service';
+import { FeeCollectionService } from './services/fee-collection.service';
+import { FeeRefundService } from './services/fee-refund.service';
+import {
+  FeeCollection,
+  FeeCollectionDocument,
+  FeeCollectionSchema,
+  FeeCollectionTrigger,
+} from './schemas/fee-collection.schema';
+import {
+  FeeRefund,
+  FeeRefundSchema,
+  FeeRefundStatus,
+} from './schemas/fee-refund.schema';
 import { estimateSafeHavenChargeKobo } from './safehaven-charges';
 
 import {
@@ -108,6 +121,9 @@ describe('Consumer transfers (integration)', () => {
   let transfers: TransfersService;
   let settlement: TransferSettlementService;
   let sweeps: ConsumerFeeSweepService;
+  let collections: FeeCollectionService;
+  let feeRefunds: FeeRefundService;
+  let collectionModel: Model<FeeCollectionDocument>;
   let ledger: SavingsLedgerService;
   let walletLedger: WalletLedgerService;
   let walletModel: Model<WalletDocument>;
@@ -161,13 +177,20 @@ describe('Consumer transfers (integration)', () => {
           { name: SavingsMove.name, schema: SavingsMoveSchema },
           { name: SavingsPenaltySweep.name, schema: SavingsPenaltySweepSchema },
           { name: ConsumerFeeSweep.name, schema: ConsumerFeeSweepSchema },
-          { name: ConsumerPendingCredit.name, schema: ConsumerPendingCreditSchema },
+          { name: FeeCollection.name, schema: FeeCollectionSchema },
+          { name: FeeRefund.name, schema: FeeRefundSchema },
+          {
+            name: ConsumerPendingCredit.name,
+            schema: ConsumerPendingCreditSchema,
+          },
         ]),
       ],
       providers: [
         TransfersService,
         TransferSettlementService,
         ConsumerFeeSweepService,
+        FeeCollectionService,
+        FeeRefundService,
         SavingsLedgerService,
         WalletLedgerService,
         TransferLookupService,
@@ -188,6 +211,9 @@ describe('Consumer transfers (integration)', () => {
     transfers = moduleRef.get(TransfersService);
     settlement = moduleRef.get(TransferSettlementService);
     sweeps = moduleRef.get(ConsumerFeeSweepService);
+    collections = moduleRef.get(FeeCollectionService);
+    feeRefunds = moduleRef.get(FeeRefundService);
+    collectionModel = moduleRef.get(getModelToken(FeeCollection.name));
     ledger = moduleRef.get(SavingsLedgerService);
     walletLedger = moduleRef.get(WalletLedgerService);
     walletModel = moduleRef.get(getModelToken(Wallet.name));
@@ -197,7 +223,15 @@ describe('Consumer transfers (integration)', () => {
     userModel = moduleRef.get(getModelToken(User.name));
     accountModel = moduleRef.get(getModelToken(Account.name));
     planModel = moduleRef.get(getModelToken(SavingsPlan.name));
-    await Promise.all([txModel.syncIndexes(), sweepModel.syncIndexes(), holdModel.syncIndexes()]);
+    await Promise.all([
+      txModel.syncIndexes(),
+      sweepModel.syncIndexes(),
+      holdModel.syncIndexes(),
+      collectionModel.syncIndexes(),
+      moduleRef
+        .get<Model<unknown>>(getModelToken(FeeRefund.name))
+        .syncIndexes(),
+    ]);
   });
 
   afterAll(async () => {
@@ -318,6 +352,9 @@ describe('Consumer transfers (integration)', () => {
   const tx = async (id: Types.ObjectId | string) => (await txModel.findById(id).lean())!;
   const confirm = (userId: string, t: TransactionDocument) =>
     transfers.confirmTransfer(userId, t._id.toString(), { pin: PIN } as never);
+  /** The 1:00 am collection, for this user only (other tests' users are left alone). */
+  const collectNow = (userId: string) =>
+    collections.collect({ trigger: FeeCollectionTrigger.NIGHTLY, userId });
   /** Pretend the recovery job runs later: a clock far enough ahead. */
   const later = (minutes: number) => new Date(Date.now() + minutes * 60_000);
   const isUserTransfer = (p: Payload) => !p.paymentReference.startsWith('BPT-SWP-');
@@ -383,10 +420,20 @@ describe('Consumer transfers (integration)', () => {
     expect(row.status).toBe(TransactionStatus.COMPLETED);
     expect(row.meta.settlement).toBe('done');
     expect(row.fee.safehaven_fee).toBe(10);
-    expect((await holdModel.findOne({ reference: t.reference }).lean())?.status).toBe(HoldStatus.CAPTURED);
-    // Capture took amount + charge off master; the fee was owed, then swept.
-    const w = await wallet(userId);
+    expect(
+      (await holdModel.findOne({ reference: t.reference }).lean())?.status,
+    ).toBe(HoldStatus.CAPTURED);
+    // Capture took amount + charge off master; the fee is owed until 1:00 am.
+    let w = await wallet(userId);
     expect(w.held_kobo).toBe(0);
+    expect(w.owed_kobo).toBe(BP_FEE);
+    expect(
+      await sweepModel.countDocuments({ source_reference: t.reference }),
+    ).toBe(0);
+    expect(await balance(userId)).toBe(naira(20_000) - held);
+    // The nightly collection takes it: available is unchanged.
+    await collectNow(userId);
+    w = await wallet(userId);
     expect(w.owed_kobo).toBe(0);
     expect(w.master_balance).toBe(shKobo.get(accountNumber));
     expect(await balance(userId)).toBe(naira(20_000) - held);
@@ -394,7 +441,12 @@ describe('Consumer transfers (integration)', () => {
     expect(sweep?.status).toBe(ConsumerFeeSweepStatus.COMPLETED);
     expect(sweep?.amount_kobo).toBe(BP_FEE);
     expect(sweep?.ledger_settled_at).toBeTruthy();
-    expect(sweep?.reference.startsWith('BPT-SWP-')).toBe(true);
+    const collection = await collectionModel
+      .findById(sweep?.collection_id)
+      .lean();
+    expect(collection?.status).toBe(ConsumerFeeSweepStatus.COMPLETED);
+    expect(collection?.reference.startsWith('BPT-SWP-')).toBe(true);
+    expect(collection?.ledger_settled_at).toBeTruthy();
   });
 
   it('a timeout, then the status query says Failed: the hold is released (available restored)', async () => {
@@ -474,8 +526,15 @@ describe('Consumer transfers (integration)', () => {
     await settlement.finaliseConfirmed(later(5));
     await settlement.finaliseConfirmed(later(10));
     expect((await tx(t._id)).meta.settlement).toBe('done');
-    expect(await sweepModel.countDocuments({ source_reference: t.reference })).toBe(1);
-    expect(await balance(userId)).toBe(naira(20_000) - naira(10_000) - BP_FEE - SH_HOLD);
+    expect((await wallet(userId)).owed_kobo).toBe(BP_FEE);
+    await collectNow(userId);
+    await collectNow(userId);
+    expect(
+      await sweepModel.countDocuments({ source_reference: t.reference }),
+    ).toBe(1);
+    expect(await balance(userId)).toBe(
+      naira(20_000) - naira(10_000) - BP_FEE - SH_HOLD,
+    );
   });
 
   it('a notification failure never releases a completed transfer', async () => {
@@ -499,8 +558,9 @@ describe('Consumer transfers (integration)', () => {
     );
     const res = await confirm(userId, t);
     expect(res.status).toBe(TransactionStatus.COMPLETED);
-    // SafeHaven took amount + ₦60.75 + the ₦5 fee sweep: ₦50 below zero.
-    expect(shKobo.get(accountNumber)).toBe(-naira(50));
+    // SafeHaven took amount + ₦60.75; the ₦10 fee is still owed (collected
+    // at 1:00 am), so available is ₦50 below zero.
+    expect(shKobo.get(accountNumber)).toBe(-naira(40));
     expect(await balance(userId)).toBe(-naira(50));
     const row = await tx(t._id);
     expect(row.meta.safehaven_charge_over_estimate_kobo).toBe(naira(50));
@@ -769,105 +829,339 @@ describe('Consumer transfers (integration)', () => {
     expect(await balance(userId)).toBe(naira(20_000));
   });
 
-  // ─── P0.7: recorded fee sweeps ────────────────────────────────────────────
+  // ─── Nightly fee collection ───────────────────────────────────────────────
 
-  it('a refused fee sweep is recorded, stays owed (locked), and is retried', async () => {
+  /** A completed ₦10,000 bank transfer: its ₦10 fee is owed. */
+  async function completedTransfer(userId: string) {
+    const t = await pendingTransfer(userId, 10_000, { type: 'bank' });
+    mockUserTransfer(() =>
+      Promise.resolve({ status: 'Completed', fees: 10, vat: 0.75 }),
+    );
+    await confirm(userId, t);
+    return t;
+  }
+  type Emitted = [
+    string,
+    { transaction_id: string; user_id: string; bridgepay_fee_naira: number },
+  ];
+  const feeCollectedFor = (txId: string): Emitted[] =>
+    moduleRef
+      .get<{ emit: jest.Mock<boolean, Emitted> }>(EventEmitter2)
+      .emit.mock.calls.filter(
+        ([event, payload]) =>
+          event === 'referral.fee.collected' && payload.transaction_id === txId,
+      );
+
+  it('fees stay owed (hidden) until 1:00 am, then move in ONE transfer per user', async () => {
+    const { userId, accountNumber } = await makeUser(30_000);
+    const t1 = await completedTransfer(userId);
+    const t2 = await completedTransfer(userId);
+    expect((await wallet(userId)).owed_kobo).toBe(2 * BP_FEE);
+    const available = await balance(userId);
+    expect(available).toBe(
+      naira(30_000) - 2 * (naira(10_000) + BP_FEE + SH_HOLD),
+    );
+    // Nothing went to revenue, and no history row for the fee.
+    const sweepCalls = (): Payload[] =>
+      (sh.transfer.mock.calls as [Payload][])
+        .map(([p]) => p)
+        .filter((p) => !isUserTransfer(p));
+    expect(sweepCalls()).toHaveLength(0);
+    expect(feeCollectedFor(String(t1._id))).toHaveLength(0);
+
+    const run = await collectNow(userId);
+    expect(run).toMatchObject({
+      started: true,
+      collections: 1,
+      amount_kobo: 2 * BP_FEE,
+    });
+    expect(sweepCalls()).toHaveLength(1);
+    expect(sweepCalls()[0].amount).toBe((2 * BP_FEE) / 100);
+    const collection = (await collectionModel
+      .findOne({ user_id: userId })
+      .lean())!;
+    expect(collection).toMatchObject({
+      item_count: 2,
+      amount_kobo: 2 * BP_FEE,
+      status: 'completed',
+    });
+    const lines = await sweepModel
+      .find({ collection_id: String(collection._id) })
+      .lean();
+    expect(lines.map((l) => l.source_reference).sort()).toEqual(
+      [t1.reference, t2.reference].sort(),
+    );
+    expect((await wallet(userId)).owed_kobo).toBe(0);
+    expect(await balance(userId)).toBe(available);
+    expect((await wallet(userId)).master_balance).toBe(
+      shKobo.get(accountNumber),
+    );
+    // Referral commission may be paid now: once per transfer.
+    expect(feeCollectedFor(String(t1._id))).toHaveLength(1);
+    expect(feeCollectedFor(String(t2._id))).toHaveLength(1);
+
+    // Collect now again: nothing left, nothing moves twice.
+    expect(await collectNow(userId)).toMatchObject({
+      collections: 0,
+      amount_kobo: 0,
+    });
+    expect(sweepCalls()).toHaveLength(1);
+    expect(await ledger.unsweptFeesKobo(userId)).toBe(0);
+  });
+
+  it('a processing transfer is not collected: its fee is still inside the hold', async () => {
     const { userId } = await makeUser(20_000);
     const t = await pendingTransfer(userId, 10_000, { type: 'bank' });
-    sh.transfer.mockImplementation((p: Payload) => {
-      if (!isUserTransfer(p)) return Promise.reject(new BadRequestException('Insufficient balance'));
-      shMove(p.debitAccountNumber, null, naira(p.amount) + SH_HOLD);
-      return Promise.resolve({ status: 'Completed', fees: 10, vat: 0.75 });
-    });
+    mockUserTransfer((p) =>
+      Promise.resolve({
+        status: 'Pending',
+        sessionId: `S-${p.paymentReference}`,
+      }),
+    );
     await confirm(userId, t);
+    expect(await collectNow(userId)).toMatchObject({ collections: 0 });
+    expect((await tx(t._id)).meta.fee_state).toBeUndefined();
+  });
 
-    let sweep = (await sweepModel.findOne({ source_reference: t.reference }).lean())!;
-    expect(sweep.status).toBe(ConsumerFeeSweepStatus.FAILED);
-    expect(sweep.next_attempt_at).not.toBeNull();
-    expect(await ledger.unsweptFeesKobo(userId)).toBe(BP_FEE);
-    expect(await ledger.lockedKobo(userId)).toBe(BP_FEE);
+  it('a refused collection stays owed and is retried the same day under a fresh reference', async () => {
+    const { userId } = await makeUser(20_000);
+    const t = await completedTransfer(userId);
+    sh.transfer.mockImplementation((p: Payload) =>
+      isUserTransfer(p)
+        ? Promise.reject(new Error('unexpected'))
+        : Promise.reject(new BadRequestException('Insufficient balance')),
+    );
+    await collectNow(userId);
+    let c = (await collectionModel.findOne({ user_id: userId }).lean())!;
+    expect(c.status).toBe(ConsumerFeeSweepStatus.FAILED);
+    expect(c.next_attempt_at).not.toBeNull();
+    expect(
+      (await sweepModel.findOne({ source_reference: t.reference }).lean())
+        ?.status,
+    ).toBe(ConsumerFeeSweepStatus.FAILED);
     expect((await wallet(userId)).owed_kobo).toBe(BP_FEE);
-    const firstRef = sweep.reference;
-    // The fee isn't in yet, so the referral programme isn't told to pay.
-    type Emitted = [string, { transaction_id: string; user_id: string; bridgepay_fee_naira: number }];
-    const emit = moduleRef.get<{ emit: jest.Mock<boolean, Emitted> }>(EventEmitter2).emit;
-    const feeCollected = (): Emitted[] =>
-      emit.mock.calls.filter(
-        ([event, payload]) =>
-          event === 'referral.fee.collected' &&
-          payload.transaction_id === String(sweep.transaction_id),
-      );
-    expect(feeCollected()).toHaveLength(0);
+    expect(await ledger.unsweptFeesKobo(userId)).toBe(BP_FEE);
+    expect(feeCollectedFor(String(t._id))).toHaveLength(0);
+    // The next run doesn't make a second collection for the same fee.
+    const firstRef = c.reference;
 
-    // Due again: the retry goes through, under a fresh reference.
     mockUserTransfer(() => Promise.resolve({ status: 'Completed' }));
-    await sweepModel.updateOne({ _id: sweep._id }, { $set: { next_attempt_at: new Date(0) } });
-    await sweeps.retryFailed();
-    sweep = (await sweepModel.findById(sweep._id).lean())!;
-    expect(sweep.status).toBe(ConsumerFeeSweepStatus.COMPLETED);
-    expect(sweep.attempts).toBe(2);
-    expect(sweep.reference).not.toBe(firstRef);
-    expect(sweep.previous_references).toEqual([firstRef]);
-    // Collected: told once, with the amount that actually arrived.
-    expect(feeCollected()).toHaveLength(1);
-    expect(feeCollected()[0][1]).toMatchObject({ user_id: userId, bridgepay_fee_naira: BP_FEE / 100 });
-    expect(await ledger.unsweptFeesKobo(userId)).toBe(0);
+    await collectionModel.updateOne(
+      { _id: c._id },
+      { $set: { next_attempt_at: new Date(0) } },
+    );
+    await collections.retryFailed();
+    c = (await collectionModel.findById(c._id).lean())!;
+    expect(c.status).toBe(ConsumerFeeSweepStatus.COMPLETED);
+    expect(c.attempts).toBe(2);
+    expect(c.reference).not.toBe(firstRef);
+    expect(c.previous_references).toEqual([firstRef]);
+    expect(await collectionModel.countDocuments({ user_id: userId })).toBe(1);
+    expect(feeCollectedFor(String(t._id))).toHaveLength(1);
     expect((await wallet(userId)).owed_kobo).toBe(0);
     expect(await balance(userId)).toBe(naira(20_000) - naira(10_000) - BP_FEE - SH_HOLD);
   });
 
-  it('a fee sweep with no definite answer goes to review and stays owed until SafeHaven confirms', async () => {
+  it('a collection with no definite answer goes to review and stays owed until SafeHaven confirms', async () => {
     const { userId, accountNumber } = await makeUser(20_000);
-    const t = await pendingTransfer(userId, 10_000, { type: 'bank' });
-    sh.transfer.mockImplementation((p: Payload) => {
-      if (!isUserTransfer(p)) return Promise.reject(timeout());
-      shMove(p.debitAccountNumber, null, naira(p.amount) + SH_HOLD);
-      return Promise.resolve({ status: 'Completed', fees: 10, vat: 0.75 });
-    });
-    await confirm(userId, t);
-    let sweep = (await sweepModel.findOne({ source_reference: t.reference }).lean())!;
-    expect(sweep.status).toBe(ConsumerFeeSweepStatus.NEEDS_REVIEW);
-    // Never shown as the user's money meanwhile.
+    await completedTransfer(userId);
+    sh.transfer.mockImplementation((p: Payload) =>
+      isUserTransfer(p)
+        ? Promise.reject(new Error('unexpected'))
+        : Promise.reject(timeout()),
+    );
+    await collectNow(userId);
+    let c = (await collectionModel.findOne({ user_id: userId }).lean())!;
+    expect(c.status).toBe(ConsumerFeeSweepStatus.NEEDS_REVIEW);
     expect((await wallet(userId)).owed_kobo).toBe(BP_FEE);
 
-    // The sweep did go through; the hourly status query finds it.
+    // It did go through; the hourly status query finds it.
     shMove(accountNumber, null, BP_FEE);
-    await sweepModel.collection.updateOne(
-      { _id: sweep._id },
-      { $set: { updated_at: new Date(Date.now() - 2 * 60 * 60_000) } },
+    await collectionModel.collection.updateOne(
+      { _id: c._id },
+      {
+        $set: {
+          updated_at: new Date(Date.now() - 2 * 60 * 60_000),
+          provider_session_id: 'S-1',
+        },
+      },
     );
     sh.getStatus.mockResolvedValueOnce({ status: 'Completed' });
-    await sweeps.pollOpen();
-    sweep = (await sweepModel.findById(sweep._id).lean())!;
-    expect(sweep.status).toBe(ConsumerFeeSweepStatus.COMPLETED);
+    await collections.pollOpen();
+    c = (await collectionModel.findById(c._id).lean())!;
+    expect(c.status).toBe(ConsumerFeeSweepStatus.COMPLETED);
     expect((await wallet(userId)).owed_kobo).toBe(0);
     expect(await balance(userId)).toBe(naira(20_000) - naira(10_000) - BP_FEE - SH_HOLD);
   });
 
-  it('a completed transfer missing its sweep record gets one from the backfill', async () => {
-    const { userId } = await makeUser(20_000);
-    const t = await pendingTransfer(userId, 10_000, { type: 'bank' });
-    mockUserTransfer(() => Promise.resolve({ status: 'Completed', fees: 10, vat: 0.75 }));
-    // Simulate a crash before the sweep was recorded.
-    sh.transfer.mockImplementationOnce((p: Payload) => {
-      shMove(p.debitAccountNumber, null, naira(p.amount) + SH_HOLD);
-      return Promise.resolve({ status: 'Completed', fees: 10, vat: 0.75 });
-    });
-    const sweepSpy = jest
-      .spyOn(sweeps, 'sweepForTransaction')
-      .mockResolvedValueOnce(undefined);
-    await confirm(userId, t);
-    sweepSpy.mockRestore();
-    await txModel.collection.updateOne(
-      { _id: t._id },
-      { $set: { updated_at: new Date(Date.now() - 10 * 60_000) } },
-    );
-    expect(await ledger.unsweptFeesKobo(userId)).toBe(BP_FEE);
-    await sweeps.backfill();
+  it('reversed before 1:00 am: the owed fee is cancelled and the refund row includes it', async () => {
+    const { userId, accountNumber } = await makeUser(20_000);
+    const t = await completedTransfer(userId);
+    const before = await balance(userId);
+    // The bank sends the ₦10,000 back.
+    shMove(null, accountNumber, naira(10_000));
     expect(
-      (await sweepModel.findOne({ source_reference: t.reference }).lean())?.status,
-    ).toBe(ConsumerFeeSweepStatus.COMPLETED);
+      await settlement.reverseCompleted(String(t._id), {
+        reference: 'REV-1',
+        amountKobo: naira(10_000),
+      }),
+    ).toBe(true);
+    const row = await tx(t._id);
+    expect(row.status).toBe(TransactionStatus.REVERSED);
+    expect(row.meta.fee_state).toBe('cancelled');
+    expect(row.meta.fee_refund_due_kobo).toBeUndefined();
+    expect(row.meta.needs_review).toBeFalsy();
+    expect((await wallet(userId)).owed_kobo).toBe(0);
+    expect(await balance(userId)).toBe(before + naira(10_000) + BP_FEE);
+    const refund = await txModel
+      .findOne({ reference: `RFD-${t.reference}` })
+      .lean();
+    expect(refund?.amount).toBe(naira(10_000) + BP_FEE);
+    // The nightly run finds nothing to take.
+    expect(await collectNow(userId)).toMatchObject({ collections: 0 });
     expect(await ledger.unsweptFeesKobo(userId)).toBe(0);
+  });
+
+  it('reversed after collection: the fee is due back; Finance requests, another Admin approves', async () => {
+    const { userId, accountNumber } = await makeUser(20_000);
+    const t = await completedTransfer(userId);
+    await collectNow(userId);
+    shMove(null, accountNumber, naira(10_000));
+    await settlement.reverseCompleted(String(t._id), {
+      reference: 'REV-2',
+      amountKobo: naira(10_000),
+    });
+    let row = await tx(t._id);
+    expect(row.meta.fee_state).toBe('collecting');
+    expect(row.meta.fee_refund_due_kobo).toBe(BP_FEE);
+    expect(row.meta.needs_review).toBe(true);
+    expect(
+      (await txModel.findOne({ reference: `RFD-${t.reference}` }).lean())
+        ?.amount,
+    ).toBe(naira(10_000));
+    expect(await ledger.unsweptFeesKobo(userId)).toBe(0);
+    const due = await feeRefunds.due({ user_id: userId });
+    expect(due.docs).toHaveLength(1);
+    expect(due.docs[0]).toMatchObject({ fee_kobo: BP_FEE, request: null });
+
+    const requested = await feeRefunds.request(
+      String(t._id),
+      'finance-1',
+      'Bank reversed it',
+    );
+    expect(requested.status).toBe(FeeRefundStatus.REQUESTED);
+    await expect(
+      feeRefunds.request(String(t._id), 'finance-2'),
+    ).rejects.toThrow(/already open/);
+    // Nobody approves their own request.
+    await expect(
+      feeRefunds.approve(String(requested._id), 'finance-1'),
+    ).rejects.toThrow(/you requested/);
+
+    const balanceBefore = await balance(userId);
+    sh.transfer.mockImplementation((p: Payload) => {
+      if (!p.paymentReference.startsWith('BPT-FRF-'))
+        return Promise.reject(new Error('unexpected'));
+      shMove(p.debitAccountNumber, p.beneficiaryAccountNumber, naira(p.amount));
+      return Promise.resolve({
+        status: 'Completed',
+        sessionId: `S-${p.paymentReference}`,
+      });
+    });
+    const approved = await feeRefunds.approve(
+      String(requested._id),
+      'admin-1',
+      'ok',
+    );
+    expect(approved?.status).toBe(FeeRefundStatus.COMPLETED);
+    const [call] = sh.transfer.mock.calls
+      .map(([p]) => p as Payload)
+      .filter((p) => p.paymentReference.startsWith('BPT-FRF-'));
+    expect(call).toMatchObject({
+      debitAccountNumber: REVENUE,
+      beneficiaryAccountNumber: accountNumber,
+      amount: BP_FEE / 100,
+    });
+    row = await tx(t._id);
+    expect(row.meta.fee_refunded_at).toBeTruthy();
+    expect(row.meta.needs_review).toBe(false);
+    const feeRow = await txModel
+      .findOne({ reference: `RFD-FEE-${t.reference}` })
+      .lean();
+    expect(feeRow).toMatchObject({
+      amount: BP_FEE,
+      status: TransactionStatus.REFUNDED,
+      type: TransactionType.REFUND,
+    });
+    expect(feeRow?.description).toMatch(/^Fee refund:/);
+    expect(await balance(userId)).toBe(balanceBefore + BP_FEE);
+    expect((await feeRefunds.due({ user_id: userId })).docs).toHaveLength(0);
+    // Approving twice moves nothing more.
+    await expect(
+      feeRefunds.approve(String(requested._id), 'admin-2'),
+    ).rejects.toThrow(/cannot be approved/);
+    expect(
+      sh.transfer.mock.calls.filter(([p]) =>
+        (p as Payload).paymentReference.startsWith('BPT-FRF-'),
+      ),
+    ).toHaveLength(1);
+  });
+
+  it('a rejected fee refund can be requested again', async () => {
+    const { userId, accountNumber } = await makeUser(20_000);
+    const t = await completedTransfer(userId);
+    await collectNow(userId);
+    shMove(null, accountNumber, naira(10_000));
+    await settlement.reverseCompleted(String(t._id), {
+      reference: 'REV-3',
+      amountKobo: naira(10_000),
+    });
+    const r1 = await feeRefunds.request(String(t._id), 'finance-1');
+    const rejected = await feeRefunds.reject(
+      String(r1._id),
+      'admin-1',
+      'Not a bank reversal',
+    );
+    expect(rejected.status).toBe(FeeRefundStatus.REJECTED);
+    expect((await feeRefunds.request(String(t._id), 'finance-1')).status).toBe(
+      FeeRefundStatus.REQUESTED,
+    );
+  });
+
+  it('a run interrupted before its collection was recorded: the fees are owed again', async () => {
+    const { userId } = await makeUser(20_000);
+    const t = await completedTransfer(userId);
+    const ghost = new Types.ObjectId().toString();
+    await txModel.updateOne(
+      { _id: t._id },
+      {
+        $set: {
+          'meta.fee_state': 'collecting',
+          'meta.fee_claimed_at': new Date(Date.now() - 60 * 60_000),
+          'meta.fee_collection_id': ghost,
+        },
+      },
+    );
+    expect(await collectNow(userId)).toMatchObject({ collections: 0 });
+    await collections.repairInterrupted();
+    expect((await tx(t._id)).meta.fee_state).toBeUndefined();
+    expect(await collectNow(userId)).toMatchObject({
+      collections: 1,
+      amount_kobo: BP_FEE,
+    });
+  });
+
+  it('fees swept per transfer before nightly collections are never collected again', async () => {
+    const { userId } = await makeUser(20_000);
+    const t = await completedTransfer(userId);
+    // An old per-transfer sweep for it.
+    await sweeps.sweepForTransaction(await tx(t._id));
+    expect(
+      await sweepModel.countDocuments({ source_reference: t.reference }),
+    ).toBe(1);
+    await collections.markLegacySwept();
+    expect((await tx(t._id)).meta.fee_state).toBe('swept');
+    expect(await collectNow(userId)).toMatchObject({ collections: 0 });
     expect((await wallet(userId)).owed_kobo).toBe(0);
   });
 });

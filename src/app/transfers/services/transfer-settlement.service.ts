@@ -199,8 +199,12 @@ export class TransferSettlementService {
    * REVERSED, once, so the user's history says what happened instead of
    * showing a paid transfer plus an unexplained credit. The money itself
    * reaches the balance through the sync (master is SafeHaven's figure).
-   * The BridgePay fee was already swept for a completed transfer: it is
-   * recorded as due back and put in front of operations.
+   *
+   * The BridgePay fee: still owed (not yet taken by the nightly
+   * collection), it is cancelled and is the user's again, and the refund
+   * row includes it. Already collected: it is recorded as due back
+   * (`meta.fee_refund_due_kobo`) for Finance to request and an Admin to
+   * approve (FeeRefundService).
    */
   async reverseCompleted(
     txId: string,
@@ -213,7 +217,6 @@ export class TransferSettlementService {
       status: TransactionStatus.COMPLETED,
     });
     if (!tx || tx.meta?.donation) return false;
-    const feeKobo = Number(tx.fee_kobo?.total_bridgepay ?? 0);
     const won = await this.transactionModel.findOneAndUpdate(
       { _id: tx._id, status: TransactionStatus.COMPLETED },
       {
@@ -223,35 +226,61 @@ export class TransferSettlementService {
           'meta.reversed_at': new Date().toISOString(),
           'meta.reversal_reference': credit.reference,
           'meta.reversed_kobo': credit.amountKobo,
-          'meta.fee_refund_due_kobo': feeKobo,
-          ...(feeKobo > 0 && {
-            'meta.needs_review': true,
-            'meta.review_reason': `SafeHaven reversed this transfer after completing it; refund the BridgePay fee of ${formatKobo(feeKobo)} to the user`,
-          }),
         },
       },
       { new: true },
     );
     if (!won) return false;
+    const feeKobo = tx.meta?.fee_sweep_tracked
+      ? Number(tx.fee_kobo?.total_bridgepay ?? 0)
+      : 0;
+    const fee = await this.settleFeeOnReversal(won, feeKobo, 'transfer');
     this.logger.warn(
-      `Transfer ${tx.reference} was reversed by SafeHaven after completing (credit ${credit.reference}, ${credit.amountKobo} kobo)${feeKobo ? `; fee of ${feeKobo} kobo due back` : ''}`,
+      `Transfer ${tx.reference} was reversed by SafeHaven after completing (credit ${credit.reference}, ${credit.amountKobo} kobo); fee ${fee}`,
     );
     const synced = await this.ledger
       .syncMaster(tx.user_id, { reason: `reversal of ${tx.reference}` })
       .catch(() => null);
     const balance = synced?.wallet?.balance ?? null;
+    const refundedKobo =
+      credit.amountKobo + (fee === 'cancelled' ? feeKobo : 0);
     await recordRefund(this.transactionModel, tx, {
-      amountKobo: credit.amountKobo,
-      reason: `SafeHaven reversed the transfer (credit ${credit.reference})`,
+      amountKobo: refundedKobo,
+      reason: `SafeHaven reversed the transfer (credit ${credit.reference})${fee === 'cancelled' ? ' and the BridgePay fee was cancelled' : ''}`,
       balanceKobo: balance,
     });
     if (balance !== null) this.notificationService.emitBalanceUpdate(tx.user_id, balance);
     await this.notify(tx.user_id, {
       title: 'Transfer Reversed',
-      message: `Your transfer of ₦${tx.meta?.amount_naira} to ${tx.meta?.recipient_name} was reversed by the bank. ${formatKobo(credit.amountKobo)} is back in your wallet.`,
+      message: `Your transfer of ₦${tx.meta?.amount_naira} to ${tx.meta?.recipient_name} was reversed by the bank. ${formatKobo(refundedKobo)} is back in your wallet.`,
       tx: won,
     });
     return true;
+  }
+
+  /**
+   * A completed payment was reversed: cancel its owed fee, or, if the
+   * nightly collection already took it, mark it due back for review.
+   */
+  private async settleFeeOnReversal(
+    tx: TransactionDocument,
+    feeKobo: number,
+    what: string,
+  ): Promise<'cancelled' | 'collected' | 'none'> {
+    const outcome = await this.ledger.cancelOwedFee(tx, feeKobo);
+    if (outcome === 'collected') {
+      await this.transactionModel.updateOne(
+        { _id: tx._id },
+        {
+          $set: {
+            'meta.fee_refund_due_kobo': feeKobo,
+            'meta.needs_review': true,
+            'meta.review_reason': `SafeHaven reversed this ${what} after its BridgePay fee of ${formatKobo(feeKobo)} was collected; request a fee refund on the Revenue page`,
+          },
+        },
+      );
+    }
+    return outcome;
   }
 
   /** Keeps the money held and puts the transfer in front of a person. */
@@ -304,7 +333,7 @@ export class TransferSettlementService {
     if (balance !== null) {
       this.notificationService.emitBalanceUpdate(tx.user_id, balance);
     }
-    await this.feeSweep.sweepForTransaction(tx);
+    // The fee stays owed until the nightly collection (FeeCollectionService).
   }
 
   /**

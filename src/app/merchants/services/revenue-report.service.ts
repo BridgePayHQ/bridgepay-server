@@ -18,6 +18,10 @@ import {
   TransactionType,
 } from '../../transactions/schemas/transaction.schema';
 import { TransactionStatus } from '@common/schemas/status.schema';
+import {
+  FeeCollection,
+  FeeCollectionDocument,
+} from '../../transfers/schemas/fee-collection.schema';
 import { MIN_SWEEP_KOBO } from '../fee-sweep';
 import {
   emptyPeriod,
@@ -53,9 +57,9 @@ interface CustomerTotals {
 /**
  * What BridgePay's fees have brought into the revenue account, for the
  * admin revenue page. Read-only: collecting is done by
- * ConsumerFeeSweepService (after each customer transfer) and
- * MerchantFeeSweepService (organisations, as each fee is earned, with a
- * 10-minute backfill).
+ * FeeCollectionService (customers, nightly at 1:00 am, one
+ * transfer per customer) and MerchantFeeSweepService (organisations, at the
+ * same time).
  */
 @Injectable()
 export class RevenueReportService {
@@ -70,6 +74,8 @@ export class RevenueReportService {
     private readonly configService: ConfigService,
     @InjectModel(Transaction.name)
     private readonly transactionModel: Model<TransactionDocument>,
+    @InjectModel(FeeCollection.name)
+    private readonly collectionModel: Model<FeeCollectionDocument>,
   ) {}
 
   async report(now = new Date()): Promise<RevenueReport> {
@@ -283,7 +289,7 @@ export class RevenueReportService {
         .find({})
         .sort({ created_at: -1 })
         .limit(RECENT)
-        .select('source_reference reference amount_kobo status completed_at created_at')
+        .select('source_reference reference collection_id amount_kobo status completed_at created_at')
         .lean(),
       this.businessSweepModel
         .find({})
@@ -297,6 +303,18 @@ export class RevenueReportService {
       .select('name')
       .lean();
     const names = new Map(merchants.map((m) => [m._id.toString(), m.name]));
+    // A fee moved in a nightly collection is on the statement under the
+    // collection's reference, not its own.
+    const collectionIds = [
+      ...new Set(customer.map((s) => s.collection_id).filter((id): id is string => !!id)),
+    ];
+    const collections = collectionIds.length
+      ? await this.collectionModel
+          .find({ _id: { $in: collectionIds } })
+          .select('reference')
+          .lean()
+      : [];
+    const statementRef = new Map(collections.map((c) => [String(c._id), c.reference]));
     // The bills among the customer sweeps, by the bill's reference.
     const billTxs = await this.transactionModel
       .find({
@@ -318,7 +336,7 @@ export class RevenueReportService {
         source: bills.has(s.source_reference)
           ? ('bill' as const)
           : ('customer' as const),
-        reference: s.reference,
+        reference: (s.collection_id && statementRef.get(s.collection_id)) || s.reference,
         amount_kobo: s.amount_kobo,
         status: s.status,
         name: bills.get(s.source_reference) ?? null,

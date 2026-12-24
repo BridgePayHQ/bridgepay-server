@@ -158,7 +158,10 @@ export class SafeHavenWebhookService {
         data.paymentReference?.startsWith('BPT-PR-') ||
         // Payment request refunds (PR account → user): their row is written
         // by PaymentRequestsService; the balance follows by the sync below.
-        data.paymentReference?.startsWith('BPT-REF-');
+        data.paymentReference?.startsWith('BPT-REF-') ||
+        // BridgePay fee refunds (revenue account → user): their row is
+        // written by FeeRefundService once SafeHaven confirms it.
+        data.paymentReference?.startsWith('BPT-FRF-');
 
       if (isInternalTransfer) {
         this.logger.log(

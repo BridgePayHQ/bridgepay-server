@@ -16,7 +16,12 @@ export class SettingsController {
 
   @Get()
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.FINANCE_ANALYST)
+  @Roles(
+    UserRole.ADMIN,
+    UserRole.SUPER_ADMIN,
+    UserRole.FINANCE_ANALYST,
+    UserRole.FINANCE_MANAGER,
+  )
   @ApiBearerAuth('JWT')
   @ApiOperation({ summary: 'Get all global settings' })
   @ResponseMessage('Settings retrieved successfully')
@@ -75,7 +80,13 @@ export class SettingsController {
 
   @Get('assistant-commission')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.FINANCE_ANALYST, UserRole.PAYMENT_ASSISTANT)
+  @Roles(
+    UserRole.ADMIN,
+    UserRole.SUPER_ADMIN,
+    UserRole.FINANCE_ANALYST,
+    UserRole.FINANCE_MANAGER,
+    UserRole.PAYMENT_ASSISTANT,
+  )
   @ApiBearerAuth('JWT')
   @ApiOperation({ summary: 'Get assistant commission rate' })
   @ResponseMessage('Assistant commission rate retrieved successfully')
@@ -96,7 +107,12 @@ export class SettingsController {
 
   @Get(':key')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.FINANCE_ANALYST)
+  @Roles(
+    UserRole.ADMIN,
+    UserRole.SUPER_ADMIN,
+    UserRole.FINANCE_ANALYST,
+    UserRole.FINANCE_MANAGER,
+  )
   @ApiBearerAuth('JWT')
   @ApiOperation({ summary: 'Get a specific setting by key' })
   @ResponseMessage('Setting retrieved successfully')

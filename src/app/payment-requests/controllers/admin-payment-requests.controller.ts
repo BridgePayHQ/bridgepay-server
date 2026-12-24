@@ -68,8 +68,16 @@ export class AdminPaymentRequestsController {
   // the static segment "assistants" is not swallowed by the dynamic param.
 
   @Get('metrics')
-  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.FINANCE_ANALYST, UserRole.CUSTOMER_SERVICE)
-  @ApiOperation({ summary: 'Get payment request metrics (counts by status + total volume)' })
+  @Roles(
+    UserRole.ADMIN,
+    UserRole.SUPER_ADMIN,
+    UserRole.FINANCE_ANALYST,
+    UserRole.FINANCE_MANAGER,
+    UserRole.CUSTOMER_SERVICE,
+  )
+  @ApiOperation({
+    summary: 'Get payment request metrics (counts by status + total volume)',
+  })
   @ResponseMessage('Payment request metrics retrieved successfully')
   async getMetrics(@CurrentUser() staff: Staff) {
     const metrics = await this.paymentRequestsService.getPaymentRequestMetrics();

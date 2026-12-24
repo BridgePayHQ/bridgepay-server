@@ -1,10 +1,6 @@
 import { HttpStatus, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { koboToNaira } from '@common/utils/money.util';
-import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
-import {
-  FEE_COLLECTED_EVENT,
-  type FeeCollectedPayload,
-} from '../fee-sweep.events';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import {
   ReferralEvents,
   type ReferralTransactionCompletedPayload,
@@ -16,14 +12,12 @@ import { FilterQuery, Model, Types } from 'mongoose';
 import type { PaginateModel } from 'mongoose';
 import { ulid } from 'ulid';
 import { SafeHavenService } from '@common/http/safehaven/safehaven.service';
-import { TransactionStatus } from '@common/schemas/status.schema';
 import { CustomException } from '@common/exceptions/custom.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
 import { Account, AccountDocument } from '../../auth/schemas/account.schema';
 import {
   Transaction,
   TransactionDocument,
-  TransactionMode,
 } from '../../transactions/schemas/transaction.schema';
 import {
   SafeHavenAuditLogService,
@@ -52,8 +46,6 @@ const RETRY_MAX_MS = 6 * 60 * 60 * 1_000;
 const STALE_PENDING_MS = 30 * 60 * 1_000;
 /** A sweep in review is asked about again at most this often. */
 const REVIEW_RECHECK_MS = 60 * 60 * 1_000;
-/** A completed transfer with no sweep record after this gets one. */
-const BACKFILL_AFTER_MS = 2 * 60 * 1_000;
 
 export function nextRetryAt(attempts: number, now = new Date()): Date | null {
   if (attempts >= MAX_FEE_SWEEP_ATTEMPTS) return null;
@@ -77,23 +69,13 @@ export function sweepAmountKobo(tx: Pick<SweepSource, 'fee_kobo' | 'meta'>): num
 }
 
 /**
- * Moves the BridgePay fee on each completed consumer transfer from the
- * user's SafeHaven sub-account to BridgePay's revenue account (P0.7).
- * Replaces the old fire-and-forget sweep: record first, then the transfer,
- * then the status query; a refusal is retried with backoff, anything
- * unclear goes to review. Copies MerchantFeeSweepService, but sweeps per
- * transfer, straight away, as the old code did.
+ * The per-transfer fee sweep used before nightly collections: each record
+ * without a `collection_id` was its own transfer to the revenue account.
+ * No new ones are made (FeeCollectionService collects every fee at 1:00 am
+ * now); this keeps retrying refused ones and chasing open ones until all
+ * are final, and settles completed ones in the wallet ledger.
  *
- * The fee is in the wallet's owed_kobo from the transfer's capture until
- * its sweep COMPLETES: then WalletLedgerService.settleSweep takes it off
- * owed and master together (once). A sweep in review keeps the fee owed
- * (never show BridgePay's money as the user's) and is asked about again
- * hourly by status query.
- *
- * Only transfers marked `meta.fee_sweep_tracked` are swept (and counted as
- * owed): older transfers were swept by the old code with no record.
- *
- * Always on.
+ * sweepForTransaction is kept for operations and tests only.
  */
 @Injectable()
 export class ConsumerFeeSweepService {
@@ -139,7 +121,7 @@ export class ConsumerFeeSweepService {
     } catch (err) {
       if ((err as { code?: number })?.code === 11000) return; // already recorded
       this.logger.error(
-        `Could not record the fee sweep for ${tx.reference}; the backfill will retry`,
+        `Could not record the fee sweep for ${tx.reference}; the nightly collection will pick it up`,
         err,
       );
       return;
@@ -147,41 +129,17 @@ export class ConsumerFeeSweepService {
     await this.send(sweep);
   }
 
-  /**
-   * Revenue on a bill or a gift: swept the moment it is final, like a
-   * transfer's fee. The 10-minute run only catches what this missed.
-   */
-  @OnEvent(FEE_COLLECTED_EVENT, { async: true })
-  async onFeeCollected(payload: FeeCollectedPayload): Promise<void> {
-    try {
-      if (!Types.ObjectId.isValid(payload.transaction_id)) return;
-      const tx = await this.transactionModel
-        .findOne({
-          _id: payload.transaction_id,
-          mode: TransactionMode.DEBIT,
-          status: TransactionStatus.COMPLETED,
-          'meta.fee_sweep_tracked': true,
-        })
-        .select('_id user_id reference fee_kobo meta.bill_bridgepay_share_kobo')
-        .lean<SweepSource>();
-      if (tx) await this.sweepForTransaction(tx);
-    } catch (err) {
-      this.logger.error(
-        `Could not sweep the fee on ${payload.transaction_id} at once; the backfill will retry`,
-        err,
-      );
-    }
-  }
-
   // ─── Scheduled ────────────────────────────────────────────────────────────
 
-  /** Backfills missing records, retries refusals, chases open sweeps. */
+  /**
+   * Retries refusals and chases open sweeps made before nightly collections
+   * (no collection_id). New fees are collected by FeeCollectionService.
+   */
   @Cron(CronExpression.EVERY_10_MINUTES)
   async runDue(): Promise<void> {
     if (this.running) return;
     this.running = true;
     try {
-      await this.backfill();
       await this.retryFailed();
       await this.pollOpen();
       await this.settleCompletedInLedger();
@@ -192,47 +150,10 @@ export class ConsumerFeeSweepService {
     }
   }
 
-  /** Completed tracked transfers with a fee and no sweep record (a crash between the two). */
-  async backfill(): Promise<void> {
-    const missing = await this.transactionModel.aggregate<SweepSource>([
-      {
-        $match: {
-          mode: TransactionMode.DEBIT,
-          status: TransactionStatus.COMPLETED,
-          'meta.fee_sweep_tracked': true,
-          $or: [
-            { 'fee_kobo.total_bridgepay': { $gt: 0 } },
-            { 'meta.bill_bridgepay_share_kobo': { $gt: 0 } },
-          ],
-          updated_at: { $lt: new Date(Date.now() - BACKFILL_AFTER_MS) },
-        },
-      },
-      {
-        $lookup: {
-          from: this.sweepModel.collection.name,
-          localField: 'reference',
-          foreignField: 'source_reference',
-          as: 'sweeps',
-        },
-      },
-      { $match: { 'sweeps.0': { $exists: false } } },
-      { $limit: 100 },
-      {
-        $project: {
-          _id: 1,
-          user_id: 1,
-          reference: 1,
-          fee_kobo: 1,
-          'meta.bill_bridgepay_share_kobo': 1,
-        },
-      },
-    ]);
-    for (const tx of missing) await this.sweepForTransaction(tx);
-  }
-
   async retryFailed(): Promise<void> {
     const due = await this.sweepModel
       .find({
+        collection_id: null,
         status: ConsumerFeeSweepStatus.FAILED,
         next_attempt_at: { $ne: null, $lte: new Date() },
       })
@@ -243,7 +164,11 @@ export class ConsumerFeeSweepService {
   /** Completed sweeps not yet taken off owed/master (a crash after completion). */
   async settleCompletedInLedger(): Promise<void> {
     const done = await this.sweepModel
-      .find({ status: ConsumerFeeSweepStatus.COMPLETED, ledger_settled_at: null })
+      .find({
+        collection_id: null,
+        status: ConsumerFeeSweepStatus.COMPLETED,
+        ledger_settled_at: null,
+      })
       .select('_id')
       .limit(200)
       .lean();
@@ -258,6 +183,7 @@ export class ConsumerFeeSweepService {
 
   async pollOpen(): Promise<void> {
     const stale = await this.sweepModel.find({
+      collection_id: null,
       status: ConsumerFeeSweepStatus.PENDING,
       updated_at: { $lt: new Date(Date.now() - STALE_PENDING_MS) },
     });
@@ -270,6 +196,7 @@ export class ConsumerFeeSweepService {
     }
     // In review: still owed; ask SafeHaven again now and then.
     const open = await this.sweepModel.find({
+      collection_id: null,
       $or: [
         { status: ConsumerFeeSweepStatus.PROCESSING },
         {
@@ -350,7 +277,7 @@ export class ConsumerFeeSweepService {
       ? await this.sweepModel.findById(id)
       : null;
     if (!sweep) throw new NotFoundException('Fee sweep not found');
-    if (sweep.status !== ConsumerFeeSweepStatus.FAILED) {
+    if (sweep.status !== ConsumerFeeSweepStatus.FAILED || sweep.collection_id) {
       throw new CustomException(
         `Only a failed sweep can be retried; this one is ${sweep.status}.`,
         HttpStatus.BAD_REQUEST,

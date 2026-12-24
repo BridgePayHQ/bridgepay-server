@@ -1,9 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
-import {
-  FEE_COLLECTED_EVENT,
-  type FeeCollectedPayload,
-} from '../../transfers/fee-sweep.events';
 import { PricingService } from '../../pricing/pricing.service';
 import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
@@ -102,7 +98,7 @@ export class BillSettlementService {
 
     // If this stops here, the ledger's recovery captures the completed payment.
     // BridgePay's share stays in the customer's SafeHaven account as owed
-    // until the fee sweep moves it; the cashback is simply what wasn't taken.
+    // until the nightly collection moves it; the cashback is simply what wasn't taken.
     const captured = await this.ledger.capture(tx.reference, {
       takenKobo: amounts?.debitedKobo ?? tx.amount,
       owedKobo: bridgepayKobo,
@@ -125,18 +121,13 @@ export class BillSettlementService {
             'meta.bill_cashback_kobo': cashbackKobo,
             'meta.bill_bridgepay_share_kobo': bridgepayKobo,
           }),
-          // The consumer fee sweep moves BridgePay's share to revenue. Not
+          // The nightly fee collection moves BridgePay's share to revenue. Not
           // in fee_kobo: that would show the customer a fee they never paid.
           ...(bridgepayKobo > 0 && { 'meta.fee_sweep_tracked': true }),
         },
       },
     );
-    // BridgePay's share goes to the revenue account now.
-    if (bridgepayKobo > 0) {
-      this.eventEmitter.emit(FEE_COLLECTED_EVENT, {
-        transaction_id: String(tx._id),
-      } satisfies FeeCollectedPayload);
-    }
+    // BridgePay's share stays owed until the nightly collection (1:00 am).
     if (amounts && amounts.commissionKobo > 0) {
       this.logger.log(
         `Bill ${tx.reference}: SafeHaven debited ${formatKobo(amounts.debitedKobo)} for ${formatKobo(tx.amount)}; commission ${formatKobo(amounts.commissionKobo)} = cashback ${formatKobo(cashbackKobo)} + BridgePay ${formatKobo(bridgepayKobo)}`,
@@ -269,14 +260,15 @@ export class BillSettlementService {
 
   /**
    * SafeHaven refunded a bill it had already completed (the refund credit is
-   * on the statement). The bill reads REVERSED, once. Any BridgePay share
-   * or cashback recorded for it is put in front of operations.
+   * on the statement). The bill reads REVERSED, once. BridgePay's share of
+   * the commission: still owed (not yet collected at 1:00 am), it is
+   * cancelled and the refund row includes it; already collected, it is
+   * marked due back for Finance and an Admin (FeeRefundService).
    */
   async reverseCompleted(
     tx: BillTransaction,
     credit: { reference: string; amountKobo: number },
   ): Promise<boolean> {
-    const shareKobo = Number(tx.meta?.bill_bridgepay_share_kobo ?? 0);
     const result = await this.transactionModel.updateOne(
       { _id: tx._id, status: TransactionStatus.COMPLETED },
       {
@@ -287,20 +279,32 @@ export class BillSettlementService {
           'meta.reversal_reason': 'SafeHaven refunded the bill after completing it',
           'meta.reversal_reference': credit.reference,
           'meta.reversed_kobo': credit.amountKobo,
-          ...(shareKobo > 0 && {
-            'meta.needs_review': true,
-            'meta.review_reason': `SafeHaven refunded this bill after completing it; BridgePay's share of ${formatKobo(shareKobo)} was recorded for it`,
-          }),
         },
       },
     );
     if (result.modifiedCount !== 1) return false;
+    const shareKobo = tx.meta?.fee_sweep_tracked
+      ? Number(tx.meta?.bill_bridgepay_share_kobo ?? 0)
+      : 0;
+    const fee = await this.ledger.cancelOwedFee(tx, shareKobo);
+    if (fee === 'collected') {
+      await this.transactionModel.updateOne(
+        { _id: tx._id },
+        {
+          $set: {
+            'meta.fee_refund_due_kobo': shareKobo,
+            'meta.needs_review': true,
+            'meta.review_reason': `SafeHaven refunded this bill after BridgePay's share of ${formatKobo(shareKobo)} was collected; request a fee refund on the Revenue page`,
+          },
+        },
+      );
+    }
     this.logger.warn(
-      `Bill ${tx.reference} was refunded by SafeHaven after completing (credit ${credit.reference}, ${credit.amountKobo} kobo)`,
+      `Bill ${tx.reference} was refunded by SafeHaven after completing (credit ${credit.reference}, ${credit.amountKobo} kobo); BridgePay share ${fee}`,
     );
     const balance = await this.syncAfterRefund(tx);
     await recordRefund(this.transactionModel, billRow(tx), {
-      amountKobo: credit.amountKobo,
+      amountKobo: credit.amountKobo + (fee === 'cancelled' ? shareKobo : 0),
       reason: 'SafeHaven refunded the bill after completing it',
       balanceKobo: balance,
     });
