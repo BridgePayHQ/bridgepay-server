@@ -1,4 +1,6 @@
 import { randomBytes } from 'crypto';
+import { ConfigService } from '@nestjs/config';
+import { referralLink, type ReferralApp } from '../referral-link';
 import { CommissionPayoutStatus } from '../schemas/referral-earning.schema';
 import { koboToNaira } from '@common/utils/money.util';
 import { Injectable, Logger } from '@nestjs/common';
@@ -43,7 +45,20 @@ export class ReferralService {
     @InjectModel(Merchant.name)
     private readonly merchantModel: Model<MerchantDocument>,
     private readonly walletService: WalletService,
+    private readonly configService: ConfigService,
   ) {}
+
+  /** The shareable link for a code (referral-link.ts). */
+  private linkFor(
+    code: string | null | undefined,
+    app: ReferralApp = 'personal',
+  ): string | null {
+    return referralLink(
+      code,
+      this.configService.get<string>('REFERRAL_LINK_ORIGIN'),
+      app,
+    );
+  }
 
   /**
    * Called during registration to:
@@ -248,6 +263,8 @@ export class ReferralService {
     ]);
     return {
       referral_code: code,
+      // A business's link opens BridgePay Business (/rb/<code>).
+      referral_link: this.linkFor(code, 'business'),
       total_referrals: referrals.length,
       active_transactors: referrals.filter(
         (r) => r.status !== ReferralStatus.PENDING,
@@ -269,8 +286,10 @@ export class ReferralService {
     ).length;
     const totalEarningsKobo = wallet?.total_commission_earned ?? 0;
 
+    const code = await this.getUserReferralCode(userId);
     return {
-      referral_code: await this.getUserReferralCode(userId),
+      referral_code: code,
+      referral_link: this.linkFor(code),
       total_referrals: totalReferrals,
       active_transactors: activeTransactors,
       total_commissions_earned_naira: koboToNaira(totalEarningsKobo),

@@ -38,6 +38,15 @@ import {
   pendingCreditsKobo,
 } from '../schemas/consumer-pending-credit.schema';
 import { STATEMENT_MAX_PAGES, STATEMENT_PAGE_SIZE } from '../../merchants/credit-verification';
+import {
+  BILL_REVERSAL_CREDIT_EVENT,
+  type BillReversalCreditPayload,
+} from '../../bills/bill.events';
+
+/** A bill refund with no reference of ours is matched only this recently. */
+const BILL_REFUND_MATCH_MS = 7 * 24 * 60 * 60 * 1_000;
+/** SafeHaven debits a bill less its commission; none is anywhere near this. */
+const BILL_MAX_COMMISSION = 0.2;
 
 /** Credits looked at per cron run. */
 const RETRY_BATCH = 50;
@@ -245,7 +254,11 @@ export class ConsumerCreditsService {
       ConsumerCreditStatus.UNCONFIRMED,
     ];
     let problem: string;
-    const gate = await this.reversalGate(pending.own_transfer_id);
+    let gate = await this.reversalGate(pending.own_transfer_id);
+    // A bill refund is checked on the statement even while the bill is
+    // processing: once the money is provably back, the bill is reversed.
+    const bill = await this.isBill(pending.own_transfer_id);
+    if (bill && gate === 'hold') gate = 'book';
     if (gate === 'released') {
       await this.pendingModel.updateOne(
         { _id: pending._id, status: { $in: open } },
@@ -272,6 +285,29 @@ export class ConsumerCreditsService {
         if (!accountId) throw new Error('user has no SafeHaven account');
         const match = await this.findOnStatement(accountId, pending);
         if (match && nairaToKobo(match.amount) > 0) {
+          // Money back for one of the customer's bills: the bill is marked
+          // reversed (one entry in the history), not a second "received" row.
+          if (
+            bill &&
+            (await this.billRefund(pending.own_transfer_id!, {
+              reference: pending.reference,
+              amountKobo: nairaToKobo(match.amount),
+              confirmed: true,
+            }))
+          ) {
+            await this.pendingModel.updateOne(
+              { _id: pending._id, status: { $in: open } },
+              {
+                $set: {
+                  status: ConsumerCreditStatus.CONFIRMED,
+                  confirmed_amount_kobo: nairaToKobo(match.amount),
+                  statement_entry_id: match._id,
+                  last_error: `Booked as the refund of bill ${pending.own_transfer_id} (no separate credit row)`,
+                },
+              },
+            );
+            return ConsumerCreditStatus.CONFIRMED;
+          }
           // Money back for one of our transfers that had COMPLETED: SafeHaven
           // reversed it. The transfer is marked reversed (one entry in the
           // history), not a second "received" row.
@@ -694,13 +730,22 @@ export class ConsumerCreditsService {
         { 'meta.provider_session_id': claim.sessionId },
       );
     }
-    if (!or.length) return null;
-    const own = await this.transactionModel.findOne({
-      user_id: claim.userId,
-      mode: TransactionMode.DEBIT,
-      type: { $in: SETTLED_TYPES },
-      $or: or,
-    });
+    if (refs.length) {
+      // A bill's refund may carry SafeHaven's id for the bill, not ours.
+      or.push(
+        { 'meta.bill': true, 'meta.provider_reference': { $in: refs } },
+        { 'meta.bill': true, 'meta.provider_id': { $in: refs } },
+      );
+    }
+    const own =
+      (or.length
+        ? await this.transactionModel.findOne({
+            user_id: claim.userId,
+            mode: TransactionMode.DEBIT,
+            type: { $in: [...SETTLED_TYPES, TransactionType.BILL_PAYMENT] },
+            $or: or,
+          })
+        : null) ?? (await this.processingBillRefundedBy(claim, grossKobo));
     if (!own) return null;
 
     this.logger.warn(
@@ -718,6 +763,16 @@ export class ConsumerCreditsService {
         },
       },
     );
+    if (own.meta?.bill) {
+      // Ask SafeHaven about the bill now; the statement check that follows
+      // reverses it once the refund is confirmed.
+      await this.billRefund(String(own._id), {
+        reference: claim.reference,
+        amountKobo: grossKobo,
+        confirmed: false,
+      });
+      return (await this.transactionModel.findById(own._id)) ?? own;
+    }
     if (own.status === TransactionStatus.PROCESSING && !own.meta?.donation) {
       try {
         await this.transferSettlement.checkWithProvider(
@@ -733,6 +788,72 @@ export class ConsumerCreditsService {
       }
     }
     return own;
+  }
+
+  /**
+   * A refund with no reference of ours (SafeHaven's reversal narration names
+   * the bill, e.g. "Reversal Airtime-0803…"): the customer's most recent
+   * bill still processing whose amount fits (SafeHaven may refund only what
+   * it debited, the bill less its commission) and, when the narration has a
+   * number, whose customer number is in it.
+   */
+  private async processingBillRefundedBy(
+    claim: ConsumerCreditClaim,
+    grossKobo: number,
+  ): Promise<TransactionDocument | null> {
+    if (!claim.isReversal) return null;
+    const candidates = await this.transactionModel
+      .find({
+        user_id: claim.userId,
+        mode: TransactionMode.DEBIT,
+        type: TransactionType.BILL_PAYMENT,
+        status: TransactionStatus.PROCESSING,
+        amount: {
+          $gte: grossKobo,
+          $lte: Math.ceil(grossKobo / (1 - BILL_MAX_COMMISSION)),
+        },
+        created_at: { $gte: new Date(Date.now() - BILL_REFUND_MATCH_MS) },
+        'meta.reversal_credit': { $exists: false },
+      })
+      .sort({ created_at: -1 })
+      .limit(10);
+    const narration = (claim.narration ?? '').replace(/\s+/g, '');
+    const named = candidates.find((b) => {
+      const number = (b.meta as Record<string, unknown> | undefined)?.customer_number;
+      return typeof number === 'string' && number.length > 0 && narration.includes(number);
+    });
+    if (named) return named;
+    // Without a number to go on, only an unambiguous match counts.
+    return candidates.length === 1 && !/\d{10,}/.test(narration) ? candidates[0] : null;
+  }
+
+  /** BillSettlementService's answer: true when the bill is reversed or failed. */
+  private async billRefund(
+    billId: string,
+    credit: { reference: string; amountKobo: number; confirmed: boolean },
+  ): Promise<boolean> {
+    try {
+      const results: unknown[] = await this.eventEmitter.emitAsync(
+        BILL_REVERSAL_CREDIT_EVENT,
+        {
+          transaction_id: billId,
+          reference: credit.reference,
+          amount_kobo: credit.amountKobo,
+          confirmed: credit.confirmed,
+        } satisfies BillReversalCreditPayload,
+      );
+      return results.some((r) => r === true);
+    } catch (err) {
+      this.logger.warn(`Settling bill ${billId} after its refund credit failed`, err);
+      return false;
+    }
+  }
+
+  private async isBill(id: string | null | undefined): Promise<boolean> {
+    if (!id) return false;
+    return Boolean(
+      await this.transactionModel.exists({ _id: id, 'meta.bill': true }),
+    );
   }
 
   /**

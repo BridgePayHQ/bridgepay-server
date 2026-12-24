@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { EventEmitter2 } from '@nestjs/event-emitter';
+import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import {
   FEE_COLLECTED_EVENT,
   type FeeCollectedPayload,
@@ -16,7 +16,9 @@ import type { VasPayment } from '@common/http/safehaven/resources/vas/vas.resour
 import {
   Transaction,
   TransactionDocument,
+  TransactionType,
 } from '../../transactions/schemas/transaction.schema';
+import { recordRefund, type RefundedPayment } from '../../transactions/refund-record';
 import { WalletLedgerService } from '../../wallets/services/wallet-ledger.service';
 import { NotificationService } from '../../notifications/notification.service';
 import { NotificationActivityType } from '../../notifications/schemas/notification.schema';
@@ -26,6 +28,10 @@ import {
   nextStatusCheckAt,
 } from '../../merchants/services/merchant-ledger-recovery.service';
 import { isPrepaid, readVasOutcome } from '../bills.util';
+import {
+  BILL_REVERSAL_CREDIT_EVENT,
+  type BillReversalCreditPayload,
+} from '../bill.events';
 import {
   customerShareFor,
   splitFromSchedule,
@@ -70,6 +76,11 @@ export class BillSettlementService {
     if (outcome === 'completed') await this.complete(tx, answer);
     else if (outcome === 'failed') {
       await this.fail(tx, `SafeHaven reported ${answer.transactionStatus ?? answer.status}`);
+    } else if (outcome === 'reversed') {
+      await this.reverse(tx, {
+        reason: `SafeHaven reported ${answer.transactionStatus ?? answer.status ?? answer.paymentStatus}`,
+        reference: answer.reversalPaymentReference ?? null,
+      });
     }
   }
 
@@ -213,9 +224,142 @@ export class BillSettlementService {
       transaction_status: reason.slice(0, 200),
     });
     if (!won) return;
-    await this.ledger.release(tx.reference, reason);
+    const released = await this.ledger.release(tx.reference, reason);
     if (notify) {
+      // A bill the customer saw processing: the history shows the money back.
+      // (notify false: their own request failed and they were told at once.)
+      await recordRefund(this.transactionModel, billRow(tx), {
+        amountKobo: released?.done ? (released.hold?.amount_kobo ?? tx.amount) : 0,
+        reason,
+        balanceKobo: released?.wallet?.balance ?? null,
+      });
       this.notify(tx, 'failed', `didn’t go through. Your money is back in your wallet.`);
+    }
+  }
+
+  /**
+   * SafeHaven took the money and sent it back (a refund of a bill that
+   * didn't go through). The bill reads REVERSED in the history and its hold
+   * is released; the refund itself is in SafeHaven's balance, which master
+   * follows, so there is no credit row.
+   */
+  async reverse(
+    tx: BillTransaction,
+    how: { reason: string; reference?: string | null; amountKobo?: number },
+  ): Promise<boolean> {
+    const won = await this.claim(tx, TransactionStatus.REVERSED, {
+      transaction_status: TransactionStatus.REVERSED,
+      'meta.reversed_at': new Date().toISOString(),
+      'meta.reversal_reason': how.reason.slice(0, 200),
+      ...(how.reference && { 'meta.reversal_reference': how.reference }),
+      ...(how.amountKobo != null && { 'meta.reversed_kobo': how.amountKobo }),
+    });
+    if (!won) return false;
+    this.logger.warn(`Bill ${tx.reference} was reversed: ${how.reason}`);
+    await this.ledger.release(tx.reference, how.reason);
+    const balance = await this.syncAfterRefund(tx);
+    await recordRefund(this.transactionModel, billRow(tx), {
+      amountKobo: tx.amount,
+      reason: how.reason,
+      balanceKobo: balance,
+    });
+    this.notify(tx, 'reversed', `was reversed. Your money is back in your wallet.`);
+    return true;
+  }
+
+  /**
+   * SafeHaven refunded a bill it had already completed (the refund credit is
+   * on the statement). The bill reads REVERSED, once. Any BridgePay share
+   * or cashback recorded for it is put in front of operations.
+   */
+  async reverseCompleted(
+    tx: BillTransaction,
+    credit: { reference: string; amountKobo: number },
+  ): Promise<boolean> {
+    const shareKobo = Number(tx.meta?.bill_bridgepay_share_kobo ?? 0);
+    const result = await this.transactionModel.updateOne(
+      { _id: tx._id, status: TransactionStatus.COMPLETED },
+      {
+        $set: {
+          status: TransactionStatus.REVERSED,
+          transaction_status: TransactionStatus.REVERSED,
+          'meta.reversed_at': new Date().toISOString(),
+          'meta.reversal_reason': 'SafeHaven refunded the bill after completing it',
+          'meta.reversal_reference': credit.reference,
+          'meta.reversed_kobo': credit.amountKobo,
+          ...(shareKobo > 0 && {
+            'meta.needs_review': true,
+            'meta.review_reason': `SafeHaven refunded this bill after completing it; BridgePay's share of ${formatKobo(shareKobo)} was recorded for it`,
+          }),
+        },
+      },
+    );
+    if (result.modifiedCount !== 1) return false;
+    this.logger.warn(
+      `Bill ${tx.reference} was refunded by SafeHaven after completing (credit ${credit.reference}, ${credit.amountKobo} kobo)`,
+    );
+    const balance = await this.syncAfterRefund(tx);
+    await recordRefund(this.transactionModel, billRow(tx), {
+      amountKobo: credit.amountKobo,
+      reason: 'SafeHaven refunded the bill after completing it',
+      balanceKobo: balance,
+    });
+    this.notify(tx, 'reversed', `was reversed. Your money is back in your wallet.`);
+    return true;
+  }
+
+  /**
+   * A credit returned money for one of the customer's bills
+   * (ConsumerCreditsService). Asks SafeHaven about the bill first; once the
+   * credit is on the statement, the bill is reversed whatever SafeHaven's bill
+   * status says. True when the bill is (now) reversed or failed.
+   */
+  @OnEvent(BILL_REVERSAL_CREDIT_EVENT)
+  async onReversalCredit(payload: BillReversalCreditPayload): Promise<boolean> {
+    const load = () =>
+      this.transactionModel
+        .findOne({ _id: payload.transaction_id, 'meta.bill': true })
+        .lean<BillTransaction & Pick<Transaction, 'status'>>();
+    let tx = await load();
+    if (!tx) return false;
+
+    if (tx.status === TransactionStatus.PROCESSING && !isSafeHavenMocked(this.configService)) {
+      try {
+        await this.apply(tx, await this.safeHavenService.vas().transaction(tx.reference));
+      } catch (err) {
+        this.logger.warn(`Bill ${tx.reference}: status check after a refund credit failed`, err);
+      }
+      tx = (await load()) ?? tx;
+    }
+
+    if (payload.confirmed) {
+      const credit = { reference: payload.reference, amountKobo: payload.amount_kobo };
+      if (tx.status === TransactionStatus.PROCESSING) {
+        await this.reverse(tx, {
+          reason: `Refund credit ${payload.reference} is on the SafeHaven statement`,
+          reference: payload.reference,
+          amountKobo: payload.amount_kobo,
+        });
+      } else if (tx.status === TransactionStatus.COMPLETED) {
+        await this.reverseCompleted(tx, credit);
+      }
+      tx = (await load()) ?? tx;
+    }
+    return tx.status === TransactionStatus.REVERSED || tx.status === TransactionStatus.FAILED;
+  }
+
+  /** Master follows SafeHaven, which now holds the refund; tell the app. */
+  private async syncAfterRefund(tx: BillTransaction): Promise<number | null> {
+    try {
+      const synced = await this.ledger.syncMaster(tx.user_id, {
+        reason: `refund of bill ${tx.reference}`,
+      });
+      const balance = synced?.wallet?.balance;
+      if (balance != null) this.notificationService.emitBalanceUpdate(tx.user_id, balance);
+      return balance ?? null;
+    } catch (err) {
+      this.logger.warn(`Bill ${tx.reference}: balance sync after the refund failed`, err);
+      return null;
     }
   }
 
@@ -318,6 +462,17 @@ export class BillSettlementService {
       reference_type: 'transaction',
     });
   }
+}
+
+/** A bill as the refund row needs it (its type and description are fixed). */
+function billRow(tx: BillTransaction): RefundedPayment {
+  const label = String(tx.meta?.bill_label ?? 'Bill');
+  const provider = tx.meta?.recipient_name ? `${String(tx.meta.recipient_name)} ` : '';
+  return {
+    ...tx,
+    type: TransactionType.BILL_PAYMENT,
+    description: `${provider}${label.toLowerCase()}`,
+  };
 }
 
 /** A recognisable fake for mock mode, which never runs in production. */

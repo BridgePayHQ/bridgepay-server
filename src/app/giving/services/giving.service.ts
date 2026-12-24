@@ -189,10 +189,11 @@ export class GivingService {
       dto.amount_kobo,
     );
     if (!limit.allowed) {
-      throw new CustomException(
+      throw await this.tierService.limitExceeded(
+        user.tier,
         limit.reason ?? 'This amount is above your account limit.',
+        'single',
         400,
-        ErrorCodes.VALIDATION_ERROR,
       );
     }
     const daily = await this.tierService.checkDailyVolume(
@@ -201,10 +202,11 @@ export class GivingService {
       user.tier,
     );
     if (!daily.allowed) {
-      throw new CustomException(
+      throw await this.tierService.limitExceeded(
+        user.tier,
         daily.reason ?? 'This gift would exceed your daily limit.',
+        'daily',
         400,
-        ErrorCodes.VALIDATION_ERROR,
       );
     }
 

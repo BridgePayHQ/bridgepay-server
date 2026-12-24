@@ -279,20 +279,20 @@ export class TransfersService {
     ]);
 
     if (!limitCheck.allowed) {
-      throw new CustomException(
+      throw await this.tierService.limitExceeded(
+        sender.tier,
         limitCheck.reason ??
           'Transaction limit exceeded. Upgrade your KYC tier to continue.',
-        403,
-        ErrorCodes.TIER_LIMIT_EXCEEDED,
+        'single',
       );
     }
 
     if (!dailyCheck.allowed) {
-      throw new CustomException(
+      throw await this.tierService.limitExceeded(
+        sender.tier,
         dailyCheck.reason ??
           'Daily transfer limit exceeded. Upgrade your KYC tier to continue.',
-        403,
-        ErrorCodes.TIER_LIMIT_EXCEEDED,
+        'daily',
       );
     }
 
@@ -749,7 +749,9 @@ export class TransfersService {
         },
       );
     } catch (error) {
-      await this.settlement.failAndRelease(txId, this.errorText(error));
+      await this.settlement.failAndRelease(txId, this.errorText(error), {
+        recordRefund: false,
+      });
       throw error;
     }
 
@@ -767,7 +769,9 @@ export class TransfersService {
         reference: pendingTx.reference,
       });
       if (classifyProviderFailure(error) !== 'unknown') {
-        await this.settlement.failAndRelease(txId, this.errorText(error));
+        await this.settlement.failAndRelease(txId, this.errorText(error), {
+        recordRefund: false,
+      });
         throw error;
       }
       // No definite answer: SafeHaven may have paid. Keep the hold.
@@ -799,6 +803,7 @@ export class TransfersService {
       await this.settlement.failAndRelease(
         txId,
         response.message || 'Transfer rejected by provider',
+        { recordRefund: false },
       );
       throw new CustomException(
         response.message || 'Transfer rejected by provider',
