@@ -29,7 +29,7 @@ export class MerchantStaffController {
 
   @Post()
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
-  @ApiOperation({ summary: 'Invite someone to the organisation (owner only)' })
+  @ApiOperation({ summary: 'Invite someone to the organisation (Super Admin only)' })
   @ResponseMessage('Invitation sent')
   async invite(
     @CurrentUser('id') staffId: string,
@@ -41,7 +41,7 @@ export class MerchantStaffController {
   @Post(':id/resend-invite')
   @HttpCode(HttpStatus.OK)
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
-  @ApiOperation({ summary: 'Send an invitation again (owner only)' })
+  @ApiOperation({ summary: 'Send an invitation again (Super Admin only)' })
   @ResponseMessage('Invitation sent again')
   async resendInvite(
     @CurrentUser('id') staffId: string,
@@ -51,7 +51,7 @@ export class MerchantStaffController {
   }
 
   @Patch(':id')
-  @ApiOperation({ summary: "Change a staff member's role (owner only)" })
+  @ApiOperation({ summary: "Change a staff member's role (Super Admin only)" })
   @ResponseMessage('Role changed')
   async changeRole(
     @CurrentUser('id') staffId: string,
@@ -63,7 +63,7 @@ export class MerchantStaffController {
 
   @Delete(':id')
   @ApiOperation({
-    summary: 'Remove someone from the organisation (owner only)',
+    summary: 'Remove someone from the organisation (Super Admin only)',
   })
   @ResponseMessage('Staff member removed')
   async remove(@CurrentUser('id') staffId: string, @Param('id') id: string) {

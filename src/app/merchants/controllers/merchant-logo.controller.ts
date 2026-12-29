@@ -38,7 +38,7 @@ export class MerchantLogoController {
   @ApiBearerAuth()
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @ApiOperation({
-    summary: "Change the organisation's picture (owner or admin)",
+    summary: "Change the organisation's picture (Super Admin or admin)",
     description:
       'multipart/form-data `file`: a JPG, PNG or WebP up to 5 MB; cropped square.',
   })
@@ -66,7 +66,7 @@ export class MerchantLogoController {
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @ApiOperation({
-    summary: "Remove the organisation's picture (owner or admin)",
+    summary: "Remove the organisation's picture (Super Admin or admin)",
   })
   @ResponseMessage('Picture removed')
   async remove(@CurrentUser('id') staffId: string) {

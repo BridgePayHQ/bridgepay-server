@@ -44,7 +44,7 @@ const BCRYPT_ROUNDS = 10;
 const CAN_MANAGE_STAFF: readonly MerchantRole[] = [MerchantRole.OWNER];
 
 const ROLE_NAMES: Record<MerchantRole, string> = {
-  [MerchantRole.OWNER]: 'Owner',
+  [MerchantRole.OWNER]: 'Super Admin',
   [MerchantRole.ADMIN]: 'Admin',
   [MerchantRole.TREASURER]: 'Treasurer',
   [MerchantRole.APPROVER]: 'Approver',
@@ -288,8 +288,8 @@ export class MerchantStaffService {
     if (member.role === MerchantRole.OWNER) {
       throw new CustomException(
         verb === 'change'
-          ? 'An owner’s role can’t be changed here. Contact BridgePay support.'
-          : 'An owner can’t be removed here. Contact BridgePay support.',
+          ? 'The Super Admin’s role can’t be changed here. Contact BridgePay support.'
+          : 'The Super Admin can’t be removed here. Contact BridgePay support.',
         HttpStatus.FORBIDDEN,
         ErrorCodes.INSUFFICIENT_PERMISSIONS,
       );

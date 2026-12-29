@@ -184,7 +184,7 @@ export class MerchantAccountClosureService {
     const { staff, merchant } = await this.merchantsService.getContext(staffId);
     if (staff.role !== MerchantRole.OWNER) {
       throw new CustomException(
-        'Only the owner can cancel the closure request.',
+        'Only the Super Admin can cancel the closure request.',
         HttpStatus.FORBIDDEN,
         ErrorCodes.INSUFFICIENT_PERMISSIONS,
       );
