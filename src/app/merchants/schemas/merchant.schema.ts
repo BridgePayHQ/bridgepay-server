@@ -140,6 +140,10 @@ export interface SettlementAccount {
   account_number: string;
   account_name: string;
   verified: boolean;
+  /** Set when it came from a Super Admin's request (SettlementAccountService). */
+  request_id?: string | null;
+  approved_by?: string | null;
+  approved_at?: Date | null;
 }
 
 @Schema({
