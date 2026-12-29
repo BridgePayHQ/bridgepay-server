@@ -1535,6 +1535,7 @@ Cursor-paged, newest first; `total_kobo`/`count` cover the whole filter.
 
 - **URL**: `/merchant/donations?month=YYYY-MM&purpose_id=&cursor=`
 - **Method**: `GET`
+- **Period**: `month=YYYY-MM` for a month, or `from=YYYY-MM-DD&to=YYYY-MM-DD` for chosen dates (Lagos calendar days, both included; they override `month`), or neither for all time. The response's `month` is then `"2026-09"`, `"2026-09-01..2026-09-30"` or `"all"`.
 - **Success Response**:
   ```json
   { "data": { "month": "2026-09", "total_kobo": 350000, "count": 3, "donations": [ { "id", "donor_name": "Ada O.", "purpose": { "id", "name", "icon", "color" }, "amount_kobo", "created_at" } ], "next_cursor": null } }
@@ -1551,35 +1552,24 @@ Cursor-paged, newest first; `total_kobo`/`count` cover the whole filter.
 
 - **URL**: `/merchant/donations/export?month=YYYY-MM&purpose_id=`
 - **Method**: `GET`
+- **Period**: as for the list (`month`, `from`/`to`, or neither for all time).
 - **Success Response**: `data` is CSV text (Date, Reference, Purpose, Donor, Donor email, Amount, Fee, Net). Donor emails only where consent was given (MER-31).
 
 How gifts get in: a completed SafeHaven credit to an organisation's account is recorded by the webhook (`handleCreditWebhook`) into General, or into the purpose named by a `BPP:<purposeId>` tag in the transfer narration. Fee (pricing sheet, INFLOW): BridgePay takes nothing from money received. A bank transfer loses only the bank partner's own charge, as SafeHaven reports it (`fees` on the statement line, else on the webhook), never more than the payment; a gift from the BridgePay app arrives whole (its 1% fee was the donor's). Each record keeps `fee_breakdown` with `charged_by_bank: true` and `bridgepay_fee_kobo: 0`, so the fee sweep takes none of it; the purpose is credited the net amount. Gifts booked before this pricing keep their old fee, which was BridgePay's.
 
 ### Merchant Transactions: List
 
-The business app's Transactions tab: a month of payments received and transfers sent, merged newest first, cursor-paged (20 a page). Moves between the organisation's own pockets are left out, as in the dashboard feed.
+The business app's Transactions tab: a period's payments received and transfers sent, merged newest first, cursor-paged (20 a page). Moves between the organisation's own pockets are left out, as in the dashboard feed.
 
 - **URL**: `/merchant/transactions?month=YYYY-MM&direction=all|in|out&cursor=`
 - **Method**: `GET`
 - **Query**: `direction` defaults to `all`; `in` lists payments only, `out` transfers only.
+- **Period**: `month=YYYY-MM` for a month, or `from=YYYY-MM-DD&to=YYYY-MM-DD` for chosen dates (Lagos calendar days, both included; they override `month`), or neither for all time. The response's `month` is then `"2026-09"`, `"2026-09-01..2026-09-30"` or `"all"`.
 - **Success Response**:
   ```json
   { "data": { "month": "2026-09", "money_in_kobo": 350000, "money_out_kobo": 40000, "transactions": [ { "id", "type": "donation" | "withdrawal", "counterparty_name", "purpose_name", "amount_kobo", "created_at", "bank": { "name", "code", "logo_url", "is_bridgepay"? } | null, "status"? } ], "next_cursor": null } }
   ```
-  Items are the same shape as the dashboard's `recent_activity`. `status` is set on transfers only, lowercased as in the withdrawals list (`processing`, `completed`, `failed`, …). `money_in_kobo` and `money_out_kobo` cover the whole month whatever `direction` is; money out leaves out `FAILED` and `REVERSED` transfers.
-
-### Merchant Transactions: List
-
-The business app's Transactions tab: a month of payments received and transfers sent, merged newest first, cursor-paged (20 a page). Moves between the organisation's own pockets are left out, as in the dashboard feed.
-
-- **URL**: `/merchant/transactions?month=YYYY-MM&direction=all|in|out&cursor=`
-- **Method**: `GET`
-- **Query**: `direction` defaults to `all`; `in` lists payments only, `out` transfers only.
-- **Success Response**:
-  ```json
-  { "data": { "month": "2026-09", "money_in_kobo": 350000, "money_out_kobo": 40000, "transactions": [ { "id", "type": "donation" | "withdrawal", "counterparty_name", "purpose_name", "amount_kobo", "created_at", "bank": { "name", "code", "logo_url", "is_bridgepay"? } | null, "status"? } ], "next_cursor": null } }
-  ```
-  Items are the same shape as the dashboard's `recent_activity`. `status` is set on transfers only, lowercased as in the withdrawals list (`processing`, `completed`, `failed`, …). `money_in_kobo` and `money_out_kobo` cover the whole month whatever `direction` is; money out leaves out `FAILED` and `REVERSED` transfers.
+  Items are the same shape as the dashboard's `recent_activity`. `status` is set on transfers only, lowercased as in the withdrawals list (`processing`, `completed`, `failed`, …). `money_in_kobo` and `money_out_kobo` cover the whole period whatever `direction` is; money out leaves out `FAILED` and `REVERSED` transfers.
 
 ### Merchant Withdrawals: Overview
 
