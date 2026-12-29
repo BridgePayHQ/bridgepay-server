@@ -38,7 +38,7 @@ export class MerchantAccountController {
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @ApiOperation({
     summary:
-      'Delete my account (staff) or ask BridgePay to close the organisation (owner)',
+      'Delete my account (staff) or ask BridgePay to close the organisation (Super Admin)',
   })
   @ResponseMessage('Account deletion started')
   async delete(
@@ -49,7 +49,7 @@ export class MerchantAccountController {
   }
 
   @Delete('closure')
-  @ApiOperation({ summary: 'Cancel the closure request (owner)' })
+  @ApiOperation({ summary: 'Cancel the closure request (Super Admin)' })
   @ResponseMessage('Closure request cancelled')
   async cancel(@CurrentUser('id') staffId: string) {
     return this.closure.cancelClosure(staffId);

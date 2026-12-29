@@ -223,7 +223,7 @@ describe('MerchantStaffService', () => {
         service.changeRole(ownerId.toString(), otherOwner._id.toString(), {
           role: MerchantRole.ADMIN,
         }),
-      ).rejects.toThrow(/owner’s role/);
+      ).rejects.toThrow(/Super Admin’s role/);
       expect(model.findByIdAndUpdate).not.toHaveBeenCalled();
     });
 

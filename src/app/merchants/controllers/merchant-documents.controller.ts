@@ -45,7 +45,7 @@ export class MerchantDocumentsController {
   @Post(':kind')
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @ApiOperation({
-    summary: 'Upload (or replace) one document (owner or admin)',
+    summary: 'Upload (or replace) one document (Super Admin or admin)',
     description:
       'multipart/form-data with `file`: a PDF, JPG, PNG or WebP up to 10 MB.',
   })

@@ -190,8 +190,8 @@ export class MerchantRegistrationController {
   @ApiOperation({
     summary: 'Step 5 — Complete registration',
     description:
-      'Creates the organisation, its owner (the verified director), the default General purpose and the ' +
-      'SafeHaven corporate sub-account, then signs the owner in. The organisation starts as PENDING_APPROVAL; ' +
+      'Creates the organisation, its Super Admin (the person who registers it), the default General purpose and the ' +
+      'SafeHaven corporate sub-account, then signs the Super Admin in. The organisation starts as PENDING_APPROVAL; ' +
       'withdrawals unlock once operations approve it.',
   })
   @ResponseMessage('Account created')

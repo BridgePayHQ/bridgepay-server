@@ -1041,8 +1041,8 @@ export class MerchantRegistrationService {
         !owner.safehaven_identity_id
       ) {
         throw new ValidationException(
-          'The owner has no verified identity on record, so SafeHaven cannot open the account.',
-          { owner: ['No verified BVN/NIN record for the owner.'] },
+          'The Super Admin has no verified identity on record, so SafeHaven cannot open the account.',
+          { owner: ['No verified BVN/NIN record for the Super Admin.'] },
         );
       }
       const result = await this.provisionCorporateSubAccount({
