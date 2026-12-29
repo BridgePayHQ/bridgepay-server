@@ -6,6 +6,8 @@ import { AuditModule } from '../audit/audit.module';
 import { KYCModule } from '../master/kyc/kyc.module';
 import { MerchantTransfersController } from './controllers/merchant-transfers.controller';
 import { MerchantTransfersService } from './services/merchant-transfers.service';
+import { MerchantProfileService } from './services/merchant-profile.service';
+import { MerchantProfileController } from './controllers/merchant-profile.controller';
 import { TransferRequestsService } from './services/transfer-requests.service';
 import {
   TransferRequest,
@@ -194,6 +196,7 @@ import { MerchantReferralsController } from './controllers/merchant-referrals.co
     ReferralModule,
   ],
   controllers: [
+    MerchantProfileController,
     MerchantRegistrationController,
     MerchantAuthController,
     MerchantsController,
@@ -239,6 +242,7 @@ import { MerchantReferralsController } from './controllers/merchant-referrals.co
     WithdrawalsService,
     MerchantTransfersService,
     TransferRequestsService,
+    MerchantProfileService,
     MerchantTransferLimitsService,
     AdminMerchantsService,
     MerchantNotificationsService,

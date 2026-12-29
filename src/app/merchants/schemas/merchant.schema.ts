@@ -89,6 +89,42 @@ export interface MerchantAddress {
   city_code?: string | null;
 }
 
+/** Another place the organisation works from, besides its registered address. */
+export interface MerchantBranch extends MerchantAddress {
+  id: string;
+  /** "Lekki branch", "Ibadan parish". */
+  name: string;
+}
+
+/**
+ * What the organisation does, where and at what size, in its own words and
+ * the fixed lists of merchant-profile.catalogue.ts. Filled in from Settings
+ * → Business profile after sign-up; every field is optional until then.
+ */
+export interface MerchantProfile {
+  description: string | null;
+  /** A sector code, e.g. "food". */
+  sector: string | null;
+  /** A sub-category code under it, e.g. "food.restaurant". */
+  sub_sector: string | null;
+  founded_year: number | null;
+  staff_band: string | null;
+  /** Money coming in each month, as a band. */
+  monthly_volume_band: string | null;
+  website: string | null;
+  /** Handles, without @ or the site's address. */
+  instagram: string | null;
+  facebook: string | null;
+  x: string | null;
+  /** E.164, e.g. +2348012345678. */
+  whatsapp: string | null;
+  branches: MerchantBranch[];
+  updated_at: Date | null;
+  updated_by: string | null;
+  /** When every required field was first filled in. */
+  completed_at: Date | null;
+}
+
 export interface MerchantPhone {
   phone_country_code: string;
   phone_number: string;
@@ -162,6 +198,10 @@ export class Merchant {
 
   @Prop({ type: Object, required: true })
   address: MerchantAddress;
+
+  /** Settings → Business profile (MerchantProfileService); null until first saved. */
+  @Prop({ type: Object, required: false, default: null })
+  profile: MerchantProfile | null;
 
   /** The owner's verified email at registration; used for SafeHaven too. */
   @Prop({ required: true, lowercase: true, trim: true })
@@ -330,3 +370,5 @@ export const MerchantSchema = SchemaFactory.createForClass(Merchant);
 // One code, one owner: unique across organisations (users are checked too).
 MerchantSchema.index({ referral_code: 1 }, { unique: true, sparse: true });
 MerchantSchema.plugin(mongoosePaginate);
+// Admin filters on the business profile (GET /admin/merchants).
+MerchantSchema.index({ 'profile.sector': 1 }, { sparse: true });

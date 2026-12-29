@@ -1,3 +1,4 @@
+import { profileView } from './merchant-profile.service';
 import {
   HttpStatus,
   Injectable,
@@ -427,15 +428,58 @@ export class AdminMerchantsService {
   async list(query: AdminMerchantsQueryDto) {
     const filter: Record<string, unknown> = {};
     if (query.status) filter.status = query.status;
+    const and: Record<string, unknown>[] = [];
     if (query.search) {
       const re = new RegExp(escapeRegExp(query.search.trim()), 'i');
-      filter.$or = [{ name: re }, { registration_number: re }, { email: re }];
+      and.push({
+        $or: [{ name: re }, { registration_number: re }, { email: re }],
+      });
     }
-    return this.merchantModel.paginate(filter, {
+    if (query.sector) filter['profile.sector'] = query.sector;
+    if (query.sub_sector) filter['profile.sub_sector'] = query.sub_sector;
+    if (query.staff_band) filter['profile.staff_band'] = query.staff_band;
+    if (query.volume_band) {
+      filter['profile.monthly_volume_band'] = query.volume_band;
+    }
+    if (query.state_code) {
+      and.push({
+        $or: [
+          { 'address.state_code': query.state_code },
+          { 'profile.branches.state_code': query.state_code },
+        ],
+      });
+    }
+    if (query.profile === 'complete') {
+      filter['profile.completed_at'] = { $ne: null };
+    } else if (query.profile === 'incomplete') {
+      filter['profile.completed_at'] = null;
+    }
+    if (and.length) filter.$and = and;
+    const result = await this.merchantModel.paginate(filter, {
       page: query.page,
       limit: query.limit,
       sort: { created_at: -1 },
     });
+    // Each row carries its profile's labels, so the list can show and sort
+    // by sector and size without a lookup table of its own.
+    return {
+      ...result,
+      docs: result.docs.map((doc) => {
+        const plain = typeof doc.toObject === 'function' ? doc.toObject() : doc;
+        const profile = profileView(plain);
+        return {
+          ...plain,
+          profile_summary: {
+            sector_label: profile.sector_label,
+            sub_sector_label: profile.sub_sector_label,
+            staff_band_label: profile.staff_band_label,
+            monthly_volume_band_label: profile.monthly_volume_band_label,
+            branch_count: profile.branches.length,
+            complete: profile.completion.complete,
+          },
+        };
+      }),
+    };
   }
 
   async get(merchantId: string) {
@@ -444,7 +488,7 @@ export class AdminMerchantsService {
       .find({ merchant_id: merchant._id.toString() })
       .sort({ created_at: 1 })
       .lean();
-    return { merchant, staff };
+    return { merchant, staff, profile: profileView(merchant) };
   }
 
   /**

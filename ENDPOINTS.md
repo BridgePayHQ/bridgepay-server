@@ -1417,6 +1417,16 @@ What the organisation must provide depends on its type. Business: `cac_certifica
   }
   ```
 
+### Merchant: Business Profile
+
+What the organisation does, where and at what size, so BridgePay can profile and group organisations (compliance, opportunities, deals, investment). Filled in from Settings → Business profile after sign-up; nothing in it is required to use the app. Everyone on the team can read it; the Super Admin (`owner`) and admins change it (others get `403` / `1004`).
+
+- **Get** — `GET /merchant/profile`
+  `{ "organisation": { "name", "type", "type_detail", "registration_number" }, "profile": { "description", "sector", "sector_label", "sub_sector", "sub_sector_label", "founded_year", "staff_band", "staff_band_label", "monthly_volume_band", "monthly_volume_band_label", "volume_label", "website", "instagram", "facebook", "x", "whatsapp", "head_office": { "street", "city", "lga", "state", "country", "…_code" }, "branches": [ { "id", "name", "address": { … } } ], "updated_at", "completed_at", "completion": { "complete", "done", "total", "missing": [ { "field", "label" } ] } }, "can_edit", "options": { "sectors": [ { "code", "label", "sub_sectors": [ { "code", "label" } ] } ], "staff_bands": [ { "code", "label" } ], "volume_bands": [ … ], "volume_label": "Monthly sales" | "Monthly donations", "max_branches": 50 } }`
+  `sectors` are this organisation type's own list (`merchant-profile.catalogue.ts`). The profile is complete once description, sector, category, year started, staff band and monthly volume are filled in; online links and branches are optional.
+- **Update** — `PATCH /merchant/profile` (30 a minute). Any of `{ "description" (20–500), "sector", "sub_sector", "founded_year", "staff_band", "monthly_volume_band", "website", "instagram", "facebook", "x", "whatsapp" }`; `null` or `""` clears one. The category must sit under the sector (a category alone sets its sector; changing the sector drops a category from another one). Links are tidied: a website gains `https://`, social fields keep the handle from `@name` or a profile link on that site's own domain, WhatsApp becomes `+234…` from a local number. Returns the Get response. `400` / `2001` with the field on anything else.
+- **Branches** — `POST /merchant/profile/branches`, `PATCH /merchant/profile/branches/:id`, `DELETE /merchant/profile/branches/:id`. Body `{ "name": "Lekki branch", "address": { "state", "lga", "city", "street", "country_code"?, "state_code"?, "lga_code"?, "city_code"? } }`, checked against the place lists like sign-up. Up to 50. Return the Get response.
+
 ### Merchant: Staff
 
 The person who registered the organisation (role `owner`, shown to people as **Super Admin**) manages the team; everyone else gets `403` / `1004`. The stored value stays `owner`; only the label changed. The team is listed on `GET /merchant/settings` as `staff`, each `{ "id", "name", "email", "role", "status": "active" | "invited", "is_me" }`. Assignable roles are `admin`, `treasurer` and `approver`; nobody can change or remove themselves or the Super Admin (`403`).
@@ -1642,11 +1652,12 @@ Request object: `{ "id", "status": "pending" | "approving" | "approved" | "decli
 
 ### Admin: Merchants
 
-- **URL**: `/admin/merchants?status=&search=&page=&limit=` (`GET`), `/admin/merchants/:id` (`GET`), `/admin/merchants/overview?month=YYYY-MM` (`GET`)
+- **URL**: `/admin/merchants?status=&search=&sector=&sub_sector=&staff_band=&volume_band=&state_code=&profile=complete|incomplete&page=&limit=` (`GET`), `/admin/merchants/:id` (`GET`), `/admin/merchants/overview?month=YYYY-MM` (`GET`)
 - **Overview response** (admin dashboard "Giving" section; amounts in kobo, month defaults to the current Africa/Lagos month):
   ```json
   { "data": { "month": "2026-09", "organisations": { "total", "pending_approval", "active", "suspended", "deactivated" }, "gifts_this_month": { "count", "amount_kobo", "fee_kobo", "net_kobo" }, "gifts_all_time": { "count", "amount_kobo", "fee_kobo", "net_kobo" }, "payouts_this_month": { "count", "amount_kobo", "fee_kobo", "pending_count" }, "top_organisations": [ { "id", "name", "type", "donation_count", "raised_kobo" } ] } }
   ```
+- **Business profile**: the list filters by the profile's codes (`state_code` matches the head office or any branch), and each row carries `profile_summary: { sector_label, sub_sector_label, staff_band_label, monthly_volume_band_label, branch_count, complete }`. `GET /admin/merchants/:id` adds `profile`, the same object as `GET /merchant/profile`'s `profile`.
   `fee_kobo` on gifts is BridgePay's organisation-paid giving fee; `top_organisations` ranks by net raised, 5 at most. `needs_review: { withdrawals, donations }` counts money-movement records a person must settle.
 
 ### Admin Merchants: Fee Sweep

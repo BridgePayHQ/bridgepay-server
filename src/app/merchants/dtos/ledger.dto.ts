@@ -179,6 +179,45 @@ export class AdminMerchantsQueryDto {
   @MaxLength(80)
   search?: string;
 
+  // Business profile filters (Settings → Business profile in the app).
+  @ApiPropertyOptional({ description: 'Sector code, e.g. food' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  sector?: string;
+
+  @ApiPropertyOptional({ description: 'Category code, e.g. food.bakery' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  sub_sector?: string;
+
+  @ApiPropertyOptional({ description: 'Staff band code, e.g. 11_50' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  staff_band?: string;
+
+  @ApiPropertyOptional({ description: 'Monthly volume band code, e.g. 2m_10m' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  volume_band?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'State code, e.g. NG-LA: head office or any branch in that state',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  state_code?: string;
+
+  @ApiPropertyOptional({ enum: ['complete', 'incomplete'] })
+  @IsOptional()
+  @IsIn(['complete', 'incomplete'])
+  profile?: 'complete' | 'incomplete';
+
   @ApiPropertyOptional({ default: 1 })
   @IsOptional()
   @Type(() => Number)
