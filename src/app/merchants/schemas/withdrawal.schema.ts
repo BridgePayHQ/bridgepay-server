@@ -230,6 +230,13 @@ export class WithdrawalQuote {
   @Prop({ default: false })
   used: boolean;
 
+  /**
+   * Set when the quote prices an approver's transfer request for approval:
+   * confirming it approves that request (TransferRequestsService).
+   */
+  @Prop({ type: String, required: false, nullable: true, default: null })
+  request_id?: string | null;
+
   /** TTL: MongoDB deletes the quote once this passes. */
   @Prop({ type: Date, required: true, expires: 0 })
   expires_at: Date;

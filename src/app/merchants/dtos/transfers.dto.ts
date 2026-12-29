@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
+  IsIn,
   IsInt,
   IsMongoId,
   IsOptional,
@@ -36,6 +37,44 @@ export class ResolveTransferRecipientDto {
   @IsString()
   @Matches(ACCOUNT_NUMBER_PATTERN, { message: 'Account number must be 10 digits' })
   account_number: string;
+}
+
+export const TRANSFER_REQUEST_NOTE_MAX_LENGTH = 200;
+export const TRANSFER_DECLINE_REASON_MAX_LENGTH = 200;
+
+export class CreateTransferRequestDto {
+  @ApiProperty({ description: 'A quote from POST /merchant/transfers/quote' })
+  @IsMongoId()
+  quote_id: string;
+
+  @ApiPropertyOptional({
+    description: 'Why the transfer is needed; shown to whoever approves it',
+    example: 'Hall rent for December',
+  })
+  @IsOptional()
+  @Transform(cleanNote)
+  @IsString()
+  @MaxLength(TRANSFER_REQUEST_NOTE_MAX_LENGTH)
+  note?: string;
+}
+
+export class DeclineTransferRequestDto {
+  @ApiPropertyOptional({
+    description: 'Shown to the person who asked',
+    example: 'We paid this last week',
+  })
+  @IsOptional()
+  @Transform(cleanNote)
+  @IsString()
+  @MaxLength(TRANSFER_DECLINE_REASON_MAX_LENGTH)
+  reason?: string;
+}
+
+export class TransferRequestsQueryDto {
+  @ApiPropertyOptional({ enum: ['pending', 'all'], default: 'all' })
+  @IsOptional()
+  @IsIn(['pending', 'all'])
+  status?: 'pending' | 'all';
 }
 
 export class QuoteTransferDto extends ResolveTransferRecipientDto {

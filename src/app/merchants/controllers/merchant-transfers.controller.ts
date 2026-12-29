@@ -8,6 +8,7 @@ import {
   HttpStatus,
   Param,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
@@ -25,9 +26,13 @@ import { MerchantTransfersService } from '../services/merchant-transfers.service
 import { MerchantBeneficiariesService } from '../services/merchant-beneficiaries.service';
 import { CreateWithdrawalDto } from '../dtos/ledger.dto';
 import {
+  CreateTransferRequestDto,
+  DeclineTransferRequestDto,
   QuoteTransferDto,
   ResolveTransferRecipientDto,
+  TransferRequestsQueryDto,
 } from '../dtos/transfers.dto';
+import { TransferRequestsService } from '../services/transfer-requests.service';
 
 /** Transfers to other accounts, for every organisation type. */
 @ApiTags('Merchant Transfers')
@@ -38,6 +43,7 @@ export class MerchantTransfersController {
   constructor(
     private readonly transfersService: MerchantTransfersService,
     private readonly beneficiaries: MerchantBeneficiariesService,
+    private readonly requests: TransferRequestsService,
   ) {}
 
   @Get('banks')
@@ -133,5 +139,82 @@ export class MerchantTransfersController {
       );
     }
     return this.transfersService.create(staffId, dto, idempotencyKey);
+  }
+
+  // ─── Requests: an approver asks, someone who can send approves ────────────
+
+  @Get('requests')
+  @ApiOperation({
+    summary: 'Transfer requests, newest first (?status=pending for the queue)',
+  })
+  @ResponseMessage('Transfer requests retrieved')
+  async listRequests(
+    @CurrentUser('id') staffId: string,
+    @Query() query: TransferRequestsQueryDto,
+  ) {
+    return this.requests.list(staffId, query.status ?? 'all');
+  }
+
+  @Get('requests/:id')
+  @ApiOperation({ summary: 'One transfer request' })
+  @ResponseMessage('Transfer request retrieved')
+  async getRequest(
+    @CurrentUser('id') staffId: string,
+    @Param('id') id: string,
+  ) {
+    return this.requests.get(staffId, id);
+  }
+
+  @Post('requests')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({
+    summary:
+      'Ask for a transfer (approver): turns a quote into a request for a Super Admin, admin or treasurer',
+  })
+  @ResponseMessage('Transfer sent for approval')
+  async createRequest(
+    @CurrentUser('id') staffId: string,
+    @Body() dto: CreateTransferRequestDto,
+  ) {
+    return this.requests.create(staffId, dto);
+  }
+
+  @Post('requests/:id/quote')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Price a request for approval; confirming the quote (POST /merchant/transfers) approves and sends it',
+  })
+  @ResponseMessage('Quote ready')
+  async quoteRequest(
+    @CurrentUser('id') staffId: string,
+    @Param('id') id: string,
+  ) {
+    return this.transfersService.quoteRequest(staffId, id);
+  }
+
+  @Post('requests/:id/decline')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Decline a request (Super Admin, admin or treasurer)' })
+  @ResponseMessage('Transfer request declined')
+  async declineRequest(
+    @CurrentUser('id') staffId: string,
+    @Param('id') id: string,
+    @Body() dto: DeclineTransferRequestDto,
+  ) {
+    return this.requests.decline(staffId, id, dto.reason);
+  }
+
+  @Post('requests/:id/cancel')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Withdraw your own request while it waits' })
+  @ResponseMessage('Transfer request cancelled')
+  async cancelRequest(
+    @CurrentUser('id') staffId: string,
+    @Param('id') id: string,
+  ) {
+    return this.requests.cancel(staffId, id);
   }
 }
