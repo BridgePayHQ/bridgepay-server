@@ -1,9 +1,16 @@
 import { profileView } from './merchant-profile.service';
+import { matchSettlementName } from '../settlement-name-match';
+import {
+  SettlementRequest,
+  SettlementRequestStatus,
+  type SettlementRequestDocument,
+} from '../schemas/settlement-request.schema';
 import {
   HttpStatus,
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
@@ -87,6 +94,10 @@ export class AdminMerchantsService {
     private readonly sweepModel: Model<MerchantFeeSweepDocument>,
     @InjectModel(PayLinkPayment.name)
     private readonly payLinkModel: Model<PayLinkPaymentDocument>,
+    /** The record of every settlement account set (optional in unit tests). */
+    @Optional()
+    @InjectModel(SettlementRequest.name)
+    private readonly settlementRequestModel?: Model<SettlementRequestDocument>,
   ) {}
 
   /**
@@ -535,6 +546,12 @@ export class AdminMerchantsService {
       });
       accountName = enquiry.accountName;
     }
+    // The same automatic check as a Super Admin's request: the account must
+    // be in the organisation's CAC name (its BridgePay account name).
+    const cacName = merchant.account_name?.trim() || null;
+    if (!accountName && isSafeHavenMocked(this.configService)) {
+      accountName = cacName ?? '';
+    }
     if (!accountName) {
       throw new ValidationException(
         'The settlement account could not be verified.',
@@ -542,6 +559,66 @@ export class AdminMerchantsService {
         ErrorCodes.VALIDATION_ERROR,
       );
     }
+    if (!cacName) {
+      throw new ValidationException(
+        'This organisation has no BridgePay account yet, so its CAC name is unknown. Approve it without a settlement account; its Super Admin can add one later.',
+        { account_number: ['No CAC name to check the account against.'] },
+        ErrorCodes.VALIDATION_ERROR,
+      );
+    }
+    const match = matchSettlementName(accountName, cacName);
+    if (!match.matched) {
+      throw new ValidationException(
+        `The bank names this account “${accountName}”, which is not the organisation’s CAC name “${cacName}”. Use an account in the registered name, or approve without one.`,
+        { account_number: [match.reason] },
+        ErrorCodes.VALIDATION_ERROR,
+      );
+    }
+
+    const now = new Date();
+    const previous = merchant.settlement_account;
+    // Kept with the Super Admins' requests, so the record is complete.
+    const record = await this.settlementRequestModel
+      ?.create({
+        merchant_id: merchant._id.toString(),
+        bank_code: dto.bank_code,
+        bank_name: dto.bank_name.trim(),
+        account_number: dto.account_number,
+        account_name: accountName,
+        name_enquiry_reference: null,
+        auto_check: { ...match, cac_name: cacName, checked_at: now },
+        status: SettlementRequestStatus.APPROVED,
+        requested_by: `admin:${adminId}`,
+        replaces_last4: previous?.account_number.slice(-4) ?? null,
+        reviewed_by: adminId,
+        reviewed_at: now,
+        review_note: 'Set by operations when approving the organisation.',
+        approval_account_name: accountName,
+      })
+      .catch((err: unknown) => {
+        this.logger.error(
+          `Could not record the settlement account set for merchant ${merchantId}`,
+          err,
+        );
+        return null;
+      });
+    // Anything a Super Admin had waiting is overtaken.
+    await this.settlementRequestModel
+      ?.updateMany(
+        {
+          merchant_id: merchant._id.toString(),
+          status: SettlementRequestStatus.PENDING_REVIEW,
+        },
+        {
+          $set: {
+            status: SettlementRequestStatus.CANCELLED,
+            reviewed_by: adminId,
+            reviewed_at: now,
+            review_note: 'Replaced by the account operations set.',
+          },
+        },
+      )
+      .catch(() => undefined);
 
     merchant.settlement_account = {
       bank_name: dto.bank_name.trim(),
@@ -549,6 +626,9 @@ export class AdminMerchantsService {
       account_number: dto.account_number,
       account_name: accountName,
       verified: true,
+      request_id: record?._id.toString() ?? null,
+      approved_by: adminId,
+      approved_at: now,
     };
     merchant.status = MerchantStatus.ACTIVE;
     merchant.approved_at = new Date();
