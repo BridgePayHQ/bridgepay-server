@@ -48,6 +48,7 @@ import { MerchantsService } from './merchants.service';
 import { MerchantBeneficiariesService } from './merchant-beneficiaries.service';
 import { MerchantTransferLimitsService } from './merchant-transfer-limits.service';
 import { TransferRequestsService } from './transfer-requests.service';
+import { PayLinkHoldService } from './pay-link-hold.service';
 import {
   MIN_WITHDRAWAL_KOBO,
   QUOTE_TTL_MS,
@@ -101,6 +102,8 @@ export class MerchantTransfersService {
     private readonly beneficiaries?: MerchantBeneficiariesService,
     @Optional()
     private readonly requests?: TransferRequestsService,
+    @Optional()
+    private readonly payLinkHold?: PayLinkHoldService,
   ) {}
 
   // ─── Account tiers ────────────────────────────────────────────────────────
@@ -234,6 +237,12 @@ export class MerchantTransfersService {
         ErrorCodes.INSUFFICIENT_FUNDS,
       );
     }
+    await this.payLinkHold?.assertAvailable(
+      merchantId,
+      purpose,
+      totalKobo,
+      'transfer',
+    );
 
     const { beneficiary, enquiryRef } = await this.confirmBeneficiary(
       merchant,
@@ -390,7 +399,7 @@ export class MerchantTransfersService {
     return context;
   }
 
-  private async confirmBeneficiary(
+  async confirmBeneficiary(
     merchant: MerchantDocument,
     bankCode: string,
     accountNumber: string,

@@ -8,6 +8,16 @@ import { MerchantTransfersController } from './controllers/merchant-transfers.co
 import { MerchantTransfersService } from './services/merchant-transfers.service';
 import { MerchantProfileService } from './services/merchant-profile.service';
 import { MerchantProfileController } from './controllers/merchant-profile.controller';
+import { SettlementAccountService } from './services/settlement-account.service';
+import {
+  AdminSettlementRequestsController,
+  SettlementAccountController,
+} from './controllers/settlement-account.controller';
+import {
+  SettlementRequest,
+  SettlementRequestSchema,
+} from './schemas/settlement-request.schema';
+import { PayLinkHoldService } from './services/pay-link-hold.service';
 import { TransferRequestsService } from './services/transfer-requests.service';
 import {
   TransferRequest,
@@ -170,6 +180,7 @@ import { MerchantReferralsController } from './controllers/merchant-referrals.co
       },
       { name: WithdrawalQuote.name, schema: WithdrawalQuoteSchema },
       { name: TransferRequest.name, schema: TransferRequestSchema },
+      { name: SettlementRequest.name, schema: SettlementRequestSchema },
       { name: PurposeMove.name, schema: PurposeMoveSchema },
       // Shared with consumer registration so its session guard works here.
       { name: RegistrationSession.name, schema: RegistrationSessionSchema },
@@ -197,6 +208,8 @@ import { MerchantReferralsController } from './controllers/merchant-referrals.co
   ],
   controllers: [
     MerchantProfileController,
+    SettlementAccountController,
+    AdminSettlementRequestsController,
     MerchantRegistrationController,
     MerchantAuthController,
     MerchantsController,
@@ -243,6 +256,8 @@ import { MerchantReferralsController } from './controllers/merchant-referrals.co
     MerchantTransfersService,
     TransferRequestsService,
     MerchantProfileService,
+    SettlementAccountService,
+    PayLinkHoldService,
     MerchantTransferLimitsService,
     AdminMerchantsService,
     MerchantNotificationsService,

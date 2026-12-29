@@ -1,4 +1,9 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
@@ -61,6 +66,7 @@ import {
   type ReferralTransactionCompletedPayload,
 } from '../../referral/events/referral.events';
 import { bridgepayShareOfFee } from '../fee-sweep';
+import { PayLinkHoldService, type PocketHold } from './pay-link-hold.service';
 
 /** How long one payout may hold its organisation's payout lock. */
 const PAYOUT_LOCK_MS = 10 * 1_000;
@@ -104,6 +110,9 @@ export class WithdrawalsService {
     private readonly safeHavenAuditLog: SafeHavenAuditLogService,
     private readonly notifications: MerchantNotificationsService,
     private readonly transferLimits: MerchantTransferLimitsService,
+    /** Payment link money waits 24 hours before it can leave (optional in unit tests). */
+    @Optional()
+    private readonly payLinkHold?: PayLinkHoldService,
   ) {}
 
   // ─── Reads ────────────────────────────────────────────────────────────────
@@ -125,6 +134,7 @@ export class WithdrawalsService {
     ]);
     const names = new Map(purposes.map((p) => [String(p._id), p]));
     const blocker = this.blockerFor(merchant, WithdrawalKind.SETTLEMENT);
+    const holds = (await this.payLinkHold?.byPocket(merchantId)) ?? new Map<string, PocketHold>();
 
     return {
       settlement_account: this.toSettlementView(merchant),
@@ -136,7 +146,14 @@ export class WithdrawalsService {
         name: p.name,
         icon: p.icon,
         color: p.color,
-        available_kobo: p.balance_kobo,
+        // What can leave now; payment link money waits 24 hours.
+        available_kobo: PayLinkHoldService.available(
+          p.balance_kobo,
+          holds.get(String(p._id)) ?? { held_kobo: 0 },
+        ),
+        balance_kobo: p.balance_kobo,
+        held_kobo: holds.get(String(p._id))?.held_kobo ?? 0,
+        held_until: holds.get(String(p._id))?.next_release_at ?? null,
       })),
       recent: recent.map((w) => this.toListItem(w, names.get(w.purpose_id))),
     };
@@ -198,6 +215,12 @@ export class WithdrawalsService {
         ErrorCodes.INSUFFICIENT_FUNDS,
       );
     }
+    await this.payLinkHold?.assertAvailable(
+      merchantId,
+      purpose,
+      totalKobo,
+      'payout',
+    );
 
     // Name enquiry re-confirms the settlement account each time (MER-19).
     let enquiryRef: string | null = null;
@@ -347,6 +370,14 @@ export class WithdrawalsService {
       status: PurposeStatus.ACTIVE,
     });
     if (!purpose) throw new NotFoundException('Purpose not found');
+
+    // Payment link money booked in the last 24 hours can't leave yet.
+    await this.payLinkHold?.assertAvailable(
+      merchantId,
+      purpose,
+      quote.total_debit_kobo,
+      isTransfer ? 'transfer' : 'payout',
+    );
 
     // The day's limit is checked and the payout recorded under a short
     // per-organisation lock: two payouts at the same moment can't both pass
@@ -939,7 +970,7 @@ export class WithdrawalsService {
         : 'Your organisation’s BridgePay account isn’t ready yet. Please contact support.';
     }
     if (!merchant.settlement_account?.verified) {
-      return 'A verified settlement account is needed before you can withdraw. Contact BridgePay operations.';
+      return 'Add a settlement account in Settings → Settlement account before you withdraw. BridgePay approves it first.';
     }
     return null;
   }

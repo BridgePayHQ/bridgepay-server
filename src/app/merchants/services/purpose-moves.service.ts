@@ -3,6 +3,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectModel } from '@nestjs/mongoose';
@@ -11,6 +12,7 @@ import { ulid } from 'ulid';
 import { CustomException } from '@common/exceptions/custom.exception';
 import { ValidationException } from '@common/exceptions/validation.exception';
 import { ErrorCodes } from '@common/exceptions/error-codes.enum';
+import { PayLinkHoldService } from './pay-link-hold.service';
 import {
   MerchantDocument,
   MerchantStatus,
@@ -70,6 +72,9 @@ export class PurposeMovesService {
     @InjectModel(Purpose.name)
     private readonly purposeModel: Model<PurposeDocument>,
     private readonly merchantsService: MerchantsService,
+    /** Moving held payment link money would carry it past the 24-hour hold. */
+    @Optional()
+    private readonly payLinkHold?: PayLinkHoldService,
   ) {}
 
   async move(
@@ -102,6 +107,12 @@ export class PurposeMovesService {
     if (dto.amount_kobo > from.balance_kobo) {
       throw this.insufficient(from.name, from.balance_kobo);
     }
+    await this.payLinkHold?.assertAvailable(
+      merchantId,
+      from,
+      dto.amount_kobo,
+      'move',
+    );
 
     let move: PurposeMoveDocument;
     try {

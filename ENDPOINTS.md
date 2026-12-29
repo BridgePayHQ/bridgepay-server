@@ -1427,6 +1427,33 @@ What the organisation does, where and at what size, so BridgePay can profile and
 - **Update** — `PATCH /merchant/profile` (30 a minute). Any of `{ "description" (20–500), "sector", "sub_sector", "founded_year", "staff_band", "monthly_volume_band", "website", "instagram", "facebook", "x", "whatsapp" }`; `null` or `""` clears one. The category must sit under the sector (a category alone sets its sector; changing the sector drops a category from another one). Links are tidied: a website gains `https://`, social fields keep the handle from `@name` or a profile link on that site's own domain, WhatsApp becomes `+234…` from a local number. Returns the Get response. `400` / `2001` with the field on anything else.
 - **Branches** — `POST /merchant/profile/branches`, `PATCH /merchant/profile/branches/:id`, `DELETE /merchant/profile/branches/:id`. Body `{ "name": "Lekki branch", "address": { "state", "lga", "city", "street", "country_code"?, "state_code"?, "lga_code"?, "city_code"? } }`, checked against the place lists like sign-up. Up to 50. Return the Get response.
 
+### Merchant: Settlement Account
+
+Where payouts (withdrawals) go. The Super Admin (`owner`) names the account in Settings → Settlement account; it is checked twice before any money goes there:
+
+1. **Automatic, at once**: SafeHaven name enquiry gives the bank's name for the account, and it must be the organisation's **CAC name** (its BridgePay account name: SafeHaven opens the corporate account from the CAC record). Both names are reduced to their words; legal-form words (LTD, LIMITED, PLC, NIG, …) are set aside; the words must be the same (any order), or the bank's name may be the CAC name cut short (18+ letters). Anything else is **declined** there and then (`settlement-name-match.ts`).
+2. **Manual**: BridgePay operations approve or reject every account that passed. Name enquiry runs again at approval.
+
+The current settlement account keeps working until a new one is approved. Every request is kept (`merchant_settlement_requests`) for compliance. Approval and rejection notify the team (push).
+
+- **Get** — `GET /merchant/settlement-account` (everyone on the team)
+  `{ "cac_name", "current": { "bank_name", "account_name", "account_last4", "approved_at" } | null, "pending": <request> | null, "history": [<request>] (last 10), "can_request" }`
+  `<request>`: `{ "id", "bank_name", "bank_code", "account_name", "account_last4", "status": "pending_review" | "declined" | "approved" | "rejected" | "cancelled", "name_check": { "matched", "reason" }, "review_note", "reviewed_at", "created_at" }`
+- **Ask** — `POST /merchant/settlement-account` (Super Admin only; 10 an hour), body `{ "bank_code", "account_number" }` (`bank_code` from `GET /merchant/transfers/banks`). Returns the Get response plus `{ "decision": "pending_review" | "declined", "message" }`; a declined request is a `200` with `decision: "declined"`. A new request replaces one already waiting. `403` / `1004` for anyone else; `400` if it is already the settlement account or the organisation's own BridgePay account, or name enquiry finds nothing; `429` / `3005` after 5 declines in a day; `409` / `3003` while the organisation has no CAC name yet (no BridgePay account).
+- **Withdraw the waiting request** — `DELETE /merchant/settlement-account/request` (Super Admin only). `404` if nothing waits.
+
+**Operations** — `/admin/settlement-requests` (SUPER_ADMIN, ADMIN, COMPLIANCE_LEAD):
+- `GET /admin/settlement-requests?status=pending_review&merchant_id=&page=&limit=` — paginated; waiting requests oldest first. Each `{ "id", "status", "bank_name", "bank_code", "account_number" (whole), "account_name", "auto_check": { "matched", "reason", "cac_name", "account_words", "cac_words", "checked_at" }, "requested_by", "replaces_last4", "reviewed_by", "reviewed_at", "review_note", "approval_account_name", "created_at", "organisation": { "id", "name", "registration_number", "status", "cac_name", "current_settlement": { "bank_name", "account_name", "account_last4" } | null } }`.
+- `GET /admin/settlement-requests/:id` — one.
+- `PATCH /admin/settlement-requests/:id/approve`, body `{ "note"? }` — it becomes the settlement account (`verified`, with `request_id`, `approved_by`, `approved_at`). `400` if the bank no longer names it after the company; `409` / `3003` if it was already decided.
+- `PATCH /admin/settlement-requests/:id/reject`, body `{ "note" }` (5–500, shown to the organisation).
+
+The older route, `PATCH /admin/merchants/:id/approve` with bank details, still sets an account directly at approval.
+
+### Payment link money: 24-hour hold
+
+Money paid through a payment link can leave the organisation **24 hours after it is booked** into its pocket (`booked_at`). Until then it counts in the pocket's balance but can't be withdrawn, transferred or moved to another pocket. Withdrawal and transfer quotes and confirmations, and pocket moves, answer `400` / `5002` with the amount held and when the next part is free. Nothing is moved; the hold lifts by itself. `GET /merchant/withdrawals/overview` gives each purpose `available_kobo` (free now), `balance_kobo`, `held_kobo` and `held_until` (when the next part is free).
+
 ### Merchant: Staff
 
 The person who registered the organisation (role `owner`, shown to people as **Super Admin**) manages the team; everyone else gets `403` / `1004`. The stored value stays `owner`; only the label changed. The team is listed on `GET /merchant/settings` as `staff`, each `{ "id", "name", "email", "role", "status": "active" | "invited", "is_me" }`. Assignable roles are `admin`, `treasurer` and `approver`; nobody can change or remove themselves or the Super Admin (`403`).
@@ -1587,7 +1614,7 @@ The business app's Transactions tab: a period's payments received and transfers 
 - **Method**: `GET`
 - **Success Response**:
   ```json
-  { "data": { "settlement_account": { "bank_name", "account_name", "account_last4", "verified" }, "can_withdraw": false, "blocked_reason": "Withdrawals unlock once BridgePay has approved your organisation.", "transfers": { "can_transfer": true, "blocked_reason": null, "limits": { "single_limit_kobo": 50000000, "daily_limit_kobo": 50000000, "used_today_kobo": 0, "daily_remaining_kobo": 50000000 } }, "purposes": [ { "id", "name", "icon", "color", "available_kobo" } ], "recent": [ { "id", "kind": "settlement" | "transfer", "beneficiary": { "bank_name", "account_name", "account_last4" }, "purpose", "amount_kobo", "fee_kobo", "fee_breakdown", "safehaven_charges": { "fee_kobo", "vat_kobo", "stamp_duty_kobo" } | null, "status", "reference", "created_at" } ] } }
+  { "data": { "settlement_account": { "bank_name", "account_name", "account_last4", "verified" }, "can_withdraw": false, "blocked_reason": "Withdrawals unlock once BridgePay has approved your organisation.", "transfers": { "can_transfer": true, "blocked_reason": null, "limits": { "single_limit_kobo": 50000000, "daily_limit_kobo": 50000000, "used_today_kobo": 0, "daily_remaining_kobo": 50000000 } }, "purposes": [ { "id", "name", "icon", "color", "available_kobo", "balance_kobo", "held_kobo", "held_until" } ], "recent": [ { "id", "kind": "settlement" | "transfer", "beneficiary": { "bank_name", "account_name", "account_last4" }, "purpose", "amount_kobo", "fee_kobo", "fee_breakdown", "safehaven_charges": { "fee_kobo", "vat_kobo", "stamp_duty_kobo" } | null, "status", "reference", "created_at" } ] } }
   ```
   `transfers` says whether the organisation can send to other accounts right now, and the day's limits. `recent` mixes settlement withdrawals and transfers, newest first.
   `safehaven_charges` (receipts): what SafeHaven actually charged on the transfer, in kobo: its fee, VAT on it and stamp duty, read from SafeHaven's answer to the transfer request or to a status query. SafeHaven takes these from the organisation's account itself. `null` until an answer carried them (and on older transfers). The same field is on every withdrawal/transfer item: create responses, `GET /merchant/withdrawals/:id`.
