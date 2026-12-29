@@ -45,6 +45,11 @@ import {
 } from '../dtos/ledger.dto';
 import { MonthQueryDto } from '../dtos/purposes.dto';
 import { canSeeRevenue } from '@common/utils/revenue-visibility';
+import {
+  SECTORS,
+  STAFF_BANDS,
+  VOLUME_BANDS,
+} from '../merchant-profile.catalogue';
 
 /** Operations review of organisations (MER-03). */
 @ApiTags('Admin Merchants')
@@ -96,6 +101,21 @@ export class AdminMerchantsController {
   }
 
   // Declared before ':id' so "overview" is never read as an organisation id.
+  @Get('profile-options')
+  @Roles(UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.COMPLIANCE_LEAD, UserRole.CUSTOMER_SERVICE)
+  @ApiOperation({
+    summary:
+      'The business profile lists (sectors of both types, staff and volume bands), for the list filters',
+  })
+  @ResponseMessage('Profile options retrieved')
+  profileOptions() {
+    return {
+      sectors: { business: SECTORS.business, non_profit: SECTORS.non_profit },
+      staff_bands: STAFF_BANDS,
+      volume_bands: VOLUME_BANDS,
+    };
+  }
+
   @Get('overview')
   @Roles(
     UserRole.SUPER_ADMIN,

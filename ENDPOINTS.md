@@ -1657,7 +1657,7 @@ Request object: `{ "id", "status": "pending" | "approving" | "approved" | "decli
   ```json
   { "data": { "month": "2026-09", "organisations": { "total", "pending_approval", "active", "suspended", "deactivated" }, "gifts_this_month": { "count", "amount_kobo", "fee_kobo", "net_kobo" }, "gifts_all_time": { "count", "amount_kobo", "fee_kobo", "net_kobo" }, "payouts_this_month": { "count", "amount_kobo", "fee_kobo", "pending_count" }, "top_organisations": [ { "id", "name", "type", "donation_count", "raised_kobo" } ] } }
   ```
-- **Business profile**: the list filters by the profile's codes (`state_code` matches the head office or any branch), and each row carries `profile_summary: { sector_label, sub_sector_label, staff_band_label, monthly_volume_band_label, branch_count, complete }`. `GET /admin/merchants/:id` adds `profile`, the same object as `GET /merchant/profile`'s `profile`.
+- **Business profile**: `GET /admin/merchants/profile-options` returns `{ sectors: { business: [...], non_profit: [...] }, staff_bands, volume_bands }` for the filters. The list filters by the profile's codes (`state_code` matches the head office or any branch), and each row carries `profile_summary: { sector_label, sub_sector_label, staff_band_label, monthly_volume_band_label, branch_count, complete }`. `GET /admin/merchants/:id` adds `profile`, the same object as `GET /merchant/profile`'s `profile`.
   `fee_kobo` on gifts is BridgePay's organisation-paid giving fee; `top_organisations` ranks by net raised, 5 at most. `needs_review: { withdrawals, donations }` counts money-movement records a person must settle.
 
 ### Admin Merchants: Fee Sweep
