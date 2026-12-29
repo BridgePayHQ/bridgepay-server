@@ -564,11 +564,11 @@ export class DonationsService {
 
   // ─── Reads (merchant app) ─────────────────────────────────────────────────
 
-  /** One page of a month's gifts, newest first; total/count cover the whole filter. */
+  /** One page of a period's gifts, newest first; total/count cover the whole filter. */
   async list(staffId: string, query: DonationsQueryDto) {
     const { merchant } = await this.merchantsService.getContext(staffId);
     const merchantId = merchant._id.toString();
-    const range = this.activity.monthRange(query.month);
+    const range = this.activity.periodRange(query);
 
     const filter: Record<string, unknown> = {
       merchant_id: merchantId,
@@ -642,14 +642,17 @@ export class DonationsService {
     };
   }
 
-  /** CSV for a month (MER-29). Donor emails only where consent was given (MER-31). */
+  /**
+   * CSV for a period: a month, chosen dates or all time (MER-29). Donor
+   * emails only where consent was given (MER-31).
+   */
   async exportCsv(
     staffId: string,
     query: DonationsExportQueryDto,
   ): Promise<string> {
     const { merchant } = await this.merchantsService.getContext(staffId);
     const merchantId = merchant._id.toString();
-    const range = this.activity.monthRange(query.month);
+    const range = this.activity.periodRange(query);
 
     const docs = await this.donationModel
       .find({

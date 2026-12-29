@@ -79,12 +79,14 @@ describe('DonationsService', () => {
   const config: Record<string, string | undefined> = {};
   const configService = { get: jest.fn((key: string) => config[key]) };
   const merchantsService = { getContext: jest.fn() };
+  const september = () => ({
+    month: '2026-09',
+    start: new Date('2026-08-31T23:00:00Z'),
+    end: new Date('2026-09-30T23:00:00Z'),
+  });
   const activity = {
-    monthRange: jest.fn(() => ({
-      month: '2026-09',
-      start: new Date('2026-08-31T23:00:00Z'),
-      end: new Date('2026-09-30T23:00:00Z'),
-    })),
+    monthRange: jest.fn(september),
+    periodRange: jest.fn(september),
   };
   const events = { emit: jest.fn() };
   let service: DonationsService;

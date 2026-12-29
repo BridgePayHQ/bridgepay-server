@@ -14,15 +14,39 @@ import {
   MinLength,
 } from 'class-validator';
 import { MerchantStatus } from '../schemas/merchant.schema';
-import { ACCOUNT_NUMBER_PATTERN, MONTH_PATTERN } from '../../../common/constants/patterns';
+import {
+  ACCOUNT_NUMBER_PATTERN,
+  ISO_DATE_PATTERN,
+  MONTH_PATTERN,
+} from '../../../common/constants/patterns';
 
 // ─── Donations ────────────────────────────────────────────────────────────────
 
 export class DonationsQueryDto {
-  @ApiProperty({ example: '2026-09' })
+  @ApiPropertyOptional({
+    example: '2026-09',
+    description: 'A month. Leave out, with from/to, for all time.',
+  })
+  @IsOptional()
   @IsString()
   @Matches(MONTH_PATTERN, { message: 'month must be YYYY-MM' })
-  month: string;
+  month?: string;
+
+  @ApiPropertyOptional({
+    example: '2026-09-01',
+    description: 'First day of chosen dates (Lagos), with to; overrides month',
+  })
+  @IsOptional()
+  @Matches(ISO_DATE_PATTERN, { message: 'from must be YYYY-MM-DD' })
+  from?: string;
+
+  @ApiPropertyOptional({
+    example: '2026-09-30',
+    description: 'Last day of chosen dates (Lagos), included',
+  })
+  @IsOptional()
+  @Matches(ISO_DATE_PATTERN, { message: 'to must be YYYY-MM-DD' })
+  to?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -37,10 +61,30 @@ export class DonationsQueryDto {
 }
 
 export class DonationsExportQueryDto {
-  @ApiProperty({ example: '2026-09' })
+  @ApiPropertyOptional({
+    example: '2026-09',
+    description: 'A month. Leave out, with from/to, for all time.',
+  })
+  @IsOptional()
   @IsString()
   @Matches(MONTH_PATTERN, { message: 'month must be YYYY-MM' })
-  month: string;
+  month?: string;
+
+  @ApiPropertyOptional({
+    example: '2026-09-01',
+    description: 'First day of chosen dates (Lagos), with to; overrides month',
+  })
+  @IsOptional()
+  @Matches(ISO_DATE_PATTERN, { message: 'from must be YYYY-MM-DD' })
+  from?: string;
+
+  @ApiPropertyOptional({
+    example: '2026-09-30',
+    description: 'Last day of chosen dates (Lagos), included',
+  })
+  @IsOptional()
+  @Matches(ISO_DATE_PATTERN, { message: 'to must be YYYY-MM-DD' })
+  to?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -51,10 +95,30 @@ export class DonationsExportQueryDto {
 // ─── Transactions ─────────────────────────────────────────────────────────────
 
 export class TransactionsQueryDto {
-  @ApiProperty({ example: '2026-09' })
+  @ApiPropertyOptional({
+    example: '2026-09',
+    description: 'A month. Leave out, with from/to, for all time.',
+  })
+  @IsOptional()
   @IsString()
   @Matches(MONTH_PATTERN, { message: 'month must be YYYY-MM' })
-  month: string;
+  month?: string;
+
+  @ApiPropertyOptional({
+    example: '2026-09-01',
+    description: 'First day of chosen dates (Lagos), with to; overrides month',
+  })
+  @IsOptional()
+  @Matches(ISO_DATE_PATTERN, { message: 'from must be YYYY-MM-DD' })
+  from?: string;
+
+  @ApiPropertyOptional({
+    example: '2026-09-30',
+    description: 'Last day of chosen dates (Lagos), included',
+  })
+  @IsOptional()
+  @Matches(ISO_DATE_PATTERN, { message: 'to must be YYYY-MM-DD' })
+  to?: string;
 
   @ApiPropertyOptional({
     enum: ['all', 'in', 'out'],
@@ -154,7 +218,9 @@ export class ApproveMerchantDto {
   @ApiPropertyOptional({ description: '10-digit NUBAN', example: '0123456789' })
   @IsOptional()
   @IsString()
-  @Matches(ACCOUNT_NUMBER_PATTERN, { message: 'Account number must be 10 digits' })
+  @Matches(ACCOUNT_NUMBER_PATTERN, {
+    message: 'Account number must be 10 digits',
+  })
   account_number?: string;
 
   @ApiPropertyOptional({
@@ -207,7 +273,8 @@ export class SuspendMerchantDto {
 export class PlaceUnderReviewDto {
   @ApiProperty({
     example: 'CAC number belongs to a different company on the CAC portal.',
-    description: 'Why the account is on hold. For operations only; the organisation is not shown it.',
+    description:
+      'Why the account is on hold. For operations only; the organisation is not shown it.',
   })
   @IsString()
   @MinLength(3)
@@ -216,7 +283,9 @@ export class PlaceUnderReviewDto {
 }
 
 export class LiftReviewDto {
-  @ApiPropertyOptional({ example: 'CAC re-verified with a fresh status report.' })
+  @ApiPropertyOptional({
+    example: 'CAC re-verified with a fresh status report.',
+  })
   @IsOptional()
   @IsString()
   @MaxLength(500)
@@ -238,8 +307,10 @@ export class ReviewDocumentDto {
   reason?: string;
 
   @ApiPropertyOptional({
-    example: 'Upload a utility bill from the last three months that shows the registered address.',
-    description: 'What the organisation should do next; shown to them. Defaults to uploading a new copy.',
+    example:
+      'Upload a utility bill from the last three months that shows the registered address.',
+    description:
+      'What the organisation should do next; shown to them. Defaults to uploading a new copy.',
   })
   @IsOptional()
   @IsString()
@@ -249,17 +320,27 @@ export class ReviewDocumentDto {
 
 /** Every organisation's payments in and transfers out (admin Transaction History). */
 export class AdminBusinessTransactionsQueryDto {
-  @ApiPropertyOptional({ enum: ['in', 'out'], description: 'Payments received (in) or transfers sent (out); both when omitted' })
+  @ApiPropertyOptional({
+    enum: ['in', 'out'],
+    description:
+      'Payments received (in) or transfers sent (out); both when omitted',
+  })
   @IsOptional()
   @IsIn(['in', 'out'])
   direction?: 'in' | 'out';
 
-  @ApiPropertyOptional({ example: '2026-12-01', description: 'From this day (inclusive)' })
+  @ApiPropertyOptional({
+    example: '2026-12-01',
+    description: 'From this day (inclusive)',
+  })
   @IsOptional()
   @IsString()
   from?: string;
 
-  @ApiPropertyOptional({ example: '2026-12-15', description: 'Up to the end of this day' })
+  @ApiPropertyOptional({
+    example: '2026-12-15',
+    description: 'Up to the end of this day',
+  })
   @IsOptional()
   @IsString()
   to?: string;

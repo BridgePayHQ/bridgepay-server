@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import {
@@ -23,7 +23,10 @@ import { logoFor } from '../bank-logos';
 const LAGOS_OFFSET_HOURS = 1;
 
 export interface MonthRange {
-  /** "YYYY-MM" */
+  /**
+   * "YYYY-MM" for a month; from periodRange also "all" (all time) or
+   * "YYYY-MM-DD..YYYY-MM-DD" (chosen dates).
+   */
   month: string;
   start: Date;
   /** Exclusive. */
@@ -126,6 +129,41 @@ export class MerchantActivityService {
       month: `${year}-${String(monthIndex + 1).padStart(2, '0')}`,
       start: new Date(Date.UTC(year, monthIndex, 1, -LAGOS_OFFSET_HOURS)),
       end: new Date(Date.UTC(year, monthIndex + 1, 1, -LAGOS_OFFSET_HOURS)),
+    };
+  }
+
+  /**
+   * The period a list or export covers (merchant Transactions, Donations):
+   * chosen dates (`from` and `to`, Lagos calendar days, both included), a
+   * month, or all time when neither is given.
+   */
+  periodRange(query: {
+    month?: string;
+    from?: string;
+    to?: string;
+  }): MonthRange {
+    const { month, from, to } = query;
+    if (from || to) {
+      if (!from || !to) {
+        throw new BadRequestException('from and to go together');
+      }
+      if (from > to) {
+        throw new BadRequestException('from must be on or before to');
+      }
+      const [fy, fm, fd] = from.split('-').map(Number);
+      const [ty, tm, td] = to.split('-').map(Number);
+      return {
+        month: `${from}..${to}`,
+        start: new Date(Date.UTC(fy, fm - 1, fd, -LAGOS_OFFSET_HOURS)),
+        end: new Date(Date.UTC(ty, tm - 1, td + 1, -LAGOS_OFFSET_HOURS)),
+      };
+    }
+    if (month) return this.monthRange(month);
+    // All time: BridgePay holds nothing before 2000 or after next year.
+    return {
+      month: 'all',
+      start: new Date(Date.UTC(2000, 0, 1)),
+      end: new Date(Date.UTC(new Date().getUTCFullYear() + 2, 0, 1)),
     };
   }
 
@@ -330,7 +368,9 @@ export class MerchantActivityService {
           : this.withdrawalItem(p.row, names),
       ),
       next_cursor:
-        hasMore && last ? encodeCursor(last.created_at, String(last._id)) : null,
+        hasMore && last
+          ? encodeCursor(last.created_at, String(last._id))
+          : null,
     };
   }
 

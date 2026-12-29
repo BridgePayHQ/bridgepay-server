@@ -84,7 +84,7 @@ export class TransactionsController {
   @Get()
   @ApiOperation({
     summary:
-      "A month's payments received and transfers sent, newest first, cursor-paged",
+      "A period's payments received and transfers sent (a month, chosen dates or all time), newest first, cursor-paged",
   })
   @ResponseMessage('Transactions retrieved')
   async list(
@@ -93,7 +93,7 @@ export class TransactionsController {
   ) {
     const { merchant } = await this.merchantsService.getContext(staffId);
     return this.activity.transactions(merchant._id.toString(), {
-      range: this.activity.monthRange(query.month),
+      range: this.activity.periodRange(query),
       direction: query.direction ?? 'all',
       cursor: query.cursor,
       limit: TRANSACTIONS_PAGE_SIZE,

@@ -65,6 +65,49 @@ describe('MerchantActivityService', () => {
     });
   });
 
+  describe('periodRange', () => {
+    it('bounds chosen dates in Lagos, both days included', () => {
+      const range = service.periodRange({
+        from: '2026-09-05',
+        to: '2026-09-07',
+      });
+      expect(range.month).toBe('2026-09-05..2026-09-07');
+      expect(range.start.toISOString()).toBe('2026-09-04T23:00:00.000Z');
+      expect(range.end.toISOString()).toBe('2026-09-07T23:00:00.000Z');
+    });
+
+    it('lets chosen dates override a month', () => {
+      const range = service.periodRange({
+        month: '2026-01',
+        from: '2026-09-05',
+        to: '2026-09-05',
+      });
+      expect(range.month).toBe('2026-09-05..2026-09-05');
+    });
+
+    it('uses the month when no dates are chosen', () => {
+      expect(service.periodRange({ month: '2026-09' })).toEqual(
+        service.monthRange('2026-09'),
+      );
+    });
+
+    it('covers all time when nothing is chosen', () => {
+      const range = service.periodRange({});
+      expect(range.month).toBe('all');
+      expect(range.start.getTime()).toBeLessThan(Date.UTC(2020, 0, 1));
+      expect(range.end.getTime()).toBeGreaterThan(Date.now());
+    });
+
+    it('rejects half a range or one that ends before it starts', () => {
+      expect(() => service.periodRange({ from: '2026-09-05' })).toThrow(
+        'from and to go together',
+      );
+      expect(() =>
+        service.periodRange({ from: '2026-09-07', to: '2026-09-05' }),
+      ).toThrow('from must be on or before to');
+    });
+  });
+
   describe('raisedByPurpose', () => {
     it('maps the aggregate rows by purpose id', async () => {
       donationModel.aggregate.mockResolvedValue([
