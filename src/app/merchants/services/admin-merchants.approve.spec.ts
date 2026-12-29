@@ -15,6 +15,7 @@ describe('AdminMerchantsService.approve', () => {
       _id: new Types.ObjectId(id),
       name: 'Provarex Innovation',
       status: MerchantStatus.PENDING_APPROVAL,
+      account_name: 'PROVAREX INNOVATION LIMITED',
       settlement_account: null,
       save: jest.fn().mockResolvedValue(undefined),
     };
@@ -69,5 +70,32 @@ describe('AdminMerchantsService.approve', () => {
         verified: true,
       }),
     );
+  });
+
+  it('refuses an account that is not in the CAC name', async () => {
+    nameEnquiry.mockResolvedValue({ accountName: 'JOHN DOE' });
+
+    await expect(
+      service.approve(id, 'admin-1', {
+        bank_code: '058',
+        bank_name: 'Guaranty Trust Bank',
+        account_number: '0123456789',
+      }),
+    ).rejects.toThrow(/not the organisation’s CAC name/);
+    expect(merchant.status).toBe(MerchantStatus.PENDING_APPROVAL);
+    expect(merchant.save).not.toHaveBeenCalled();
+  });
+
+  it('refuses a settlement account before the CAC name is known', async () => {
+    merchant.account_name = null;
+    nameEnquiry.mockResolvedValue({ accountName: 'PROVAREX INNOVATION' });
+
+    await expect(
+      service.approve(id, 'admin-1', {
+        bank_code: '058',
+        bank_name: 'Guaranty Trust Bank',
+        account_number: '0123456789',
+      }),
+    ).rejects.toThrow(/CAC name is unknown/);
   });
 });

@@ -1448,7 +1448,7 @@ The current settlement account keeps working until a new one is approved. Every 
 - `PATCH /admin/settlement-requests/:id/approve`, body `{ "note"? }` — it becomes the settlement account (`verified`, with `request_id`, `approved_by`, `approved_at`). `400` if the bank no longer names it after the company; `409` / `3003` if it was already decided.
 - `PATCH /admin/settlement-requests/:id/reject`, body `{ "note" }` (5–500, shown to the organisation).
 
-The older route, `PATCH /admin/merchants/:id/approve` with bank details, still sets an account directly at approval.
+`PATCH /admin/merchants/:id/approve` with bank details (operations setting the account at approval) runs the same name check: `400` if the account isn't in the CAC name, or if the organisation has no CAC name yet (approve without an account instead). The account it sets is recorded as an `approved` request, and any request waiting is cancelled.
 
 ### Payment link money: 24-hour hold
 
