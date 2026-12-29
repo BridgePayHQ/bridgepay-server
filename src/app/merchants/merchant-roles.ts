@@ -14,10 +14,32 @@ export const CAN_MOVE_MONEY: readonly MerchantRole[] = [
   MerchantRole.TREASURER,
 ];
 
+/**
+ * An approver can't send money but can ask for a transfer, which someone
+ * in CAN_MOVE_MONEY then approves (TransferRequestsService).
+ */
+export const CAN_REQUEST_TRANSFERS: readonly MerchantRole[] = [
+  MerchantRole.APPROVER,
+];
+
+/** Who may pick a bank, confirm a recipient and price a transfer. */
+export const CAN_PREPARE_TRANSFERS: readonly MerchantRole[] = [
+  ...CAN_MOVE_MONEY,
+  ...CAN_REQUEST_TRANSFERS,
+];
+
 export const CAN_MANAGE_PURPOSES: readonly MerchantRole[] = [
   MerchantRole.OWNER,
   MerchantRole.ADMIN,
 ];
+
+/** What people see: the organisation's creator is stored as owner, shown as Super Admin. */
+export const ROLE_LABELS: Record<MerchantRole, string> = {
+  [MerchantRole.OWNER]: 'Super Admin',
+  [MerchantRole.ADMIN]: 'admin',
+  [MerchantRole.TREASURER]: 'treasurer',
+  [MerchantRole.APPROVER]: 'approver',
+};
 
 /** 403 with INSUFFICIENT_PERMISSIONS when the staff member's role isn't allowed. */
 export function assertRole(
@@ -26,8 +48,13 @@ export function assertRole(
   action: string,
 ): void {
   if (allowed.includes(staff.role)) return;
+  const names = allowed.map((role) => ROLE_LABELS[role]);
+  const list =
+    names.length > 1
+      ? `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`
+      : names[0];
   throw new CustomException(
-    `Only an organisation ${allowed.join(', ')} can ${action}.`,
+    `Only ${/^[AEIOU]/.test(list) ? 'an' : 'a'} ${list} can ${action}.`,
     HttpStatus.FORBIDDEN,
     ErrorCodes.INSUFFICIENT_PERMISSIONS,
   );

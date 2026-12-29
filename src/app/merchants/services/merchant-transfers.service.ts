@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import { Model, Types } from 'mongoose';
 import { CustomException } from '@common/exceptions/custom.exception';
 import { ProviderException } from '@common/exceptions/provider.exception';
 import { ValidationException } from '@common/exceptions/validation.exception';
@@ -38,10 +38,16 @@ import {
 } from '../transfer-pricing';
 import { PricingService } from '../../pricing/pricing.service';
 import { logoFor } from '../bank-logos';
-import { assertRole, CAN_MOVE_MONEY } from '../merchant-roles';
+import {
+  assertRole,
+  CAN_MOVE_MONEY,
+  CAN_PREPARE_TRANSFERS,
+} from '../merchant-roles';
+import type { MerchantRole } from '../schemas/merchant-user.schema';
 import { MerchantsService } from './merchants.service';
 import { MerchantBeneficiariesService } from './merchant-beneficiaries.service';
 import { MerchantTransferLimitsService } from './merchant-transfer-limits.service';
+import { TransferRequestsService } from './transfer-requests.service';
 import {
   MIN_WITHDRAWAL_KOBO,
   QUOTE_TTL_MS,
@@ -93,6 +99,8 @@ export class MerchantTransfersService {
     private readonly safeHavenService: SafeHavenService,
     @Optional()
     private readonly beneficiaries?: MerchantBeneficiariesService,
+    @Optional()
+    private readonly requests?: TransferRequestsService,
   ) {}
 
   // ─── Account tiers ────────────────────────────────────────────────────────
@@ -106,7 +114,7 @@ export class MerchantTransfersService {
   // ─── Banks ────────────────────────────────────────────────────────────────
 
   async getBanks(staffId: string): Promise<TransferBank[]> {
-    await this.transferContext(staffId, 'send a transfer');
+    await this.transferContext(staffId, 'send a transfer', CAN_PREPARE_TRANSFERS);
     return this.loadBanks();
   }
 
@@ -114,7 +122,11 @@ export class MerchantTransfersService {
 
   /** Confirms an account by name enquiry so the sender sees who they are paying. */
   async resolve(staffId: string, dto: ResolveTransferRecipientDto) {
-    const { merchant } = await this.transferContext(staffId, 'send a transfer');
+    const { merchant } = await this.transferContext(
+      staffId,
+      'send a transfer',
+      CAN_PREPARE_TRANSFERS,
+    );
     const { beneficiary } = await this.confirmBeneficiary(
       merchant,
       dto.bank_code,
@@ -132,10 +144,58 @@ export class MerchantTransfersService {
 
   /**
    * Prices a transfer and confirms the recipient again. The account name is
-   * always the provider's answer, never what the client sent.
+   * always the provider's answer, never what the client sent. An approver
+   * may price one too, to ask for it (POST /merchant/transfers/requests).
    */
   async quote(staffId: string, dto: QuoteTransferDto) {
-    const { merchant } = await this.transferContext(staffId, 'send a transfer');
+    const { merchant } = await this.transferContext(
+      staffId,
+      'send a transfer',
+      CAN_PREPARE_TRANSFERS,
+    );
+    return this.price(merchant, staffId, dto);
+  }
+
+  /**
+   * Prices an approver's request again for someone who can approve it. The
+   * recipient is confirmed again too: if the bank now names the account
+   * differently, nothing is offered.
+   */
+  async quoteRequest(staffId: string, requestId: string) {
+    const { merchant, staff } = await this.transferContext(
+      staffId,
+      'approve a transfer',
+    );
+    if (!this.requests) throw new NotFoundException('Transfer request not found');
+    const request = await this.requests.forApproval(
+      merchant._id.toString(),
+      staff,
+      requestId,
+    );
+    const quote = await this.price(
+      merchant,
+      staffId,
+      {
+        purpose_id: request.purpose_id,
+        amount_kobo: request.amount_kobo,
+        bank_code: request.beneficiary.bank_code,
+        account_number: request.beneficiary.account_number,
+        ...(request.narration ? { narration: request.narration } : {}),
+      },
+      {
+        id: request._id.toString(),
+        accountName: request.beneficiary.account_name,
+      },
+    );
+    return { ...quote, request_id: request._id.toString() };
+  }
+
+  private async price(
+    merchant: MerchantDocument,
+    staffId: string,
+    dto: QuoteTransferDto,
+    request?: { id: string; accountName: string },
+  ) {
     const merchantId = merchant._id.toString();
 
     const purpose = await this.purposeModel.findOne({
@@ -180,6 +240,16 @@ export class MerchantTransfersService {
       dto.bank_code,
       dto.account_number,
     );
+    if (
+      request &&
+      sameName(beneficiary.account_name) !== sameName(request.accountName)
+    ) {
+      throw new CustomException(
+        `The bank now names this account ${beneficiary.account_name}, not ${request.accountName}. Decline the request and ask for it again.`,
+        HttpStatus.CONFLICT,
+        ErrorCodes.RESOURCE_CONFLICT,
+      );
+    }
     const narration = dto.narration || null;
     const expiresAt = new Date(Date.now() + QUOTE_TTL_MS);
     const quote = await this.quoteModel.create({
@@ -194,6 +264,7 @@ export class MerchantTransfersService {
       narration,
       fee_breakdown: feeBreakdown,
       name_enquiry_reference: enquiryRef,
+      request_id: request?.id ?? null,
       expires_at: expiresAt,
     });
 
@@ -230,8 +301,42 @@ export class MerchantTransfersService {
 
   // ─── Create ───────────────────────────────────────────────────────────────
 
-  /** Confirms a transfer quote with the passcode and sends it. */
+  /**
+   * Confirms a transfer quote with the passcode and sends it. A quote that
+   * prices a transfer request approves that request: it is claimed first,
+   * so two people approving at once can't both pay, and put back in the
+   * queue if the confirmation fails before any money moves.
+   */
   async create(
+    staffId: string,
+    dto: CreateWithdrawalDto,
+    idempotencyKey: string,
+  ) {
+    const requestId = await this.requestIdFor(staffId, dto.quote_id);
+    if (!requestId || !this.requests) {
+      return this.send(staffId, dto, idempotencyKey);
+    }
+
+    const { merchant } = await this.merchantsService.getContext(staffId);
+    const merchantId = merchant._id.toString();
+    await this.requests.claim(merchantId, requestId, staffId, idempotencyKey);
+    let transfer: Awaited<ReturnType<MerchantTransfersService['send']>>;
+    try {
+      transfer = await this.send(staffId, dto, idempotencyKey);
+    } catch (err) {
+      await this.requests.release(merchantId, requestId, idempotencyKey);
+      throw err;
+    }
+    await this.requests.complete(
+      merchantId,
+      requestId,
+      idempotencyKey,
+      transfer.id,
+    );
+    return transfer;
+  }
+
+  private async send(
     staffId: string,
     dto: CreateWithdrawalDto,
     idempotencyKey: string,
@@ -247,12 +352,29 @@ export class MerchantTransfersService {
     return transfer;
   }
 
+  /** The request a quote approves, if it prices one. */
+  private async requestIdFor(
+    staffId: string,
+    quoteId: string,
+  ): Promise<string | null> {
+    if (!Types.ObjectId.isValid(quoteId)) return null;
+    const quote = await this.quoteModel
+      .findOne({ _id: quoteId, staff_id: staffId })
+      .select('request_id')
+      .lean();
+    return quote?.request_id ?? null;
+  }
+
   // ─── Helpers ──────────────────────────────────────────────────────────────
 
   /** The staff member and organisation, once both are allowed to transfer. */
-  private async transferContext(staffId: string, action: string) {
+  private async transferContext(
+    staffId: string,
+    action: string,
+    roles: readonly MerchantRole[] = CAN_MOVE_MONEY,
+  ) {
     const context = await this.merchantsService.getContext(staffId);
-    assertRole(context.staff, CAN_MOVE_MONEY, action);
+    assertRole(context.staff, roles, action);
     const blocker = this.withdrawalsService.blockerFor(
       context.merchant,
       WithdrawalKind.TRANSFER,
@@ -399,4 +521,9 @@ export class MerchantTransfersService {
   private isSafeHavenMocked(): boolean {
     return isSafeHavenMocked(this.configService);
   }
+}
+
+/** Account names compared the way a person would: case and spacing aside. */
+function sameName(name: string): string {
+  return name.trim().replace(/\s+/g, ' ').toUpperCase();
 }

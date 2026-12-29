@@ -1606,7 +1606,7 @@ Confirms a quote with the staff member's passcode (5 wrong attempts clear it), d
 
 ### Merchant Transfers
 
-Every organisation type (business and non-profit) can send money from a purpose to any other bank account or BridgePay account. A transfer is stored as a withdrawal with `kind: "transfer"`, so it shares the withdrawal's idempotency, record-first debit, refund-on-confirmed-failure, status recovery and operations review. Every endpoint needs an `owner`, `admin` or `treasurer`, an `ACTIVE` organisation and a provisioned collection account; otherwise `403` / `1004` (a settlement withdrawal that is blocked keeps answering `401` / `1004`).
+Every organisation type (business and non-profit) can send money from a purpose to any other bank account or BridgePay account. A transfer is stored as a withdrawal with `kind: "transfer"`, so it shares the withdrawal's idempotency, record-first debit, refund-on-confirmed-failure, status recovery and operations review. Sending needs an `owner` (shown as Super Admin), `admin` or `treasurer`; an `approver` may also use Banks, Resolve and Quote, to ask for a transfer (see Transfer requests below). Every endpoint needs an `ACTIVE` organisation and a provisioned collection account; otherwise `403` / `1004` (a settlement withdrawal that is blocked keeps answering `401` / `1004`).
 
 **Limits**: follow the organisation's KYC level at SafeHaven (from name enquiry on its own account, re-read daily; stored as `safehaven_kyc_level`): level 1, 2 or 3 uses the Business Level 1, 2 or 3 tier's `single_limit` and `daily_limit` (kobo, editable in the tiers collection; `0` means no cap). An unknown level uses Level 1. The limits object also returns `kyc_level` and `tier_name`. The day is the Africa/Lagos calendar day and counts every transfer that was not failed or reversed. Over the limit returns `400` / `6003`. Settlement withdrawals are not counted.
 
@@ -1620,6 +1620,19 @@ Every organisation type (business and non-profit) can send money from a purpose 
   Fees follow the pricing sheet (`src/app/merchants/transfer-pricing.ts`). To the BridgePay entry: free up to ₦1,000, then ₦5. To any other bank: bank partner fee + 7.5% VAT on it + BridgePay fee, by the organisation's tier (transfers sent since Monday, Lagos time, counting this one: Tier 1 up to 100,000, Tier 2 up to 500,000, Tier 3 above). Tier 1 up to ₦1M is ₦10 + ₦0.75 + ₦5 = ₦15.75. Transfer list items carry the same `fee_breakdown` (`null` on older transfers).
 - **Create** — `POST /merchant/transfers` (10 a minute)
   Header `X-Idempotency-Key`; body `{ "quote_id": "...", "pin": "1234" }`. Same response as creating a withdrawal, with `"kind": "transfer"`. A quote made by `/merchant/withdrawals/quote` is refused with `404`. The recipient's statement reads `<organisation name>: <narration>`, or `Transfer from <organisation name>` without a note.
+
+### Merchant Transfer Requests
+
+An `approver` can't send money but can ask for a transfer; a Super Admin (`owner`), `admin` or `treasurer` approves or declines it. Nothing is held while a request waits: approving prices it again (fees and limits as of then) and sends it as a normal transfer under the approving person's passcode. Requests lapse after 7 days. Someone can't approve their own request.
+
+Request object: `{ "id", "status": "pending" | "approving" | "approved" | "declined" | "cancelled" | "expired", "amount_kobo", "purpose": { "id", "name" }, "beneficiary": { "bank_name", "bank_code", "account_name", "account_last4" }, "narration", "note", "requested_by": { "id", "name" }, "requested_by_me", "can_decide", "can_cancel", "decided_by": { "id", "name" } | null, "decided_at", "decline_reason", "transfer_id", "expires_at", "created_at" }`. `can_decide` is true for a pending request the signed-in person may approve or decline; `can_cancel` for the asker's own pending request.
+
+- **Ask** — `POST /merchant/transfers/requests` (approver only, 10 a minute). First quote it with `POST /merchant/transfers/quote` as usual; then body `{ "quote_id": "...", "note": "Hall rent for December" }` (`note` optional, 200 characters). The quote is used up. Everyone who can approve gets a "Transfer waiting for approval" notification (`reference_type: "transfer_request"`). Other roles get `403` / `1004` (they send it themselves); an expired, used or someone else's quote is `400` / `5009`.
+- **List** — `GET /merchant/transfers/requests?status=pending|all` (any staff member; default `all`, newest first, at most 100). `pending` includes `approving`.
+- **Detail** — `GET /merchant/transfers/requests/:id`
+- **Quote for approval** — `POST /merchant/transfers/requests/:id/quote` (Super Admin, admin or treasurer; 20 a minute). Prices the request now and confirms the recipient again; returns the transfer quote plus `request_id`. Confirming that quote with `POST /merchant/transfers` (passcode and `X-Idempotency-Key` as usual) approves and sends the request: it is claimed first, so two people approving at once can't both pay; if the confirmation fails before money moves (wrong passcode, over a limit), it goes back to `pending`. The asker gets "Transfer approved" with `reference_type: "withdrawal"`. `409` / `3003` if the request is no longer pending, or if the bank now gives the account a different name. `403` for the asker.
+- **Decline** — `POST /merchant/transfers/requests/:id/decline` (Super Admin, admin or treasurer), body `{ "reason": "..." }` (optional, 200 characters). The asker is told, with the reason. `409` / `3003` if no longer pending.
+- **Cancel** — `POST /merchant/transfers/requests/:id/cancel` (the asker, while pending). `409` / `3003` if no longer pending.
 
 ### Admin: Bank Logos
 

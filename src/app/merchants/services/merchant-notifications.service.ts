@@ -30,7 +30,7 @@ export interface NotifyInput {
   type: MerchantNotificationType;
   title: string;
   message: string;
-  referenceType?: 'donation' | 'withdrawal' | null;
+  referenceType?: 'donation' | 'withdrawal' | 'transfer_request' | null;
   referenceId?: string | null;
 }
 

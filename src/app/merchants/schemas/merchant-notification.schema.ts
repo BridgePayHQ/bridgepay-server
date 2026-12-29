@@ -62,7 +62,7 @@ export class MerchantNotification {
     nullable: true,
     default: null,
   })
-  reference_type: 'donation' | 'withdrawal' | null;
+  reference_type: 'donation' | 'withdrawal' | 'transfer_request' | null;
 
   @Prop({ type: String, required: false, nullable: true, default: null })
   reference_id: string | null;
